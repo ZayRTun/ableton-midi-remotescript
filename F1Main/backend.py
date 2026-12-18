@@ -62,10 +62,25 @@ class DrumPadSlot:
     populated: bool
 
 
+@dataclass(frozen=True)
+class DeviceParameter:
+    """Snapshot of one LOM DeviceParameter (values are raw parameter units)."""
+
+    index: int
+    name: str
+    min: float
+    max: float
+    value: float
+
+
 class LiveBackend(Protocol):
+    def selected_track(self): ...
+
     def selected_track_mode(self) -> TrackMode: ...
 
     def drum_pads(self) -> tuple[DrumPadSlot, ...]: ...
+
+    def drum_pad_device(self, pad_index: int): ...
 
     def drum_pad_notes(self) -> tuple[int, ...]: ...
 
@@ -74,6 +89,10 @@ class LiveBackend(Protocol):
     def clip_pitches(self) -> frozenset[int]: ...
 
     def selected_device(self): ...
+
+    def device_parameters(self, device) -> tuple[DeviceParameter, ...]: ...
+
+    def set_device_parameter(self, device, index: int, value: float) -> bool: ...
 
     def song_root_note(self) -> int: ...
 
@@ -148,6 +167,34 @@ def _clip_is_midi(clip) -> bool:
     return hasattr(clip, "add_new_notes") or hasattr(clip, "get_notes_extended")
 
 
+def _float_attribute(source, name, default):
+    try:
+        return float(getattr(source, name, default))
+    except Exception:
+        return float(default)
+
+
+def _drum_pads_by_note(device) -> dict:
+    pads_by_note = {}
+    for attribute in ("drum_pads", "visible_drum_pads"):
+        try:
+            pads = getattr(device, attribute, None) or ()
+        except Exception:
+            pads = ()
+        try:
+            iterator = list(pads)
+        except Exception:
+            continue
+        for pad in iterator:
+            try:
+                note = getattr(pad, "note", None)
+                if note is not None:
+                    pads_by_note[int(note)] = pad
+            except Exception:
+                continue
+    return pads_by_note
+
+
 class LomLiveBackend:
     """Reads the subset of the Live Object Model the controller needs."""
 
@@ -157,6 +204,9 @@ class LomLiveBackend:
     def _selected_track(self):
         view = getattr(self._song, "view", None)
         return getattr(view, "selected_track", None) if view is not None else None
+
+    def selected_track(self):
+        return self._selected_track()
 
     def selected_track_mode(self) -> TrackMode:
         track = self._selected_track()
@@ -173,7 +223,11 @@ class LomLiveBackend:
         track = self._selected_track()
         if track is None:
             return None
-        for device in getattr(track, "devices", ()) or ():
+        try:
+            devices = getattr(track, "devices", ()) or ()
+        except Exception:
+            return None
+        for device in devices:
             if _is_drum_rack_device(device):
                 return device
         return None
@@ -182,12 +236,7 @@ class LomLiveBackend:
         device = self._selected_drum_rack_device()
         if device is None:
             return ()
-        pads_by_note = {}
-        for attribute in ("drum_pads", "visible_drum_pads"):
-            for pad in getattr(device, attribute, None) or ():
-                note = getattr(pad, "note", None)
-                if note is not None:
-                    pads_by_note[int(note)] = pad
+        pads_by_note = _drum_pads_by_note(device)
         slots = []
         for index in range(DRUM_PAD_COUNT):
             note = DRUM_PAD_FIRST_NOTE + index
@@ -200,6 +249,88 @@ class LomLiveBackend:
                 )
             )
         return tuple(slots)
+
+    def drum_pad_device(self, pad_index: int):
+        """First device in the first chain of the drum pad at ``pad_index``."""
+        try:
+            pad_index = int(pad_index)
+        except (TypeError, ValueError):
+            return None
+        if not 0 <= pad_index < DRUM_PAD_COUNT:
+            return None
+        device = self._selected_drum_rack_device()
+        if device is None:
+            return None
+        pad = _drum_pads_by_note(device).get(DRUM_PAD_FIRST_NOTE + pad_index)
+        if pad is None:
+            return None
+        try:
+            chains = getattr(pad, "chains", None) or ()
+            chain = chains[0]
+            devices = getattr(chain, "devices", None) or ()
+            return devices[0]
+        except Exception:
+            return None
+
+    def device_parameters(self, device) -> tuple[DeviceParameter, ...]:
+        if device is None:
+            return ()
+        try:
+            raw_parameters = list(getattr(device, "parameters", None) or ())
+        except Exception:
+            return ()
+        parameters = []
+        for index, raw in enumerate(raw_parameters):
+            minimum = _float_attribute(raw, "min", 0.0)
+            maximum = _float_attribute(raw, "max", 1.0)
+            value = _float_attribute(raw, "value", minimum)
+            try:
+                name = str(getattr(raw, "name", "") or "")
+            except Exception:
+                name = ""
+            parameters.append(
+                DeviceParameter(
+                    index=index,
+                    name=name,
+                    min=minimum,
+                    max=maximum,
+                    value=value,
+                )
+            )
+        return tuple(parameters)
+
+    def set_device_parameter(self, device, index: int, value: float) -> bool:
+        if device is None:
+            return False
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            return False
+        if index < 0:
+            return False
+        try:
+            raw_parameters = list(getattr(device, "parameters", None) or ())
+        except Exception:
+            return False
+        if index >= len(raw_parameters):
+            return False
+        raw = raw_parameters[index]
+        try:
+            minimum = float(getattr(raw, "min", 0.0))
+            maximum = float(getattr(raw, "max", 1.0))
+            target = float(value)
+        except (TypeError, ValueError):
+            return False
+        if target != target or target in (float("inf"), float("-inf")):
+            return False
+        low = min(minimum, maximum)
+        high = max(minimum, maximum)
+        target = max(low, min(high, target))
+        try:
+            raw.value = target
+        except Exception:
+            return False
+        return True
 
     def drum_pad_notes(self) -> tuple[int, ...]:
         return tuple(slot.note for slot in self.drum_pads() if slot.populated)
@@ -377,7 +508,12 @@ class LomLiveBackend:
         if track is None:
             return None
         view = getattr(track, "view", None)
-        return getattr(view, "selected_device", None) if view is not None else None
+        if view is None:
+            return None
+        try:
+            return getattr(view, "selected_device", None)
+        except Exception:
+            return None
 
     def song_root_note(self) -> int:
         try:

@@ -10,6 +10,7 @@ from .backend import (
     DRUM_PAD_FIRST_NOTE,
     ClipKind,
     ClipNote,
+    DeviceParameter,
     SelectedClipState,
     TrackMode,
 )
@@ -51,6 +52,12 @@ CLIP_CREATE_FAILED_MESSAGE = (
     "F1Main: failed to create a clip in the selected clip slot"
 )
 STEP_EDIT_FAILED_MESSAGE = "F1Main: failed to edit the selected clip"
+PARAMETER_WRITE_FAILED_MESSAGE = "F1Main: failed to set device parameter"
+PARAMETER_BANK_SIZE = 8
+KNOB_INDEX_COUNT = 4
+CONTROL_COUNT = PARAMETER_BANK_SIZE
+PICKUP_CATCH_THRESHOLD_CC = 1.0
+MIDI_CC_MAX = 127
 
 
 @dataclass(frozen=True)
@@ -95,6 +102,12 @@ class SequencerController:
         self._pad_colours = [PadColour.OFF] * PAD_COUNT
         self._button_leds = {name: LedState.OFF for name in BUTTON_NAMES}
         self._held_pads = {}
+        self._context_track = None
+        self._context_device = None
+        self._context_parameters = ()
+        self._bank_index = 0
+        self._control_positions = [None] * CONTROL_COUNT
+        self._control_latched = [False] * CONTROL_COUNT
         self._refresh_state()
         if self._bridge is None:
             self._report_missing_bridge(log=True)
@@ -126,6 +139,16 @@ class SequencerController:
     @property
     def status_message(self):
         return self._status_message
+
+    @property
+    def bank_number(self) -> int:
+        if self._bank_count() <= 0:
+            return 0
+        return self._bank_index + 1
+
+    @property
+    def bank_count(self) -> int:
+        return self._bank_count()
 
     def pad_colour(self, index: int) -> PadColour:
         return self._pad_colours[index]
@@ -179,6 +202,7 @@ class SequencerController:
             self._picker_notes = ()
         self._refresh_clip_state()
         self._active_selection = self._default_selection(self._track_mode)
+        self._refresh_context()
         self._render_pads()
         self._render_button_leds()
 
@@ -409,6 +433,7 @@ class SequencerController:
                 return
             selection = self._drum_selection(pad)
             self._active_selection = selection
+            self._refresh_context()
             self._render_pads()
         elif self._track_mode is TrackMode.MELODIC:
             selection = self._selection_at(index)
@@ -440,6 +465,10 @@ class SequencerController:
             self._toggle_pad_mode()
         elif name == "TYPE":
             self._toggle_picker_mode()
+        elif name == "S3":
+            self._change_bank(-1)
+        elif name == "S4":
+            self._change_bank(1)
         elif name == "S1":
             self._toggle_chord_seventh()
         elif name == "S2":
@@ -491,6 +520,7 @@ class SequencerController:
             self._picker_mode = MelodicPickerMode.NOTES
         self._refresh_clip_state()
         self._active_selection = self._default_selection(self._track_mode)
+        self._refresh_context()
         self._render_pads()
         self._render_button_leds()
 
@@ -650,14 +680,137 @@ class SequencerController:
             position = 0 if delta > 0 else -1
         selection = self._drum_selection(populated[position])
         self._active_selection = selection
+        self._refresh_context()
         self._render_pads()
         self._show_display(selection.display_code)
 
+    def _bank_count(self) -> int:
+        if self._context_device is None:
+            return 0
+        parameter_count = len(self._context_parameters)
+        if parameter_count <= 0:
+            return 0
+        return (parameter_count + PARAMETER_BANK_SIZE - 1) // PARAMETER_BANK_SIZE
+
+    def _refresh_context(self) -> None:
+        try:
+            track = self._backend.selected_track()
+        except Exception:
+            track = None
+        if self._track_mode is TrackMode.DRUM:
+            pad_index = (
+                self._active_selection.pad_index
+                if self._active_selection is not None
+                else None
+            )
+            try:
+                device = (
+                    self._backend.drum_pad_device(pad_index)
+                    if pad_index is not None
+                    else None
+                )
+            except Exception:
+                device = None
+        elif self._track_mode is TrackMode.MELODIC:
+            try:
+                device = self._backend.selected_device()
+            except Exception:
+                device = None
+        else:
+            device = None
+        try:
+            parameters = (
+                tuple(self._backend.device_parameters(device))
+                if device is not None
+                else ()
+            )
+        except Exception:
+            parameters = ()
+        if track != self._context_track or device != self._context_device:
+            self._bank_index = 0
+            self._reset_pickup()
+        self._context_track = track
+        self._context_device = device
+        self._context_parameters = parameters
+        bank_count = self._bank_count()
+        if self._bank_index >= bank_count:
+            self._bank_index = max(0, bank_count - 1)
+            self._reset_pickup()
+
+    def _reset_pickup(self) -> None:
+        self._control_latched = [False] * CONTROL_COUNT
+
+    def _change_bank(self, delta: int) -> None:
+        self._refresh_context()
+        bank_count = self._bank_count()
+        if bank_count <= 1:
+            return
+        self._bank_index = (self._bank_index + delta) % bank_count
+        self._reset_pickup()
+        self._show_display(self._bank_index + 1)
+
     def _on_knob_value(self, index: int, value: int) -> None:
-        return
+        if not 0 <= index < KNOB_INDEX_COUNT:
+            return
+        self._on_control_value(index, value)
 
     def _on_fader_value(self, index: int, value: int) -> None:
-        return
+        if not 0 <= index < KNOB_INDEX_COUNT:
+            return
+        self._on_control_value(KNOB_INDEX_COUNT + index, value)
+
+    def _on_control_value(self, control_index: int, raw_value) -> None:
+        if not 0 <= control_index < CONTROL_COUNT:
+            return
+        try:
+            cc = int(raw_value)
+        except (TypeError, ValueError):
+            return
+        cc = max(0, min(MIDI_CC_MAX, cc))
+        previous_cc = self._control_positions[control_index]
+        self._control_positions[control_index] = cc
+        self._refresh_context()
+        parameter = self._parameter_for_control(control_index)
+        if parameter is None:
+            return
+        low, high = _parameter_range(parameter)
+        if high <= low:
+            self._control_latched[control_index] = True
+            self._write_parameter(parameter, low)
+            return
+        if not self._control_latched[control_index]:
+            target_cc = _parameter_position_cc(parameter, low, high)
+            if not _control_catches(
+                previous_cc, cc, target_cc, PICKUP_CATCH_THRESHOLD_CC
+            ):
+                return
+            self._control_latched[control_index] = True
+            return
+        self._write_parameter(
+            parameter, _cc_to_parameter_value(cc, low, high)
+        )
+
+    def _parameter_for_control(self, control_index: int):
+        if not self._context_parameters:
+            return None
+        parameter_index = (
+            self._bank_index * PARAMETER_BANK_SIZE + control_index
+        )
+        if not 0 <= parameter_index < len(self._context_parameters):
+            return None
+        return self._context_parameters[parameter_index]
+
+    def _write_parameter(self, parameter: DeviceParameter, value: float) -> None:
+        try:
+            written = bool(
+                self._backend.set_device_parameter(
+                    self._context_device, parameter.index, value
+                )
+            )
+        except Exception:
+            written = False
+        if not written:
+            self._report_status(PARAMETER_WRITE_FAILED_MESSAGE)
 
     def _show_display(self, value) -> None:
         self._display_value = value
@@ -671,3 +824,36 @@ class SequencerController:
         if log:
             self._log_message(message)
         self._surface.show_status(message)
+
+
+def _parameter_range(parameter: DeviceParameter) -> tuple[float, float]:
+    low = min(parameter.min, parameter.max)
+    high = max(parameter.min, parameter.max)
+    return low, high
+
+
+def _parameter_position_cc(
+    parameter: DeviceParameter, low: float, high: float
+) -> float:
+    span = high - low
+    if span <= 0:
+        return 0.0
+    normalized = (parameter.value - low) / span
+    normalized = max(0.0, min(1.0, normalized))
+    return normalized * MIDI_CC_MAX
+
+
+def _control_catches(
+    previous_cc, cc: int, target_cc: float, threshold: float
+) -> bool:
+    if abs(cc - target_cc) <= threshold:
+        return True
+    if previous_cc is None or previous_cc == cc:
+        return False
+    low = min(previous_cc, cc)
+    high = max(previous_cc, cc)
+    return low <= target_cc <= high
+
+
+def _cc_to_parameter_value(cc: int, low: float, high: float) -> float:
+    return low + (cc / float(MIDI_CC_MAX)) * (high - low)
