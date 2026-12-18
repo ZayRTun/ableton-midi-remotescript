@@ -164,8 +164,9 @@ Select both the track and a Session clip slot before playing the F1.
 Mode re-evaluates when the selected track changes, when the selected track's
 device list changes (detected on the 50 ms playback poll and on refresh), and
 on scale/root changes. Default active selection: lowest populated Drum Rack
-pad (Drum), scale root / degree 1 (Melodic Notes), or degree-1 triad (Melodic
-Chords).
+pad (Drum; if no pad is populated there is no active selection until the
+encoder cycles onto a pad), scale root / degree 1 (Melodic Notes), or
+degree-1 triad (Melodic Chords).
 
 The target clip is the **selected clip slot** on the selected track. An empty
 MIDI slot gets a 1-bar (4-beat) clip on the first Step toggle ON. Existing
@@ -288,7 +289,7 @@ confirmation on hardware**:
 | `OFF` | Empty pad / steps off / no selection | `0x00` | 0 | 0 | 0 |
 | `DIM_BLUE` | Select mode other valid pad | `0x21` | 33 | 1 | 1 |
 | `DIM_GREEN` | Select mode presence hint (has steps) | `0x22` | 34 | 1 | 2 |
-| `DIM_BLUE_GREY` | Steps mode: step has other notes only | `0x23` | 35 | 1 | 3 |
+| `DIM_BLUE_GREY` | Steps mode: step not ON for the active selection but containing notes (other/partial) | `0x23` | 35 | 1 | 3 |
 | `BRIGHT_GREEN` | Select mode active selection; Steps ON step | `0x42` | 66 | 2 | 2 |
 | `BRIGHT_WHITE` | Defined in palette; not currently emitted by V1 logic | `0x43` | 67 | 2 | 3 |
 | `BRIGHT_YELLOW` | Defined in palette; not currently emitted by V1 logic | `0x44` | 68 | 2 | 4 |
@@ -393,18 +394,22 @@ When the selected track contains a Drum Rack, Select mode is a Drum picker:
   pad 1 (bottom-left, CC 20) = note 36 ascending to pad 16 (top-right,
   CC 35) = note 51. Only notes 36–51 are represented.
 - Default active voice is the lowest populated Drum Rack pad; if the rack has
-  no populated pads, there is no active selection and controls are safe
-  no-ops (`NO_DRUM_VOICES_MESSAGE`).
-- Pad colours: active voice bright green; other populated pads dim blue;
-  populated pads whose note has steps in the selected clip dim green presence
-  hint; empty rack pads off.
+  no populated pads, there is no active selection by default (the encoder
+  still cycles all 16 pads; see below).
+- Pad colours: active populated voice bright green; other populated pads dim
+  blue; populated pads whose note has steps anywhere in the selected clip dim
+  green presence hint; empty rack pads off. While an empty pad is active, all
+  populated pads show only hint/other colours (none bright green).
 - Pressing a populated pad selects that voice (highlights it, shows its pad
   number `1`–`16` on the display) and auditions its drum note through
   `F1Bridge` (Note On velocity 100 on press, Note Off on release; channel 0).
   Pressing an empty rack pad does not select or audition and reports
   `EMPTY_DRUM_PAD_MESSAGE`.
-- Encoder turn cycles the active voice previous/next across **populated**
-  pads with wrap-around and shows the pad number; empty pads are skipped.
+- Encoder turn cycles the active pad previous/next across **all 16 pads
+  (including empty pads)** with wrap-around and shows the pad number `1`–`16`.
+  Selecting an empty pad sets the active pad number/display but produces no
+  note/audition and no notes in the active selection; the empty pad stays off
+  and Steps/encoder-push actions with an empty selection are safe no-ops.
 - Encoder push auditions the active voice as a short note (section 8.6).
 - Drum Rack context device for K1–K4/F1–F4 is the first device in the first
   chain of the active drum pad (section 8.7).
@@ -460,8 +465,9 @@ off in Notes; TYPE is a no-op in Drum mode and in Steps mode (reports
   Note On (velocity 100) for each tone on press, Note Off for each tone on
   release. Missing bridge still allows selection/display.
 - Pad colours: active chord bright green; degree pads whose complete current
-  voicing appears at any of the first 16 steps dim green presence hint; other
-  degree pads dim blue; pads beyond available degrees off.
+  voicing appears anywhere in the selected clip (full clip range, not only
+  the first bar) dim green presence hint; other degree pads dim blue; pads
+  beyond available degrees off.
 - Encoder turn shifts the starting octave and shows the current octave
   number, keeping the selected degree and voicing settings.
 - **S1 (STOP 1, CC 37)** toggles a diatonic seventh for the chord picker:
@@ -518,23 +524,28 @@ pad 2 at beat 0.25, … pad 16 at beat 3.75.
 - **Press ON step → OFF**: removes only the active selection's notes whose
   start time falls at/in that step (within tolerance; chord tones together)
   and is silent. Other voices/notes at that step and at other steps are
-  untouched. One undo group.
+  untouched. One undo group. The removed notes are remembered while the pad
+  is held so turning the encoder restores them with the edited parameter
+  (section 8.8); releasing without turning leaves the step OFF.
 - **Step ON state**: a step is ON for the active selection when the clip has
   notes for every pitch of the selection within that step's start-time
   window (`step_start − 0.001` inclusive up to `step_start + 0.25 − 0.001`),
-  so nudged notes remain owned by their step.
+  so nudged notes remain owned by their step. A step holding only some of the
+  selection's pitches (or unrelated notes) is not ON and renders dim
+  blue-grey.
 - **Steps mode pad colours** (highest precedence first):
   1. held step: cyan (`CYAN`);
   2. playhead while the selected clip plays: playhead colour (`PLAYHEAD`,
      bright yellow/white); overrides active/other/off;
   3. active selection ON step: bright green;
-  4. step with other notes/chords only: dim blue-grey;
-  5. empty step: off.
+  4. step not ON for the active selection but containing any notes (other
+     voices/notes, or only a partial chord/subset): dim blue-grey;
+  5. truly empty step: off.
   Select mode is unaffected by the playhead.
 - **No step held + encoder turn**: cycles the active selection without
-  leaving Steps mode (Drum: populated pads; Melodic Notes: the 16 picker
-  notes; Chords: available chord degrees) and shows the selection code on the
-  display. Stops/restarts selection context accordingly.
+  leaving Steps mode (Drum: all 16 pads including empty; Melodic Notes: the
+  16 picker notes; Chords: available chord degrees) and shows the selection
+  code on the display. Stops/restarts selection context accordingly.
 - **Step held + encoder turn**: edits the armed step parameter of that held
   step (section 8.8).
 - **Encoder push**: auditions the active selection (section 8.6).
@@ -556,9 +567,9 @@ behaviour:
 
 | Context | Encoder turn | Display |
 |---|---|---|
-| Select mode, Drum | Cycles the active drum pad previous/next across populated pads with wrap-around. | Pad number `1`–`16`. |
+| Select mode, Drum | Cycles the active drum pad previous/next across all 16 pads (including empty pads) with wrap-around. | Pad number `1`–`16`. |
 | Select mode, Melodic (Notes and Chords) | Shifts picker starting octave, retaining current pad/degree. | Current octave number (clamped). |
-| Steps mode, no step held | Cycles the active selection (populated drum pads / picker notes / chord degrees). | Selection code (`1`–`16` or degree `1`–`N`). |
+| Steps mode, no step held | Cycles the active selection (all 16 drum pads / picker notes / chord degrees). | Selection code (`1`–`16` or degree `1`–`N`). |
 | Steps mode, step held | Edits armed parameter of that held step (Velocity/Gate/Pitch/Nudge). | Armed parameter's current value. |
 | Audio/empty track | Safe no-op with status message. | Unchanged. |
 
@@ -632,9 +643,15 @@ held.
 - Pressing an OFF step toggles it ON and creates notes with the defaults
   below; keeping that pad held and turning the encoder shapes the freshly
   placed step. Pressing an already ON step toggles it OFF and removes its
-  notes, so there is no target to edit; holding that pad and turning the
-  encoder is a safe no-op (`STEP_PARAMETER_NO_TARGET_MESSAGE`) and the display
-  does not change.
+  notes, but its active-selection notes are captured before removal: while
+  that pad is still held, turning the encoder restores/re-adds those notes
+  with the edited parameter (works for Velocity/Gate/Pitch/Nudge in Drum,
+  Melodic Notes, and Chords). Releasing without turning leaves the step OFF
+  as before. The restore displays the edited value and each encoder tick
+  opens one undo group (the initial toggle-OFF removal is its own prior
+  group). Only when there is truly no target (e.g. empty selection/step) is
+  the turn a safe no-op with `STEP_PARAMETER_NO_TARGET_MESSAGE` and unchanged
+  display.
 - The display shows the armed parameter's current value on every encoder
   tick. Missing bridge only affects audition; editing and display still work.
 - Each encoder tick that changes the held step is one undo group. Changing
@@ -645,7 +662,7 @@ held.
 |---|---|---|
 | Velocity | 0–127, default 100 | All target notes get the raw MIDI velocity (`±1` per tick, clamped). Display raw value 0–127 (100–127 appear as `00`–`27` + dot on F1 hardware). |
 | Gate/Length | 1–16 steps, default 1 | Duration = steps × 0.25 beat (`±1` step per tick, clamped). Display steps `1`–`16`. Current steps derived by rounding `duration / 0.25` and clamping to 1–16. |
-| Pitch | scale degrees; default offset 0 | **Melodic only**; skipped/unavailable in Drum. Moves the held step's note or all chord tones by one scale degree per tick, staying in Live's global scale. For chords every tone and the chord root are transposed diatonically; the scale-degree mapping is strictly increasing, so tones stay distinct and ascending (including seventh/inversion voicings). If any moved tone (or root) would leave MIDI 0–127, the step is left unchanged and the display keeps the current degree. Display resulting scale degree of the note/chord root `1`–`7` (or `1`–`N`). |
+| Pitch | scale degrees; default offset 0 | **Melodic only**; skipped/unavailable in Drum. Moves the held step's note or all chord tones by one scale degree per tick, staying in Live's global scale. For chords every tone and the chord root are transposed diatonically; the scale-degree mapping is strictly increasing, so tones stay distinct and ascending (including seventh/inversion voicings). Movement **clamps at the MIDI 0–127 boundary**: an out-of-range move stops at the furthest common scale-degree shift that keeps every moved tone (and root) inside MIDI 0–127, so notes stay in scale with no out-of-range MIDI notes. Display resulting scale degree of the note/chord root `1`–`7` (or `1`–`N`). |
 | Nudge | 0–99 (% of one step), default 0 | `start_time = step_start + (nudge / 100) × 0.25` beat; 0 = on grid, 99 = delayed 99% of a step (`±1` per tick, clamped). Display `0`–`99`. The nudged note remains in its step's ownership window (`99%` is below the `0.25 − 0.001` cell end), so its pad stays ON and pressing it again toggles it OFF normally. |
 
 New step notes always start with Velocity 100, Gate 1 step (0.25 beat),
@@ -784,6 +801,7 @@ transient message is active.
 | Step toggle ON on empty slot | clip creation (`create_clip(4.0)`) **and** the new note(s) |
 | Step toggle ON on existing MIDI clip | the new note(s) (all chord tones in one add) |
 | Step toggle OFF | removal of all notes of the active selection at that step (chord tones together) |
+| Existing ON step edit (press ON step, keep held, turn encoder) | removal from the toggle-OFF is its own prior group; the restoring note add with the edited parameter is one group for that tick, and each further tick updates in its own group |
 | Held-step parameter change | all note updates for that single encoder change; each subsequent tick is its own group |
 | Chord Pitch edit | all transposed chord tones in one update/group |
 
@@ -794,8 +812,8 @@ transient message is active.
   clip creation.
 
 - **Selected track/mode changes** recompute Drum/Melodic/None mode, pick a
-  safe default active selection (lowest populated Drum Rack pad, scale root,
-  or Chords degree 1 if the Chords picker is retained), reset context
+  safe default active selection (lowest populated Drum Rack pad if any,
+  scale root, or Chords degree 1 if the Chords picker is retained), reset context
   device/bank to 1 (pickup unlatched), stop Record and restore Live's
   previous quantization if active, clear held step, recompute/clear playhead
   and pending display transient, and repaint pads, display, and button LEDs
@@ -820,7 +838,7 @@ transient message is active.
 
 ## 9. Pending hardware verification items (Live 12.1.11)
 
-The scripts load and 300 pure-Python unit tests pass outside Live, but the
+The scripts load and 307 pure-Python unit tests pass outside Live, but the
 following hardware/Live 12.1.11 details must be confirmed in the manual run.
 Each lists where to adjust code if the hardware/Live differs.
 
@@ -866,7 +884,7 @@ Each lists where to adjust code if the hardware/Live differs.
 | QUANT doesn't change Live's value | QUANT pressed while stopped (by design) or recording quantization enum mapping failed. | While stopped, QUANT only stores the F1 choice; it applies to Live on Record ON (or immediately if already recording). Check Log.txt for `RECORD_FAILED_MESSAGE`; verify enum aliases (section 9, item 4). |
 | Mode is Melodic on a Drum track, or no mode on an empty track | Mode detection uses the **selected track's** devices: any Drum Rack (`can_have_drum_pads`/`has_drum_pads`) gives Drum; any other device on a MIDI track gives Melodic; no device or audio track gives None. | Select the intended track; load Drum Rack on its track for Drum mode or another instrument for Melodic. Remove/none devices = safe no-op is expected. |
 | Step edits do nothing | Selected slot is audio/non-MIDI, no active selection, track None, or slot not MIDI. | Check status message (`AUDIO_CLIP_MESSAGE`, `NON_MIDI_CLIP_MESSAGE`, `NO_TARGET_CLIP_MESSAGE`, `NO_TRACK_MODE_MESSAGE`). Use a MIDI track with a MIDI clip slot; empty slot creates a 1-bar clip on first ON step. |
-| Pressing an ON step then turning encoder does nothing | Expected: pressing an ON step toggles it OFF and removes its notes, so there is no held-step target. | To edit an existing ON step, press it once to toggle OFF then again to toggle ON (placing fresh notes) and keep holding; or use undo/current workflow. The script reports `STEP_PARAMETER_NO_TARGET_MESSAGE` and leaves display unchanged. |
+| Pressing an ON step then turning encoder does nothing | The slot is audio/non-MIDI, no active selection, or the pressed step had no captured notes; otherwise pressing an ON step toggles it OFF/removes notes and, while still held, turning the encoder restores them with the edited parameter. | Keep the ON step pad held while turning; releasing without turning leaves it OFF. For genuinely missing targets the script reports `STEP_PARAMETER_NO_TARGET_MESSAGE` and leaves display unchanged. |
 | Undo reverses wrong/too little | One undo group per action; ensure Live focused on the Set and that the action actually opened a group. | REVERSE calls `Song.undo()`; step toggles (including clip creation) and each held-step encoder tick are grouped. Invalid no-ops do not open groups. Check `UNDO_FAILED_MESSAGE` if backend undo unavailable. |
 | Playhead highlight missing | Transport stopped, selected clip not playing, selected slot empty/audio, track None, or playhead only shown in Steps mode. | Start/fire the selected clip (SYNC only toggles global transport, not the clip). Ensure selected clip is playing and MIDI; switch to Steps (playhead never shows in Select). Clip position wraps modulo 4 beats over first bar. |
 | Clip-slot selection doesn't refresh Steps grid | `Song.view.highlighted_clip_slot` observer unavailable in this Live version. | Check Log.txt for `F1Main: could not observe Song.view.highlighted_clip_slot`; trigger a refresh via scene/track selection or wait for the playback poll. See section 9 item 5 for adding a refresh trigger if needed. |
@@ -891,7 +909,7 @@ audition shows status without re-logging after load). Exact texts and triggers:
 | `TRANSPORT_FAILED_MESSAGE` | `F1Main: failed to toggle Song transport` | SYNC start/stop backend failure. |
 | `UNDO_FAILED_MESSAGE` | `F1Main: failed to undo the last action` | REVERSE undo backend failure. |
 | `NO_TRACK_MODE_MESSAGE` | `F1Main: selected track has no MIDI instrument (audio or empty track)` | Selected track is audio/empty MIDI with no devices, or controls used then. |
-| `NO_DRUM_VOICES_MESSAGE` | `F1Main: Drum Rack has no populated pads` | Drum Rack with no populated pads (Select default/encoder cycle). |
+| `NO_DRUM_VOICES_MESSAGE` | `F1Main: Drum Rack has no populated pads` | Drum encoder turn when the Drum Rack pad-slot list is unavailable/empty (a rack exposing 16 slots still cycles all 16, including empty pads). |
 | `EMPTY_DRUM_PAD_MESSAGE` | `F1Main: drum pad is empty` | Pressing an empty Drum Rack pad in Drum Select. |
 | `NO_ACTIVE_SELECTION_MESSAGE` | `F1Main: no active selection` | Encoder push or unavailable selection (e.g. no chord/notes). |
 | `NO_CONTEXT_DEVICE_MESSAGE` | `F1Main: no context device parameter available` | Knob/fader moved with no context device/parameter (or out-of-range parameter index in bank). |
@@ -899,7 +917,7 @@ audition shows status without re-logging after load). Exact texts and triggers:
 | `TYPE_UNAVAILABLE_MESSAGE` | `F1Main: TYPE requires Melodic Select mode` | TYPE pressed in Drum mode or Steps mode. |
 | `MODIFIER_UNAVAILABLE_MESSAGE` | `F1Main: S1/S2 require Melodic Chords Select mode` | S1/S2 pressed outside Melodic Chords Select. |
 | `RECORD_STEPS_MODE_MESSAGE` | `F1Main: record is only available in Select mode` | CAPTURE pressed in Steps mode. |
-| `STEP_PARAMETER_NO_TARGET_MESSAGE` | `F1Main: no held step notes to edit` | Encoder turn with held step but no editable target notes (e.g. step was toggled OFF). |
+| `STEP_PARAMETER_NO_TARGET_MESSAGE` | `F1Main: no held step notes to edit` | Encoder turn with held step but no editable/captured target notes (e.g. empty selection or no notes at that step). |
 
 ## 11. Manual end-to-end verification checklist
 
