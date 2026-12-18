@@ -55,13 +55,32 @@ class Scale:
     def degree_count(self) -> int:
         return len(self.intervals)
 
+    def _degree_to_midi(self, absolute_degree: int) -> int:
+        length = len(self.intervals)
+        return (
+            self.root_note
+            + 12 * (absolute_degree // length)
+            + self.intervals[absolute_degree % length]
+        )
+
+    def _absolute_degree_position(self, pitch: int) -> int | None:
+        pitch = int(pitch)
+        offset = (pitch - self.root_note) % 12
+        try:
+            degree_index = self.intervals.index(offset)
+        except ValueError:
+            return None
+        length = len(self.intervals)
+        octave_index = (pitch - self.root_note - offset) // 12
+        return octave_index * length + degree_index
+
     def picker_notes(
         self, octave: int, count: int = PICKER_NOTE_COUNT
     ) -> tuple[int, ...]:
-        base = _root_midi_at_octave(self.root_note, octave)
         length = len(self.intervals)
+        base_degree = (octave + 2) * length
         return tuple(
-            base + 12 * (index // length) + self.intervals[index % length]
+            self._degree_to_midi(base_degree + index)
             for index in range(count)
         )
 
@@ -76,46 +95,47 @@ class Scale:
         except ValueError:
             return None
 
-    def transpose_pitch(self, pitch: int, delta: int) -> int | None:
-        """Move a scale pitch by ``delta`` scale degrees, staying in scale.
-
-        Returns ``None`` when ``pitch`` is not in the scale or the moved pitch
-        would fall outside MIDI 0..127. The mapping is strictly increasing, so
-        transposing a distinct ascending chord keeps every tone in scale,
-        distinct and ascending.
-        """
-        pitch = int(pitch)
-        offset = (pitch - self.root_note) % 12
-        try:
-            degree_index = self.intervals.index(offset)
-        except ValueError:
-            return None
-        length = len(self.intervals)
-        octave_index = (pitch - self.root_note - offset) // 12
-        absolute_index = octave_index * length + degree_index + int(delta)
-        result = (
-            self.root_note
-            + 12 * (absolute_index // length)
-            + self.intervals[absolute_index % length]
-        )
-        if not MIDI_MIN_NOTE <= result <= MIDI_MAX_NOTE:
-            return None
-        return result
-
     def transpose_pitches(
         self, pitches, delta: int
     ) -> tuple[int, ...] | None:
-        """Transpose all pitches by scale degrees, rejecting collisions/out-of-range."""
+        """Transpose all pitches by scale degrees, clamped to MIDI 0..127.
+
+        Boundary clamp: instead of rejecting an out-of-range move, movement
+        stops at the furthest common degree shift that keeps every pitch
+        inside MIDI 0..127. Every result stays in scale; because the degree
+        mapping is strictly increasing, distinct pitches remain distinct and
+        a chord keeps its intervals/order. Returns ``None`` when any source
+        pitch is not in the scale.
+        """
         source = [int(pitch) for pitch in pitches]
-        transposed = []
-        for pitch in source:
-            result = self.transpose_pitch(pitch, delta)
-            if result is None:
-                return None
-            transposed.append(result)
-        if len(set(transposed)) != len(set(source)):
+        if not source:
+            return ()
+        positions = [self._absolute_degree_position(pitch) for pitch in source]
+        if any(position is None for position in positions):
             return None
-        return tuple(transposed)
+        delta = int(delta)
+        direction = 1 if delta >= 0 else -1
+        applied = 0
+        while applied != delta:
+            candidate = applied + direction
+            if all(
+                MIDI_MIN_NOTE
+                <= self._degree_to_midi(position + candidate)
+                <= MIDI_MAX_NOTE
+                for position in positions
+            ):
+                applied = candidate
+            else:
+                break
+        return tuple(
+            self._degree_to_midi(position + applied)
+            for position in positions
+        )
+
+    def transpose_pitch(self, pitch: int, delta: int) -> int | None:
+        """Move one scale pitch by ``delta`` degrees, clamped to MIDI 0..127."""
+        moved = self.transpose_pitches((pitch,), delta)
+        return None if moved is None else moved[0]
 
     def chord_notes(
         self, degree_index: int, octave: int, degree_offsets=CHORD_TRIAD_OFFSETS
@@ -127,18 +147,12 @@ class Scale:
         degree k maps to base + 12 * (k // N) + intervals[k % N], which is
         strictly increasing in k, so wrapped chords never repeat a pitch.
         """
-        base = _root_midi_at_octave(self.root_note, octave)
-        length = len(self.intervals)
-        start = degree_index % length
-        notes = []
-        for offset in degree_offsets:
-            absolute = start + offset
-            notes.append(
-                base
-                + 12 * (absolute // length)
-                + self.intervals[absolute % length]
-            )
-        return tuple(notes)
+        base_degree = (octave + 2) * len(self.intervals)
+        start = degree_index % len(self.intervals)
+        return tuple(
+            self._degree_to_midi(base_degree + start + offset)
+            for offset in degree_offsets
+        )
 
     def chord_voicing(
         self,

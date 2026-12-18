@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, Sequence
 
+from .safety import finite_float
+
 DRUM_PAD_FIRST_NOTE = 36
 DRUM_PAD_COUNT = 16
 STEP_BEATS = 0.25
@@ -37,8 +39,8 @@ class RecordQuantization(Enum):
     THIRTY_SECOND = "1/32"
 
 
-# Documented order of Live.Song.RecordingQuantization values. Used as a
-# defensive fallback when the runtime enum member names do not match aliases.
+# Documented order of Live.Song.RecordingQuantization values, used as the
+# defensive fallback when runtime member names do not match.
 RECORD_QUANTIZATION_ORDER = (
     RecordQuantization.OFF,
     RecordQuantization.QUARTER,
@@ -51,83 +53,23 @@ RECORD_QUANTIZATION_ORDER = (
     RecordQuantization.THIRTY_SECOND,
 )
 
-# Candidate attribute/member names for Live.Song.RecordingQuantization.
-# Pending verification in Live 12.1.11; resolution tries these aliases, then
-# normalized enum member names, then the documented enum order.
+# Compact candidate names for Live.Song.RecordingQuantization members; pending
+# verification in Live 12.1.11. Resolution tries aliases/normalized names/values,
+# then falls back to the documented order above.
 LIVE_RECORDING_QUANTIZATION_ALIASES = {
-    RecordQuantization.OFF: (
-        "q_no_quantization",
-        "no_quantization",
-        "off",
-        "none",
-        "q_off",
-    ),
-    RecordQuantization.QUARTER: (
-        "q_quarter",
-        "quarter",
-        "q_1_4",
-        "1_4",
-        "q_4",
-    ),
-    RecordQuantization.EIGHTH: (
-        "q_eighth",
-        "eighth",
-        "q_8th",
-        "8th",
-        "q_1_8",
-        "1_8",
-        "q_8",
-    ),
-    RecordQuantization.EIGHTH_TRIPLET: (
-        "q_eighth_triplet",
-        "eighth_triplet",
-        "q_8th_triplet",
-        "8th_triplet",
-        "q_1_8_t",
-        "1_8_t",
-        "q_8t",
-    ),
+    RecordQuantization.OFF: ("q_no_quantization", "no_quantization"),
+    RecordQuantization.QUARTER: ("q_quarter",),
+    RecordQuantization.EIGHTH: ("q_eighth",),
+    RecordQuantization.EIGHTH_TRIPLET: ("q_eighth_triplet",),
     RecordQuantization.EIGHTH_PLUS_EIGHTH_TRIPLET: (
         "q_eighth_plus_eighth_triplet",
-        "eighth_plus_eighth_triplet",
-        "q_8th_plus_8th_triplet",
-        "q_1_8_plus_1_8_t",
-        "q_8_plus_8t",
     ),
-    RecordQuantization.SIXTEENTH: (
-        "q_sixteenth",
-        "sixteenth",
-        "q_16th",
-        "16th",
-        "q_1_16",
-        "1_16",
-        "q_16",
-    ),
-    RecordQuantization.SIXTEENTH_TRIPLET: (
-        "q_sixteenth_triplet",
-        "sixteenth_triplet",
-        "q_16th_triplet",
-        "16th_triplet",
-        "q_1_16_t",
-        "1_16_t",
-        "q_16t",
-    ),
+    RecordQuantization.SIXTEENTH: ("q_sixteenth",),
+    RecordQuantization.SIXTEENTH_TRIPLET: ("q_sixteenth_triplet",),
     RecordQuantization.SIXTEENTH_PLUS_SIXTEENTH_TRIPLET: (
         "q_sixteenth_plus_sixteenth_triplet",
-        "sixteenth_plus_sixteenth_triplet",
-        "q_16th_plus_16th_triplet",
-        "q_1_16_plus_1_16_t",
-        "q_16_plus_16t",
     ),
-    RecordQuantization.THIRTY_SECOND: (
-        "q_thirty_second",
-        "thirty_second",
-        "q_32nd",
-        "32nd",
-        "q_1_32",
-        "1_32",
-        "q_32",
-    ),
+    RecordQuantization.THIRTY_SECOND: ("q_thirty_second",),
 }
 
 
@@ -214,12 +156,6 @@ class LiveBackend(Protocol):
 
     def drum_pad_device(self, pad_index: int): ...
 
-    def drum_pad_notes(self) -> tuple[int, ...]: ...
-
-    def drum_notes_with_steps(self) -> frozenset[int]: ...
-
-    def clip_pitches(self) -> frozenset[int]: ...
-
     def selected_device(self): ...
 
     def device_parameters(self, device) -> tuple[DeviceParameter, ...]: ...
@@ -289,15 +225,33 @@ def _normalized_quantization_name(value) -> str:
     return "".join(ch for ch in str(value).lower() if ch.isalnum())
 
 
-def _recording_quantization_aliases(quantization) -> frozenset[str]:
-    raw = [quantization.name, quantization.value]
-    raw.extend(LIVE_RECORDING_QUANTIZATION_ALIASES.get(quantization, ()))
+def _quantization_keys(quantization) -> frozenset[str]:
+    raw = (
+        quantization.name,
+        quantization.value,
+        *LIVE_RECORDING_QUANTIZATION_ALIASES.get(quantization, ()),
+    )
     return frozenset(
-        normalized
-        for normalized in (
-            _normalized_quantization_name(item) for item in raw
-        )
-        if normalized
+        key
+        for key in (_normalized_quantization_name(item) for item in raw)
+        if key
+    )
+
+
+def _member_quantization_keys(member) -> frozenset[str]:
+    raw = []
+    name = getattr(member, "name", None)
+    if name is not None:
+        raw.append(name)
+    value = getattr(member, "value", None)
+    if value is not None:
+        raw.append(value)
+    if isinstance(member, str):
+        raw.append(member)
+    return frozenset(
+        key
+        for key in (_normalized_quantization_name(item) for item in raw)
+        if key
     )
 
 
@@ -320,21 +274,16 @@ def resolve_recording_quantization_member(quantization, namespace):
     """Resolve a neutral quantization to a ``Live.Song`` enum member."""
     if not isinstance(quantization, RecordQuantization) or namespace is None:
         return None
-    candidate_names = (
-        quantization.name,
-        *LIVE_RECORDING_QUANTIZATION_ALIASES.get(quantization, ()),
-    )
-    for name in candidate_names:
-        try:
-            member = getattr(namespace, name, None)
-        except Exception:
-            member = None
-        if member is not None:
-            return member
+    try:
+        member = getattr(namespace, quantization.name, None)
+    except Exception:
+        member = None
+    if member is not None:
+        return member
+    wanted = _quantization_keys(quantization)
     members = _recording_quantization_members(namespace)
-    aliases = _recording_quantization_aliases(quantization)
     for member in members:
-        if _normalized_quantization_name(getattr(member, "name", "")) in aliases:
+        if _member_quantization_keys(member) & wanted:
             return member
     index = RECORD_QUANTIZATION_ORDER.index(quantization)
     if index < len(members):
@@ -348,21 +297,18 @@ def recording_quantization_from_member(member, namespace=None):
         return None
     if isinstance(member, RecordQuantization):
         return member
-    name = getattr(member, "name", None)
-    if isinstance(name, str):
-        normalized = _normalized_quantization_name(name)
-        for quantization in RECORD_QUANTIZATION_ORDER:
-            if normalized in _recording_quantization_aliases(quantization):
-                return quantization
-    if isinstance(member, str):
-        normalized = _normalized_quantization_name(member)
-        for quantization in RECORD_QUANTIZATION_ORDER:
-            if normalized in _recording_quantization_aliases(quantization):
-                return quantization
+    keys = _member_quantization_keys(member)
+    for quantization in RECORD_QUANTIZATION_ORDER:
+        if _quantization_keys(quantization) & keys:
+            return quantization
     if namespace is not None:
         for quantization in RECORD_QUANTIZATION_ORDER:
-            resolved = resolve_recording_quantization_member(quantization, namespace)
-            if resolved is not None and (resolved is member or resolved == member):
+            resolved = resolve_recording_quantization_member(
+                quantization, namespace
+            )
+            if resolved is not None and (
+                resolved is member or resolved == member
+            ):
                 return quantization
     if isinstance(member, Enum):
         members = _recording_quantization_members(type(member))
@@ -497,16 +443,6 @@ def _float_attribute(source, name, default):
         return float(getattr(source, name, default))
     except Exception:
         return float(default)
-
-
-def _finite_float(value, default: float) -> float:
-    try:
-        number = float(value)
-    except Exception:
-        return float(default)
-    if number != number or number in (float("inf"), float("-inf")):
-        return float(default)
-    return number
 
 
 def _drum_pads_by_note(device) -> dict:
@@ -653,10 +589,10 @@ class LomLiveBackend:
         try:
             minimum = float(getattr(raw, "min", 0.0))
             maximum = float(getattr(raw, "max", 1.0))
-            target = float(value)
         except (TypeError, ValueError):
             return False
-        if target != target or target in (float("inf"), float("-inf")):
+        target = finite_float(value, None)
+        if target is None:
             return False
         low = min(minimum, maximum)
         high = max(minimum, maximum)
@@ -666,9 +602,6 @@ class LomLiveBackend:
         except Exception:
             return False
         return True
-
-    def drum_pad_notes(self) -> tuple[int, ...]:
-        return tuple(slot.note for slot in self.drum_pads() if slot.populated)
 
     def _selected_clip_slot(self):
         view = getattr(self._song, "view", None)
@@ -893,7 +826,7 @@ class LomLiveBackend:
             raw = getattr(self._song, "current_song_time", 0.0)
         except Exception:
             raw = 0.0
-        return _finite_float(raw, 0.0)
+        return finite_float(raw, 0.0)
 
     def selected_clip_is_playing(self) -> bool:
         slot = self._selected_clip_slot()
@@ -922,7 +855,7 @@ class LomLiveBackend:
             except Exception:
                 raw = None
             if raw is not None:
-                position = _finite_float(raw, -1.0)
+                position = finite_float(raw, -1.0)
                 if position >= 0.0:
                     return position
         return self.song_current_time()
@@ -1099,18 +1032,6 @@ class LomLiveBackend:
                 )
             )
         return self.add_clip_notes(new_notes)
-
-    def clip_pitches(self) -> frozenset[int]:
-        clip = self._selected_clip()
-        if clip is None or not _clip_is_midi(clip):
-            return frozenset()
-        length = _clip_length(clip) or BAR_BEATS
-        return frozenset(
-            note.pitch for note in self.read_clip_notes(0.0, length)
-        )
-
-    def drum_notes_with_steps(self) -> frozenset[int]:
-        return self.clip_pitches()
 
     def selected_device(self):
         track = self._selected_track()

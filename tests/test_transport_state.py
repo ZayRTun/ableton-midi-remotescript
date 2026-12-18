@@ -42,81 +42,22 @@ from tests.fakes.framework import (
 from tests.fakes.live import (
     FakeDevice,
     FakeDeviceParameter,
-    FakeLiveBackend,
+    FakeLomBackend,
     FakeSong,
     FakeTrack,
     RecordingQuantization,
     make_drum_rack,
 )
-from tests.fakes.surface import FakeNoteBridge, FakeSurfaceOutput
+from tests.fakes.surface import FakeNoteBridge
+from tests.fixtures import (
+    FakeClock,
+    build_controller,
+    drum_song,
+    make_device,
+    melodic_device_song,
+)
 
 install_fake_framework()
-
-
-class FakeClock:
-    def __init__(self, now=0.0):
-        self.now = float(now)
-
-    def __call__(self):
-        return self.now
-
-
-def build_controller(song=None, bridge="default", clock=None):
-    if song is None:
-        song = FakeSong()
-    if bridge == "default":
-        bridge = FakeNoteBridge()
-    backend = FakeLiveBackend(song)
-    surface = FakeSurfaceOutput()
-    logs = []
-    controller = SequencerController(
-        backend=backend,
-        bridge=bridge,
-        surface=surface,
-        log_message=logs.append,
-        clock=clock,
-    )
-    return controller, surface, logs, backend, song
-
-
-def drum_song(populated=(36, 38), clip_slots_count=1):
-    track = FakeTrack(
-        name="Drums",
-        devices=[make_drum_rack(populated)],
-        clip_slots_count=clip_slots_count,
-    )
-    song = FakeSong(tracks=[track])
-    song.select_track(track)
-    return song, track
-
-
-def melodic_song(root_note=0, clip_slots_count=1, selected_device=True):
-    device = make_device("Drift", 8, value=0.5)
-    track = FakeTrack(
-        name="Synth",
-        devices=[device],
-        clip_slots_count=clip_slots_count,
-    )
-    if selected_device:
-        track.view.selected_device = device
-    song = FakeSong(tracks=[track], root_note=root_note)
-    song.select_track(track)
-    return song, track, device
-
-
-def make_device(name="Device", parameter_count=8, value=0.5):
-    return FakeDevice(
-        name=name,
-        parameters=[
-            FakeDeviceParameter(
-                name="P%d" % index,
-                value=value,
-                min=0.0,
-                max=1.0,
-            )
-            for index in range(parameter_count)
-        ],
-    )
 
 
 def seed_notes(track, slot_index, notes):
@@ -130,7 +71,7 @@ def seed_notes(track, slot_index, notes):
 class BackendTransportUndoTests(unittest.TestCase):
     def test_backend_delegates_transport_undo_and_undo_steps(self):
         song = FakeSong()
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         self.assertFalse(backend.song_is_playing())
         self.assertTrue(backend.start_playing())
@@ -158,7 +99,7 @@ class BackendTransportUndoTests(unittest.TestCase):
         song.undo = boom
         song.begin_undo_step = boom
         song.end_undo_step = boom
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         self.assertFalse(backend.start_playing())
         self.assertFalse(backend.stop_playing())
@@ -170,7 +111,7 @@ class BackendTransportUndoTests(unittest.TestCase):
 class SyncTransportTests(unittest.TestCase):
     def test_sync_toggles_play_stop_and_updates_led(self):
         song, track = drum_song()
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
 
         self.assertFalse(song.is_playing)
         self.assertEqual(controller.button_led("SYNC"), LedState.OFF)
@@ -190,7 +131,7 @@ class SyncTransportTests(unittest.TestCase):
 
     def test_sync_led_follows_external_transport_on_tick_and_refresh(self):
         song, track = drum_song()
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
 
         song.start_playing()
         controller.tick()
@@ -212,7 +153,7 @@ class SyncTransportTests(unittest.TestCase):
 
     def test_sync_failure_is_safe_and_reports_status(self):
         song, track = drum_song()
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
 
         def boom():
             raise RuntimeError("transport unavailable")
@@ -235,7 +176,7 @@ class ReverseUndoTests(unittest.TestCase):
             0,
             [{"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}],
         )
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
 
@@ -253,7 +194,7 @@ class ReverseUndoTests(unittest.TestCase):
 
     def test_reverse_failure_is_safe_and_reports_status(self):
         song, track = drum_song()
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
 
         def boom():
             raise RuntimeError("undo unavailable")
@@ -269,7 +210,7 @@ class ReverseUndoTests(unittest.TestCase):
 class UndoGroupingTests(unittest.TestCase):
     def test_first_on_step_wraps_clip_creation_and_note_add_in_one_group(self):
         song, track = drum_song(populated=(36,))
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         song.clear_undo_log()
         controller.handle(ButtonPress(name="BROWSE"))
 
@@ -287,7 +228,7 @@ class UndoGroupingTests(unittest.TestCase):
     def test_existing_clip_step_on_is_one_group(self):
         song, track = drum_song(populated=(36,))
         seed_notes(track, 0, [])
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         song.clear_undo_log()
         controller.handle(ButtonPress(name="BROWSE"))
 
@@ -308,7 +249,7 @@ class UndoGroupingTests(unittest.TestCase):
             0,
             [{"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}],
         )
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         song.clear_undo_log()
         controller.handle(ButtonPress(name="BROWSE"))
 
@@ -323,9 +264,9 @@ class UndoGroupingTests(unittest.TestCase):
         self.assertEqual(song.ungrouped_mutations, [])
 
     def test_chord_step_on_and_off_each_use_one_group_with_all_tones(self):
-        song, track, device = melodic_song()
+        song, track, device = melodic_device_song()
         seed_notes(track, 0, [])
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
         song.clear_undo_log()
@@ -358,7 +299,7 @@ class UndoGroupingTests(unittest.TestCase):
 
     def test_parameter_edit_creates_one_group_per_encoder_change(self):
         song, track = drum_song(populated=(36,))
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(PadPress(index=0))
         song.clear_undo_log()
@@ -381,8 +322,8 @@ class UndoGroupingTests(unittest.TestCase):
         self.assertEqual(song.ungrouped_mutations, [])
 
     def test_chord_pitch_edit_updates_all_tones_in_one_group(self):
-        song, track, device = melodic_song()
-        controller, surface, logs, backend, song = build_controller(song)
+        song, track, device = melodic_device_song()
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(PadPress(index=0))
@@ -404,15 +345,10 @@ class UndoGroupingTests(unittest.TestCase):
         )
 
     def test_no_target_parameter_edit_does_not_open_group_or_change_display(self):
-        song, track = drum_song(populated=(36,))
-        seed_notes(
-            track,
-            0,
-            [{"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}],
-        )
-        controller, surface, logs, backend, song = build_controller(song)
+        song, track = drum_song(populated=())
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
-        controller.handle(PadPress(index=0))  # ON -> OFF leaves no target
+        controller.handle(PadPress(index=0))  # no active selection target
         display_before = controller.display_value
         song.clear_undo_log()
 
@@ -425,9 +361,36 @@ class UndoGroupingTests(unittest.TestCase):
         self.assertIn(STEP_PARAMETER_NO_TARGET_MESSAGE, surface.status_messages)
         self.assertEqual(controller.status_message, STEP_PARAMETER_NO_TARGET_MESSAGE)
 
+    def test_existing_on_step_edit_restores_notes_in_one_group(self):
+        song, track = drum_song(populated=(36,))
+        seed_notes(
+            track,
+            0,
+            [{"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}],
+        )
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(PadPress(index=0))  # ON -> OFF removes the notes
+        self.assertEqual(track.clip_slots[0].clip.notes, [])
+        song.clear_undo_log()
+
+        controller.handle(EncoderDelta(delta=1))
+
+        self.assertEqual(len(song.undo_groups), 1)
+        self.assertEqual(len(song.undo_groups[0].mutations), 1)
+        kind, payload = song.undo_groups[0].mutations[0]
+        self.assertEqual(kind, "add_notes")
+        self.assertEqual(payload, (36,))
+        self.assertEqual(song.ungrouped_mutations, [])
+        restored = track.clip_slots[0].clip.notes
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in restored], [(36, 101)]
+        )
+        self.assertEqual(controller.display_value, 101)
+
     def test_failed_parameter_update_still_closes_group_and_reports(self):
         song, track = drum_song(populated=(36,))
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(PadPress(index=0))
         song.clear_undo_log()
@@ -447,7 +410,7 @@ class UndoGroupingTests(unittest.TestCase):
 
     def test_failed_note_add_after_clip_creation_still_closes_group(self):
         song, track = drum_song(populated=(36,))
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
         song.clear_undo_log()
 
@@ -472,7 +435,7 @@ class UndoGroupingTests(unittest.TestCase):
         slot.create_clip(4.0)
         slot.clip.is_audio_clip = True
         slot.clip.is_midi_clip = False
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
         song.clear_undo_log()
 
@@ -500,7 +463,7 @@ class StateResetTests(unittest.TestCase):
         melodic_track.view.selected_device = device
         song = FakeSong(tracks=[drum_track, melodic_track], root_note=0)
         song.select_track(drum_track)
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
 
         controller.handle(PadPress(index=4))  # select higher drum pad 40
         self.assertEqual(controller.active_selection.notes, (40,))
@@ -529,7 +492,7 @@ class StateResetTests(unittest.TestCase):
         empty_midi = FakeTrack(name="Empty MIDI", devices=[], clip_slots_count=1)
         song = FakeSong(tracks=[audio_track, empty_midi])
         song.select_track(audio_track)
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
 
         self.assertEqual(controller.track_mode, TrackMode.NONE)
         self.assertIsNone(controller.active_selection)
@@ -556,7 +519,7 @@ class StateResetTests(unittest.TestCase):
         song, track = drum_song(populated=(36, 38))
         other = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
         song.tracks.append(other)
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(PadPress(index=0))
         self.assertEqual(controller.held_step_index, 0)
@@ -577,7 +540,7 @@ class StateResetTests(unittest.TestCase):
         )
         song = FakeSong(tracks=[track], root_note=0)
         song.select_track(track)
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         self.assertEqual(controller.track_mode, TrackMode.MELODIC)
         self.assertEqual(controller.active_selection.notes, (60,))
 
@@ -605,7 +568,7 @@ class StateResetTests(unittest.TestCase):
         )
         song = FakeSong(tracks=[track], root_note=0)
         song.select_track(track)
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         self.assertEqual(controller.track_mode, TrackMode.MELODIC)
 
         rack = make_drum_rack((40, 42))
@@ -626,8 +589,8 @@ class StateResetTests(unittest.TestCase):
         )
         other = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
         song.tracks.append(other)
-        controller, surface, logs, backend, song = build_controller(
-            song, clock=clock
+        controller, surface, logs, backend = build_controller(
+            song, bridge=FakeNoteBridge(), clock=clock
         )
         slot = track.clip_slots[0]
         song.start_playing()
@@ -656,7 +619,7 @@ class StateResetTests(unittest.TestCase):
             root_note=0,
         )
         song.select_track(first_track)
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(PadPress(index=2))
         self.assertEqual(controller.active_selection.pad_index, 2)
@@ -697,9 +660,9 @@ class StateResetTests(unittest.TestCase):
         )
         song = FakeSong(tracks=[track])
         song.select_track(track)
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
-        controller.handle(EncoderDelta(delta=1))  # active voice 38
+        controller.handle(EncoderDelta(delta=2))  # active voice 38
         self.assertEqual(controller.active_selection.notes, (38,))
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
@@ -730,14 +693,14 @@ class StateResetTests(unittest.TestCase):
         seed_notes(track, 1, [])
         track.clip_slots[1].clip.is_audio_clip = True
         track.clip_slots[1].clip.is_midi_clip = False
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
 
         song.select_track(track, clip_slot_index=1)
         controller.handle(Refresh())
 
-        self.assertEqual(controller._clip_state.kind, ClipKind.AUDIO)
+        self.assertEqual(controller.clip_kind, ClipKind.AUDIO)
         self.assertTrue(
             all(controller.pad_colour(i) == PadColour.OFF for i in range(16))
         )
@@ -748,7 +711,7 @@ class StateResetTests(unittest.TestCase):
     def test_selected_clip_slot_change_while_recording_stops_record_safely(self):
         song, track = drum_song(populated=(36,), clip_slots_count=2)
         song.midi_recording_quantization = RecordingQuantization.QUARTER
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="CAPTURE"))
         self.assertTrue(controller.recording)
 
@@ -767,7 +730,7 @@ class StateResetTests(unittest.TestCase):
 class NoOpErrorFeedbackTests(unittest.TestCase):
     def test_type_outside_melodic_select_logs_and_shows_status(self):
         song, track = drum_song()
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         display_before = controller.display_value
 
         controller.handle(ButtonPress(name="TYPE"))
@@ -779,8 +742,8 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         self.assertIn(TYPE_UNAVAILABLE_MESSAGE, surface.status_messages)
         self.assertEqual(controller.status_message, TYPE_UNAVAILABLE_MESSAGE)
 
-        song, track, device = melodic_song()
-        controller, surface, logs, backend, song = build_controller(song)
+        song, track, device = melodic_device_song()
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(ButtonPress(name="TYPE"))
         self.assertEqual(controller.picker_mode, MelodicPickerMode.NOTES)
@@ -789,7 +752,7 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
 
     def test_s1_s2_outside_chords_log_and_show_status_without_display_change(self):
         song, track = drum_song()
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="S1"))
         controller.handle(ButtonPress(name="S2"))
         self.assertIn(MODIFIER_UNAVAILABLE_MESSAGE, logs)
@@ -797,8 +760,8 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         self.assertEqual(controller.status_message, MODIFIER_UNAVAILABLE_MESSAGE)
         self.assertIsNone(controller.display_value)
 
-        song, track, device = melodic_song()
-        controller, surface, logs, backend, song = build_controller(song)
+        song, track, device = melodic_device_song()
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
         displays_before = list(surface.displays)
@@ -810,7 +773,7 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
 
     def test_capture_in_steps_logs_and_shows_status(self):
         song, track = drum_song()
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
 
         controller.handle(ButtonPress(name="CAPTURE"))
@@ -823,8 +786,8 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         self.assertEqual(controller.status_message, RECORD_STEPS_MODE_MESSAGE)
 
     def test_missing_context_device_and_banks_report_status(self):
-        song, track, device = melodic_song(selected_device=False)
-        controller, surface, logs, backend, song = build_controller(song)
+        song, track, device = melodic_device_song(selected_device=False)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         self.assertEqual(controller.bank_count, 0)
 
         controller.handle(KnobValue(index=0, value=64))
@@ -843,15 +806,25 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
 
     def test_empty_drum_pad_and_no_drum_voices_report_status(self):
         song, track = drum_song(populated=())
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         self.assertIsNone(controller.active_selection)
 
+        # With 16 empty pad slots, the encoder cycles them safely.
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.notes, ())
+        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.display_value, 1)
+        self.assertNotIn(NO_DRUM_VOICES_MESSAGE, logs)
+
+        # A backend that reports no pad slots still reports NO_DRUM_VOICES.
+        backend.drum_pads = lambda: ()
+        controller.handle(Refresh())
         controller.handle(EncoderDelta(delta=1))
         self.assertIn(NO_DRUM_VOICES_MESSAGE, logs)
         self.assertIn(NO_DRUM_VOICES_MESSAGE, surface.status_messages)
 
         song, track = drum_song(populated=(36,))
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(PadPress(index=5))
         self.assertIn(EMPTY_DRUM_PAD_MESSAGE, logs)
         self.assertIn(EMPTY_DRUM_PAD_MESSAGE, surface.status_messages)
@@ -859,7 +832,7 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
 
     def test_encoder_push_without_selection_reports_status(self):
         song, track = drum_song(populated=())
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
 
         controller.handle(ButtonPress(name="ENCODER_PUSH"))
 
@@ -871,7 +844,7 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         track = FakeTrack(name="Audio", has_midi_input=False, clip_slots_count=1)
         song = FakeSong(tracks=[track])
         song.select_track(track)
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
 
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=1))
@@ -882,7 +855,7 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
 
     def test_missing_bridge_step_edits_still_work_with_status(self):
         song, track = drum_song(populated=(36,))
-        controller, surface, logs, backend, song = build_controller(
+        controller, surface, logs, backend = build_controller(
             song, bridge=None
         )
         self.assertIn(MISSING_BRIDGE_MESSAGE, logs)
@@ -905,7 +878,7 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         slot.create_clip(4.0)
         slot.clip.is_audio_clip = False
         slot.clip.is_midi_clip = False
-        controller, surface, logs, backend, song = build_controller(song)
+        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
 
         controller.handle(PadPress(index=0))

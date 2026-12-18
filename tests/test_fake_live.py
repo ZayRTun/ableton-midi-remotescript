@@ -5,7 +5,7 @@ from tests.fakes.live import (
     FakeDevice,
     FakeDeviceParameter,
     FakeDrumPad,
-    FakeLiveBackend,
+    FakeLomBackend,
     FakeNote,
     FakeSong,
     FakeTrack,
@@ -14,7 +14,7 @@ from tests.fakes.live import (
 )
 
 
-class FakeLiveBackendTests(unittest.TestCase):
+class FakeLomBackendTests(unittest.TestCase):
     def test_song_scale_root_and_transport_state(self):
         song = FakeSong(root_note=2, scale_name="Dorian", scale_intervals=[0, 2, 3, 5, 7, 9, 10])
 
@@ -104,10 +104,13 @@ class FakeLiveBackendTests(unittest.TestCase):
         track = FakeTrack(name="Drums", devices=[device])
         song = FakeSong(tracks=[track])
         song.select_track(track)
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         self.assertEqual(backend.selected_track_mode(), TrackMode.DRUM)
-        self.assertEqual(backend.drum_pad_notes(), (36, 40))
+        self.assertEqual(
+            [slot.note for slot in backend.drum_pads() if slot.populated],
+            [36, 40],
+        )
 
     def test_backend_track_modes_and_root_note(self):
         drum_track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
@@ -115,7 +118,7 @@ class FakeLiveBackendTests(unittest.TestCase):
         audio_track = FakeTrack(name="Audio", has_midi_input=False)
         empty_track = FakeTrack(name="Empty MIDI", devices=[])
         song = FakeSong(tracks=[drum_track, melodic_track, audio_track, empty_track], root_note=5)
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         song.select_track(drum_track)
         self.assertEqual(backend.selected_track_mode(), TrackMode.DRUM)
@@ -142,7 +145,7 @@ class FakeLiveBackendTests(unittest.TestCase):
         track = FakeTrack(name="Drums", devices=[rack])
         song = FakeSong(tracks=[track])
         song.select_track(track)
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         pads = backend.drum_pads()
 
@@ -150,39 +153,13 @@ class FakeLiveBackendTests(unittest.TestCase):
         self.assertEqual([pad.index for pad in pads], list(range(16)))
         self.assertEqual([pad.note for pad in pads], list(range(36, 52)))
         self.assertEqual([pad.note for pad in pads if pad.populated], [37, 51])
-        self.assertEqual(backend.drum_pad_notes(), (37, 51))
-
-    def test_drum_notes_with_steps_reads_selected_clip_slot(self):
-        rack = make_drum_rack((36, 40), empty_notes=(38,))
-        track = FakeTrack(name="Drums", devices=[rack], clip_slots_count=2)
-        song = FakeSong(tracks=[track])
-        song.select_track(track, clip_slot_index=0)
-        backend = FakeLiveBackend(song)
-
-        self.assertEqual(backend.drum_notes_with_steps(), frozenset())
-
-        slot = track.clip_slots[0]
-        slot.create_clip(4.0)
-        slot.clip.add_new_notes(
-            {
-                "notes": [
-                    {"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100},
-                    {"pitch": 38, "start_time": 1.0, "duration": 0.25, "velocity": 100},
-                    {"pitch": 38, "start_time": 1.5, "duration": 0.25, "velocity": 100},
-                ]
-            }
-        )
-        self.assertEqual(backend.drum_notes_with_steps(), frozenset({36, 38}))
-
-        song.select_track(track, clip_slot_index=1)
-        self.assertEqual(backend.drum_notes_with_steps(), frozenset())
 
     def test_selected_clip_state_reports_empty_midi_and_audio_slots(self):
         rack = make_drum_rack((36,))
         track = FakeTrack(name="Drums", devices=[rack], clip_slots_count=3)
         song = FakeSong(tracks=[track])
         song.select_track(track, clip_slot_index=0)
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         state = backend.selected_clip_state()
         self.assertEqual(state.kind, ClipKind.EMPTY)
@@ -239,7 +216,7 @@ class FakeLiveBackendTests(unittest.TestCase):
                 ]
             }
         )
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         state = backend.selected_clip_state()
 
@@ -254,11 +231,82 @@ class FakeLiveBackendTests(unittest.TestCase):
             [],
         )
 
+    def test_read_clip_notes_spans_full_clip_and_ignores_audio_or_empty_slots(self):
+        track = FakeTrack(
+            name="Synth",
+            devices=[FakeDevice(name="Drift")],
+            clip_slots_count=3,
+        )
+        song = FakeSong(tracks=[track])
+        song.select_track(track, clip_slot_index=0)
+        slot = track.clip_slots[0]
+        slot.create_clip(8.0)
+        slot.clip.add_new_notes(
+            {
+                "notes": [
+                    {"pitch": 60, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+                    {"pitch": 64, "start_time": 4.5, "duration": 0.25, "velocity": 100},
+                ]
+            }
+        )
+        audio_slot = track.clip_slots[1]
+        audio_slot.create_clip(4.0)
+        audio_slot.clip.is_audio_clip = True
+        audio_slot.clip.is_midi_clip = False
+        backend = FakeLomBackend(song)
+
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in backend.read_clip_notes(0.0, 8.0)],
+            [(60, 0.0), (64, 4.5)],
+        )
+        song.select_track(track, clip_slot_index=1)
+        self.assertEqual(backend.read_clip_notes(0.0, 8.0), ())
+        song.select_track(track, clip_slot_index=2)
+        self.assertEqual(backend.read_clip_notes(0.0, 8.0), ())
+
+    def test_read_clip_notes_follows_selected_clip_slot(self):
+        track = FakeTrack(
+            name="Drums",
+            devices=[make_drum_rack((36, 38))],
+            clip_slots_count=2,
+        )
+        first = track.clip_slots[0]
+        first.create_clip(4.0)
+        first.clip.add_new_notes(
+            {
+                "notes": [
+                    {"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}
+                ]
+            }
+        )
+        second = track.clip_slots[1]
+        second.create_clip(4.0)
+        second.clip.add_new_notes(
+            {
+                "notes": [
+                    {"pitch": 38, "start_time": 0.25, "duration": 0.25, "velocity": 100}
+                ]
+            }
+        )
+        song = FakeSong(tracks=[track])
+        song.select_track(track, clip_slot_index=0)
+        backend = FakeLomBackend(song)
+
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in backend.read_clip_notes(0.0, 4.0)],
+            [(36, 0.0)],
+        )
+        song.select_track(track, clip_slot_index=1)
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in backend.read_clip_notes(0.0, 4.0)],
+            [(38, 0.25)],
+        )
+
     def test_create_clip_creates_one_bar_midi_clip_and_fails_safely(self):
         track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
         song = FakeSong(tracks=[track])
         song.select_track(track)
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         self.assertTrue(backend.create_clip(4.0))
         self.assertTrue(track.clip_slots[0].has_clip)
@@ -290,7 +338,7 @@ class FakeLiveBackendTests(unittest.TestCase):
         track = FakeTrack(name="Drums", devices=[make_drum_rack((36, 38))])
         song = FakeSong(tracks=[track])
         song.select_track(track)
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
         self.assertTrue(backend.create_clip(4.0))
 
         self.assertTrue(
@@ -340,7 +388,7 @@ class FakeLiveBackendTests(unittest.TestCase):
         track = FakeTrack(name="Drums", devices=[make_drum_rack((36, 38))])
         song = FakeSong(tracks=[track])
         song.select_track(track)
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
         self.assertTrue(backend.create_clip(4.0))
         self.assertTrue(
             backend.add_clip_notes(
@@ -398,7 +446,7 @@ class FakeLiveBackendTests(unittest.TestCase):
         track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
         song = FakeSong(tracks=[track])
         song.select_track(track)
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
         self.assertTrue(backend.create_clip(4.0))
         self.assertTrue(
             backend.add_clip_notes(
@@ -433,7 +481,7 @@ class FakeLiveBackendTests(unittest.TestCase):
         track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
         song = FakeSong(tracks=[track])
         song.select_track(track)
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
         self.assertFalse(
             backend.update_clip_notes(
                 [
@@ -488,7 +536,7 @@ class FakeLiveBackendTests(unittest.TestCase):
         track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
         song = FakeSong(tracks=[track])
         song.select_track(track)
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
         self.assertTrue(backend.create_clip(4.0))
         self.assertTrue(
             backend.add_clip_notes(
@@ -558,7 +606,7 @@ class FakeLiveBackendTests(unittest.TestCase):
 
         clip.get_notes_extended = get_notes_extended
         clip.apply_note_modifications = apply_note_modifications
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         self.assertTrue(
             backend.update_clip_notes(
@@ -592,7 +640,7 @@ class FakeLiveBackendTests(unittest.TestCase):
             scale_intervals=[0, 2, 3, 5, 7, 8, 10],
         )
         song.select_track(track)
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         self.assertEqual(backend.song_root_note(), 3)
         self.assertEqual(backend.song_scale_name(), "Minor")
@@ -624,33 +672,6 @@ class FakeLiveBackendTests(unittest.TestCase):
             getattr(song, "remove_%s_listener" % name)(callback)
         song.root_note = 0
         self.assertEqual(calls, ["root_note", "scale_name", "scale_intervals"])
-
-    def test_clip_pitches_reads_full_clip_and_ignores_audio_and_empty_slots(self):
-        track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")], clip_slots_count=2)
-        song = FakeSong(tracks=[track])
-        song.select_track(track)
-        backend = FakeLiveBackend(song)
-
-        self.assertEqual(backend.clip_pitches(), frozenset())
-
-        slot = track.clip_slots[0]
-        slot.create_clip(8.0)
-        slot.clip.add_new_notes(
-            {
-                "notes": [
-                    {"pitch": 60, "start_time": 0.0, "duration": 0.25, "velocity": 100},
-                    {"pitch": 64, "start_time": 4.5, "duration": 0.25, "velocity": 100},
-                ]
-            }
-        )
-        self.assertEqual(backend.clip_pitches(), frozenset({60, 64}))
-
-        audio_slot = track.clip_slots[1]
-        audio_slot.create_clip(4.0)
-        audio_slot.clip.is_audio_clip = True
-        audio_slot.clip.is_midi_clip = False
-        song.select_track(track, clip_slot_index=1)
-        self.assertEqual(backend.clip_pitches(), frozenset())
 
     def test_device_parameters_are_mutable(self):
         parameter = FakeDeviceParameter(name="Cutoff", value=0.5, min=0.0, max=1.0)

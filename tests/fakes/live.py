@@ -642,7 +642,14 @@ class FakeSong:
         return track
 
 
-class FakeLiveBackend(LomLiveBackend):
+class FakeLomBackend(LomLiveBackend):
+    """LOM-adapter backend fixture over the in-memory FakeSong objects.
+
+    This subclasses ``LomLiveBackend`` deliberately: controller tests exercise
+    the production LOM-mapping adapter against FakeSong rather than a separate
+    backend seam implementation.
+    """
+
     def __init__(self, song=None):
         self.song = song if song is not None else FakeSong()
         super().__init__(self.song)

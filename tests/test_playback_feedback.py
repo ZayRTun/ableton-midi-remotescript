@@ -4,7 +4,6 @@ from F1Main import control_map
 from F1Main.controller import (
     DISPLAY_TRANSIENT_SECONDS,
     PadMode,
-    SequencerController,
 )
 from F1Main.events import (
     ButtonPress,
@@ -21,40 +20,15 @@ from tests.fakes.framework import (
 )
 from tests.fakes.live import (
     FakeDevice,
-    FakeLiveBackend,
+    FakeLomBackend,
     FakeSong,
     FakeTrack,
     make_drum_rack,
 )
-from tests.fakes.surface import FakeNoteBridge, FakeSurfaceOutput
+from tests.fakes.surface import FakeNoteBridge
+from tests.fixtures import FakeClock, build_controller
 
 install_fake_framework()
-
-
-class FakeClock:
-    def __init__(self, now=0.0):
-        self.now = float(now)
-
-    def __call__(self):
-        return self.now
-
-    def advance(self, seconds):
-        self.now += seconds
-
-
-def build_controller(song=None, clock=None, bridge=None):
-    if song is None:
-        song = FakeSong()
-    backend = FakeLiveBackend(song)
-    surface = FakeSurfaceOutput()
-    controller = SequencerController(
-        backend=backend,
-        bridge=bridge,
-        surface=surface,
-        log_message=lambda message: None,
-        clock=clock,
-    )
-    return controller, surface, backend, song
 
 
 def _drum_clip_song(populated=(36, 38), notes=()):
@@ -94,7 +68,7 @@ def _start_playback(song, slot, position=0.0):
 class PlaybackBackendTests(unittest.TestCase):
     def test_backend_exposes_song_and_selected_clip_playback_state(self):
         song, track, slot = _drum_clip_song()
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         self.assertFalse(backend.song_is_playing())
         self.assertEqual(backend.song_current_time(), 0.0)
@@ -117,7 +91,7 @@ class PlaybackBackendTests(unittest.TestCase):
         slot.is_playing = True
         del slot.clip.playing_position
         del slot.is_playing
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         self.assertTrue(backend.selected_clip_is_playing())
         self.assertEqual(backend.selected_clip_playing_position(), 1.25)
@@ -131,7 +105,7 @@ class PlaybackBackendTests(unittest.TestCase):
         song.current_song_time = 2.5
         slot.is_playing = True
         slot.clip.playing_position = -1.0
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         self.assertEqual(backend.selected_clip_playing_position(), 2.5)
 
@@ -139,7 +113,7 @@ class PlaybackBackendTests(unittest.TestCase):
 class PlayheadControllerTests(unittest.TestCase):
     def test_playhead_step_calculation_uses_first_bar_sixteenth_grid_and_wraps(self):
         song, track, slot = _drum_clip_song()
-        controller, surface, backend, _ = build_controller(song, FakeClock())
+        controller, surface, _, backend = build_controller(song, clock=FakeClock())
         controller.handle(ButtonPress(name="BROWSE"))
         _start_playback(song, slot, 0.0)
 
@@ -162,7 +136,7 @@ class PlayheadControllerTests(unittest.TestCase):
 
     def test_playhead_uses_song_time_when_clip_position_unavailable(self):
         song, track, slot = _drum_clip_song()
-        controller, surface, backend, _ = build_controller(song, FakeClock())
+        controller, surface, _, backend = build_controller(song, clock=FakeClock())
         controller.handle(ButtonPress(name="BROWSE"))
         song.start_playing()
         slot.is_playing = True
@@ -183,7 +157,7 @@ class PlayheadControllerTests(unittest.TestCase):
                 {"pitch": 36, "start_time": 0.75, "duration": 0.25, "velocity": 100},
             ],
         )
-        controller, surface, backend, _ = build_controller(song, FakeClock())
+        controller, surface, _, backend = build_controller(song, clock=FakeClock())
         controller.handle(ButtonPress(name="BROWSE"))
         _start_playback(song, slot, 0.0)
 
@@ -222,7 +196,7 @@ class PlayheadControllerTests(unittest.TestCase):
                 {"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}
             ]
         )
-        controller, surface, backend, _ = build_controller(song, FakeClock())
+        controller, surface, _, backend = build_controller(song, clock=FakeClock())
         controller.handle(ButtonPress(name="BROWSE"))
         _start_playback(song, slot, 0.25)
         controller.tick()
@@ -254,7 +228,7 @@ class PlayheadControllerTests(unittest.TestCase):
 
     def test_held_step_cyan_takes_precedence_over_playhead_highlight(self):
         song, track, slot = _drum_clip_song()
-        controller, surface, backend, _ = build_controller(song, FakeClock())
+        controller, surface, _, backend = build_controller(song, clock=FakeClock())
         controller.handle(ButtonPress(name="BROWSE"))
         _start_playback(song, slot, 0.25)
         controller.tick()
@@ -277,8 +251,8 @@ class PlayheadControllerTests(unittest.TestCase):
         for label, builder in builders:
             with self.subTest(mode=label):
                 song, track, slot = builder()
-                controller, surface, backend, _ = build_controller(
-                    song, FakeClock()
+                controller, surface, _, backend = build_controller(
+                    song, clock=FakeClock()
                 )
                 if label == "melodic_chords":
                     controller.handle(ButtonPress(name="TYPE"))
@@ -309,11 +283,11 @@ class DisplayPriorityTests(unittest.TestCase):
     def test_idle_display_shows_current_step_while_playing_and_last_transient_when_stopped(self):
         song, track, slot = _drum_clip_song(populated=(36, 38, 51))
         clock = FakeClock()
-        controller, surface, backend, _ = build_controller(song, clock)
+        controller, surface, _, backend = build_controller(song, clock=clock)
         self.assertIsNone(controller.display_value)
 
         # Show a transient while stopped; it stays as the last transient value.
-        controller.handle(EncoderDelta(delta=1))  # selects pad 38 -> code 3
+        controller.handle(EncoderDelta(delta=2))  # selects pad 38 -> code 3
         self.assertEqual(controller.display_value, 3)
         clock.advance(DISPLAY_TRANSIENT_SECONDS)
         controller.tick()
@@ -336,7 +310,7 @@ class DisplayPriorityTests(unittest.TestCase):
 
     def test_stopped_without_transient_keeps_last_display_value(self):
         song, track, slot = _drum_clip_song()
-        controller, surface, backend, _ = build_controller(song, FakeClock())
+        controller, surface, _, backend = build_controller(song, clock=FakeClock())
         _start_playback(song, slot, 0.75)
         controller.tick()
         self.assertEqual(controller.display_value, 4)
@@ -347,7 +321,7 @@ class DisplayPriorityTests(unittest.TestCase):
 
     def test_idle_display_uses_song_time_when_clip_not_playing(self):
         song, track, slot = _drum_clip_song()
-        controller, surface, backend, _ = build_controller(song, FakeClock())
+        controller, surface, _, backend = build_controller(song, clock=FakeClock())
         song.start_playing()
         slot.is_playing = False
         song.current_song_time = 1.0
@@ -360,13 +334,13 @@ class DisplayPriorityTests(unittest.TestCase):
     def test_transient_overrides_playing_step_until_expiry_and_latest_wins(self):
         song, track, slot = _drum_clip_song(populated=(36, 38, 51))
         clock = FakeClock()
-        controller, surface, backend, _ = build_controller(song, clock)
+        controller, surface, _, backend = build_controller(song, clock=clock)
         controller.handle(ButtonPress(name="BROWSE"))
         _start_playback(song, slot, 1.0)  # step 5
         controller.tick()
         self.assertEqual(controller.display_value, 5)
 
-        controller.handle(EncoderDelta(delta=1))  # transient 3, expires at t=0.8
+        controller.handle(EncoderDelta(delta=2))  # transient 3, expires at t=0.8
         self.assertEqual(controller.display_value, 3)
 
         clock.advance(0.5)
@@ -375,7 +349,7 @@ class DisplayPriorityTests(unittest.TestCase):
         self.assertEqual(controller.display_value, 3)
         self.assertEqual(controller.playhead_step, 6)
 
-        controller.handle(EncoderDelta(delta=1))  # latest transient 16, expires t=1.3
+        controller.handle(EncoderDelta(delta=13))  # latest transient 16, expires t=1.3
         self.assertEqual(controller.display_value, 16)
         clock.advance(0.79)
         controller.tick()
@@ -389,8 +363,8 @@ class DisplayPriorityTests(unittest.TestCase):
     def test_transient_expiry_while_stopped_keeps_last_transient(self):
         song, track, slot = _drum_clip_song(populated=(36, 38, 51))
         clock = FakeClock()
-        controller, surface, backend, _ = build_controller(song, clock)
-        controller.handle(EncoderDelta(delta=1))
+        controller, surface, _, backend = build_controller(song, clock=clock)
+        controller.handle(EncoderDelta(delta=2))
         self.assertEqual(controller.display_value, 3)
         displays_before = list(surface.displays)
 
@@ -412,7 +386,7 @@ class StalePlayheadClearingTests(unittest.TestCase):
             name="Synth", devices=[FakeDevice(name="Drift")], clip_slots_count=2
         )
         song.tracks.append(other_track)
-        controller, surface, backend, _ = build_controller(song, FakeClock())
+        controller, surface, _, backend = build_controller(song, clock=FakeClock())
         controller.handle(ButtonPress(name="BROWSE"))
         _start_playback(song, slot, 0.25)
         controller.tick()

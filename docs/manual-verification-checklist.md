@@ -118,20 +118,27 @@
   that voice's pad (when not active) shows the dim green presence hint;
   active voice remains bright green; empty pads stay off.
 - [ ] **D5 — Select Drum encoder cycling**: Turn the encoder clockwise and
-  counter-clockwise in Drum Select. Expected: active voice cycles
-  previous/next across **populated** pads with wrap-around, skipping empty
-  pads; display flashes pad number `1`–`16`; pad colours update. (If
-  direction is reversed, check the Controller Editor relative type; see
-  setup guide section 9 item 1.)
+  counter-clockwise in Drum Select. Expected: active pad cycles
+  previous/next across **all 16 pads (including empty pads)** with
+  wrap-around; display flashes pad number `1`–`16`; pad colours update.
+  Selecting an empty pad sets the active pad number/display but produces no
+  note/audition, no active notes, and the empty pad stays off; Steps/encoder
+  push with that empty selection are safe no-ops. (If direction is reversed,
+  check the Controller Editor relative type; see setup guide section 9
+  item 1.)
 - [ ] **D6 — Encoder push audition**: Press the encoder push on Track A.
   Expected: active drum voice sounds once as a short fixed audition
   (~0.25 s; Log.txt `F1Bridge note on` then `note off`); selection does not
   change.
 - [ ] **D7 — Empty Drum Rack / no populated pads**: On a Drum Rack track
   with no populated pads (or temporarily remove pad contents), turn the
-  encoder / press pads. Expected: no active selection, no crash, no notes;
-  encoder reports `F1Main: Drum Rack has no populated pads`; empty pad
-  presses report `F1Main: drum pad is empty`.
+  encoder / press pads. Expected: no active selection by default, no crash,
+  no notes; encoder cycles all 16 empty pad slots showing pad numbers
+  `1`–`16` (no notes/audition, all pads stay off); empty pad presses report
+  `F1Main: drum pad is empty`; encoder push before any selection reports
+  `F1Main: no active selection` (silent no-op once an empty pad is selected).
+  `F1Main: Drum Rack has no populated pads` is reported only when the rack
+  pad-slot list is unavailable/empty.
 - [ ] **D8 — Drum context device (optional here, covered in §8)**: Active
   pad changes to a pad with a chain device; K1–K4/F1–F4 should follow that
   pad's first chain device (verify in section 8).
@@ -181,10 +188,11 @@
   Note On for every chord tone, velocity 100, channel 0), hold until
   release, then all tones receive Note Off; chord becomes active bright
   green; display flashes chord degree `1`–`7`/`1`–`N`.
-- [ ] **C3 — Chord presence hint**: With a complete triad at a step in the
-  selected clip, return to Select Chords. Expected: that degree's pad shows
-  dim green when inactive; active chord bright green; other degree pads dim
-  blue.
+- [ ] **C3 — Chord presence hint**: With a complete triad at a step
+  anywhere in the selected clip (including beyond the first bar), return to
+  Select Chords. Expected: that degree's pad shows dim green when inactive;
+  active chord bright green; other degree pads dim blue. A partial chord
+  (missing one or more tones) does not show the presence hint.
 - [ ] **C4 — Encoder octave shift in Chords**: Turn encoder in Select
   Chords. Expected: octave/voicing shifts by octave, selected degree is
   retained, display flashes octave number; chord presentation and audition
@@ -240,9 +248,9 @@
 - [ ] **ST5 — Other voices/steps untouched**: Put notes for another drum
   voice at the same step (e.g. via Select picker on that voice or in Live).
   Toggle the active voice OFF/ON at that step: expected the other voice's
-  note remains unchanged. In Steps with a different active voice, that
-  step's pad shows dim blue-grey (other notes only) while the active voice's
-  ON step is bright green.
+  note remains unchanged. In Steps with a different active voice (or a
+  partial chord/other notes), that step's pad shows dim blue-grey, while the
+  active voice's ON step is bright green; only truly empty steps are off.
 - [ ] **ST6 — Existing MIDI clip / first 16 steps only**: Use an existing
   MIDI clip longer than 1 bar (or add a note beyond beat 4). Toggle first-bar
   steps. Expected: first 16 steps toggle normally; clip length/resolution do
@@ -267,8 +275,9 @@
   above.
 - [ ] **ST10 — Steps encoder (no step held) cycles selection**: With no step
   held, turn the encoder in Steps mode:
-  - [ ] Drum: cycles populated voices, grid repaints, display flashes pad
-    number `1`–`16`, stays in Steps.
+  - [ ] Drum: cycles all 16 pads (including empty pads), grid repaints,
+    display flashes pad number `1`–`16`, empty selections produce no notes or
+    audition, stays in Steps.
   - [ ] Melodic Notes: cycles the 16 picker notes, grid repaints, display
     flashes scale degree (`1`–`N`), stays in Steps.
   - [ ] Melodic Chords: cycles available chord degrees, grid repaints,
@@ -325,8 +334,11 @@
   Track B, hold a fresh ON step, turn encoder. Expected: note pitch (or all
   chord tones for chords) moves by one scale degree per tick, staying in
   Live's scale; display shows resulting note/chord-root scale degree `1`–`N`;
-  chord tones remain distinct and ascending; attempts beyond MIDI 0/127 leave
-  the step unchanged and keep the current degree on display.
+  chord tones remain distinct and ascending. Move attempts beyond MIDI
+  0/127 clamp at the boundary: movement stops at the furthest common
+  scale-degree shift that keeps every moved tone inside MIDI 0–127, with no
+  out-of-range MIDI notes and no scale breakage; display shows the resulting
+  degree.
 - [ ] **P7 — Held-step Nudge**: Select Nudge (`4`) with SIZE, hold a fresh ON
   step, turn encoder. Expected: note start deliberately shifts late by 1% of
   one step per tick (0–99%; 99% = 0.2475 beat after step start); display
@@ -337,9 +349,14 @@
   step (any parameter), release; confirm identical notes at other steps were
   not changed and changing SIZE afterwards never rewrites existing notes.
 - [ ] **P9 — Editing an already-ON step**: Press an ON step (it toggles OFF
-  and removes its notes), keep it held and turn the encoder. Expected: no
-  clip change, safe no-op; status/log reports
-  `F1Main: no held step notes to edit`; display does not change.
+  and removes its notes), keep it held and turn the encoder. Expected: the
+  removed notes are restored/re-added with the edited parameter (Velocity,
+  Gate, Pitch, or Nudge; Drum, Melodic Notes, or Chords); the held pad stays
+  cyan and becomes bright green after release; display shows the new value;
+  the restore edit opens one undo group for that encoder tick. Releasing
+  without turning the encoder leaves the step OFF as before. A genuinely
+  missing target reports `F1Main: no held step notes to edit` and leaves the
+  display unchanged.
 - [ ] **P10 — Missing bridge still edits**: With `F1Bridge` unavailable,
   repeat a held-step edit. Expected: clip notes still change and display still
   updates; only audition is silent.
@@ -457,7 +474,10 @@
   encoder tick, release, and REVERSE. Expected: that tick is one undo group;
   repeat with multiple ticks to confirm each tick is its own group. A clamped
   tick that changes nothing opens no group. Chord Pitch edit transposes all
-  tones in one group.
+  tones in one group. For an existing ON step edited while held (P9), the
+  toggle-OFF removal and the restoring edit are separate undo groups; the
+  restore with the edited parameter is one group, and REVERSE undoes that
+  restore.
 - [ ] **T5 — Invalid edits open no undo group**: Toggle a step in an audio
   clip slot, turn encoder with no held target, press pad with no selection,
   or trigger a failed edit where possible. Expected: no partial undo group,
@@ -568,10 +588,13 @@
   status/log messages (`TYPE_UNAVAILABLE_MESSAGE`,
   `MODIFIER_UNAVAILABLE_MESSAGE`, `RECORD_STEPS_MODE_MESSAGE`); no state
   changes/unintended edits; no crash.
-- [ ] **X7 — Empty/no active selection**: Empty Drum Rack (no populated
-  pads): encoder reports `F1Main: Drum Rack has no populated pads`; empty pad
-  press reports `EMPTY_DRUM_PAD_MESSAGE`; encoder push with no selection
-  reports `NO_ACTIVE_SELECTION_MESSAGE`; no crash.
+- [ ] **X7 — Empty/no active selection**: Empty Drum Rack (16 slots, no
+  populated pads): default no active selection; encoder cycles all 16 empty
+  pads showing `1`–`16` with no notes/audition and pads staying off; empty
+  pad press reports `EMPTY_DRUM_PAD_MESSAGE`; encoder push before any
+  selection reports `NO_ACTIVE_SELECTION_MESSAGE` (silent no-op once an
+  empty pad is selected); `NO_DRUM_VOICES_MESSAGE` only if the rack pad-slot
+  list is unavailable; no crash.
 - [ ] **X8 — Log.txt troubleshooting path**: With Log.txt open at the path in
   “How to run”, confirm it records the loaded lines, status messages, and
   `F1Bridge note on/off` lines; confirm error messages also appear in Live's

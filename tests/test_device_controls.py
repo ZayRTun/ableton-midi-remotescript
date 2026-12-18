@@ -2,7 +2,7 @@ import unittest
 
 from F1Main import control_map
 from F1Main.backend import ClipKind, SelectedClipState, TrackMode
-from F1Main.controller import PadMode, SequencerController
+from F1Main.controller import PadMode
 from F1Main.events import (
     ButtonPress,
     FaderValue,
@@ -17,60 +17,17 @@ from tests.fakes.live import (
     FakeDevice,
     FakeDeviceParameter,
     FakeDrumPad,
-    FakeLiveBackend,
+    FakeLomBackend,
     FakeSong,
     FakeTrack,
 )
-from tests.fakes.surface import FakeNoteBridge, FakeSurfaceOutput
-
-
-def make_device(name="Device", parameter_count=8, value=0.5):
-    parameters = [
-        FakeDeviceParameter(
-            name="P%d" % index,
-            value=value,
-            min=0.0,
-            max=1.0,
-        )
-        for index in range(parameter_count)
-    ]
-    return FakeDevice(name=name, parameters=parameters)
-
-
-def melodic_song(device=None, value=0.5):
-    if device is None:
-        device = make_device("Drift", parameter_count=8, value=value)
-    track = FakeTrack(name="Synth", devices=[device])
-    track.view.selected_device = device
-    song = FakeSong(tracks=[track])
-    song.select_track(track)
-    return song, track, device
-
-
-def drum_song(pads, devices=None):
-    rack = FakeDevice(
-        name="Drum Rack",
-        drum_pads=list(pads),
-        has_drum_pads=True,
-        can_have_drum_pads=True,
-    )
-    track = FakeTrack(name="Drums", devices=list(devices or [rack]))
-    song = FakeSong(tracks=[track])
-    song.select_track(track)
-    return song, track, rack
-
-
-def build_controller(song):
-    backend = FakeLiveBackend(song)
-    surface = FakeSurfaceOutput()
-    logs = []
-    controller = SequencerController(
-        backend=backend,
-        bridge=FakeNoteBridge(),
-        surface=surface,
-        log_message=logs.append,
-    )
-    return controller, surface, logs, backend
+from tests.fakes.surface import FakeNoteBridge
+from tests.fixtures import (
+    build_controller,
+    drum_pad_song,
+    make_device,
+    melodic_device_song,
+)
 
 
 def send_control(controller, control_index, value):
@@ -88,7 +45,7 @@ def latch_control(controller, control_index, parameter_value=0.5):
 
 class DeviceContextResolutionTests(unittest.TestCase):
     def test_melodic_selected_device_supplies_parameters(self):
-        song, track, device = melodic_song()
+        song, track, device = melodic_device_song()
         controller, surface, logs, backend = build_controller(song)
 
         self.assertEqual(controller.bank_count, 1)
@@ -118,7 +75,7 @@ class DeviceContextResolutionTests(unittest.TestCase):
 
     def test_selected_device_without_parameters_is_idle(self):
         device = make_device("Empty", 0)
-        song, track, _ = melodic_song(device=device)
+        song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
         self.assertEqual(controller.bank_count, 0)
@@ -157,7 +114,7 @@ class DeviceContextResolutionTests(unittest.TestCase):
             ),
             FakeDrumPad(note=37, chains=[FakeChain(devices=[device_b])]),
         ]
-        song, track, rack = drum_song(pads)
+        song, track, rack = drum_pad_song(pads)
         controller, surface, logs, backend = build_controller(song)
 
         self.assertEqual(controller.track_mode, TrackMode.DRUM)
@@ -176,7 +133,7 @@ class DeviceContextResolutionTests(unittest.TestCase):
             FakeDrumPad(note=36, chains=[FakeChain(devices=[device_a])]),
             FakeDrumPad(note=37, chains=[FakeChain(devices=[device_b])]),
         ]
-        song, track, rack = drum_song(pads)
+        song, track, rack = drum_pad_song(pads)
         controller, surface, logs, backend = build_controller(song)
 
         latch_control(controller, 0)
@@ -193,7 +150,7 @@ class DeviceContextResolutionTests(unittest.TestCase):
 
     def test_drum_pad_with_chain_without_devices_is_idle(self):
         pad = FakeDrumPad.populated(36)
-        song, track, rack = drum_song([pad])
+        song, track, rack = drum_pad_song([pad])
         controller, surface, logs, backend = build_controller(song)
 
         self.assertEqual(controller.track_mode, TrackMode.DRUM)
@@ -207,7 +164,7 @@ class DeviceContextResolutionTests(unittest.TestCase):
         self.assertFalse(hasattr(pad, "parameters"))
 
     def test_drum_pad_without_populated_pad_is_idle(self):
-        song, track, rack = drum_song([])
+        song, track, rack = drum_pad_song([])
         controller, surface, logs, backend = build_controller(song)
 
         self.assertEqual(controller.track_mode, TrackMode.DRUM)
@@ -231,7 +188,7 @@ class DeviceContextResolutionTests(unittest.TestCase):
 class ParameterBankMappingTests(unittest.TestCase):
     def test_knobs_and_faders_map_to_bank_parameters_1_to_8(self):
         device = make_device("Drift", 8, value=0.5)
-        song, track, _ = melodic_song(device=device)
+        song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
         for control in range(8):
@@ -248,7 +205,7 @@ class ParameterBankMappingTests(unittest.TestCase):
                 FakeDeviceParameter(name="Cutoff", value=15.0, min=10.0, max=20.0),
             ],
         )
-        song, track, _ = melodic_song(device=device)
+        song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
         # Current normalized value is 0.5 -> target CC 63.5; 64 catches.
@@ -263,7 +220,7 @@ class ParameterBankMappingTests(unittest.TestCase):
 
     def test_s4_and_s3_page_across_banks_and_wrap(self):
         device = make_device("Drift", 17, value=0.5)
-        song, track, _ = melodic_song(device=device)
+        song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
         self.assertEqual(controller.bank_count, 3)
@@ -281,7 +238,7 @@ class ParameterBankMappingTests(unittest.TestCase):
 
     def test_bank_change_remaps_controls_without_writing_parameters(self):
         device = make_device("Drift", 16, value=0.5)
-        song, track, _ = melodic_song(device=device)
+        song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
         controller.handle(ButtonPress(name="S4"))
@@ -306,7 +263,7 @@ class ParameterBankMappingTests(unittest.TestCase):
 
     def test_last_partial_bank_ignores_missing_parameters(self):
         device = make_device("Drift", 17, value=0.5)
-        song, track, _ = melodic_song(device=device)
+        song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
         controller.handle(ButtonPress(name="S4"))
@@ -324,7 +281,7 @@ class ParameterBankMappingTests(unittest.TestCase):
 
     def test_single_bank_s3_s4_are_no_ops(self):
         device = make_device("Drift", 8, value=0.5)
-        song, track, _ = melodic_song(device=device)
+        song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
         controller.handle(ButtonPress(name="S3"))
@@ -339,7 +296,7 @@ class ParameterBankMappingTests(unittest.TestCase):
 
     def test_controls_work_in_select_and_steps_modes(self):
         device = make_device("Drift", 8, value=0.5)
-        song, track, _ = melodic_song(device=device)
+        song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
         latch_control(controller, 0)
@@ -361,7 +318,7 @@ class ParameterBankMappingTests(unittest.TestCase):
     def test_drum_mode_controls_work_in_select_and_steps_modes(self):
         device = make_device("PadDevice", 8, value=0.5)
         pad = FakeDrumPad(note=36, chains=[FakeChain(devices=[device])])
-        song, track, rack = drum_song([pad])
+        song, track, rack = drum_pad_song([pad])
         controller, surface, logs, backend = build_controller(song)
 
         controller.handle(ButtonPress(name="BROWSE"))
@@ -422,7 +379,7 @@ class BankResetTests(unittest.TestCase):
             FakeDrumPad(note=36, chains=[FakeChain(devices=[device_a])]),
             FakeDrumPad(note=37, chains=[FakeChain(devices=[device_b])]),
         ]
-        song, track, rack = drum_song(pads)
+        song, track, rack = drum_pad_song(pads)
         controller, surface, logs, backend = build_controller(song)
 
         controller.handle(ButtonPress(name="S4"))
@@ -444,7 +401,7 @@ class PickupTakeoverTests(unittest.TestCase):
                 FakeDeviceParameter(name="Level", value=50.0, min=0.0, max=127.0),
             ],
         )
-        song, track, _ = melodic_song(device=device)
+        song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
         send_control(controller, 0, 10)
@@ -469,7 +426,7 @@ class PickupTakeoverTests(unittest.TestCase):
                 FakeDeviceParameter(name="Level", value=50.0, min=0.0, max=127.0),
             ],
         )
-        song, track, _ = melodic_song(device=device)
+        song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
         send_control(controller, 0, 10)
@@ -481,7 +438,7 @@ class PickupTakeoverTests(unittest.TestCase):
 
     def test_pickup_is_per_control(self):
         device = make_device("Drift", 8, value=0.5)
-        song, track, _ = melodic_song(device=device)
+        song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
         latch_control(controller, 0)
@@ -505,7 +462,7 @@ class PickupTakeoverTests(unittest.TestCase):
                 for i, value in enumerate([60.0] * 8 + [20.0] * 8)
             ],
         )
-        song, track, _ = melodic_song(device=device)
+        song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
         latch_control(controller, 0, 60.0 / 127.0)
@@ -565,7 +522,7 @@ class PickupTakeoverTests(unittest.TestCase):
                 FakeDeviceParameter(name="Level", value=50.0, min=0.0, max=127.0),
             ],
         )
-        song, track, _ = melodic_song(device=device)
+        song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
         latch_control(controller, 0, 50.0 / 127.0)
@@ -580,7 +537,7 @@ class DeviceBackendTests(unittest.TestCase):
             name="Cutoff", value=0.25, min=0.0, max=2.0
         )
         device = FakeDevice(name="Drift", parameters=[parameter])
-        backend = FakeLiveBackend(FakeSong())
+        backend = FakeLomBackend(FakeSong())
 
         parameters = backend.device_parameters(device)
         self.assertEqual(len(parameters), 1)
@@ -604,7 +561,7 @@ class DeviceBackendTests(unittest.TestCase):
         self.assertFalse(backend.set_device_parameter(None, 0, 0.5))
 
     def test_backend_device_parameter_access_is_defensive(self):
-        backend = FakeLiveBackend(FakeSong())
+        backend = FakeLomBackend(FakeSong())
 
         self.assertEqual(backend.device_parameters(None), ())
         self.assertEqual(backend.device_parameters(object()), ())
@@ -655,7 +612,7 @@ class DeviceBackendTests(unittest.TestCase):
         track = FakeTrack(name="Drums", devices=[rack])
         song = FakeSong(tracks=[track])
         song.select_track(track)
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         self.assertIs(backend.drum_pad_device(0), device_a)
         self.assertIsNone(backend.drum_pad_device(1))
