@@ -1,4 +1,4 @@
-# Setup: F1 Sequencer Remote Scripts (tickets #2–#7)
+# Setup: F1 Sequencer Remote Scripts (tickets #2–#12)
 
 This covers the minimum setup to load `F1Main` and `F1Bridge` in Ableton Live
 12 Lite (macOS), verify the pad → controller → bridge → IAC → Live track
@@ -604,7 +604,7 @@ transient immediately and the current step display resumes after ~0.8 s.
 1. Load `F1Main` and `F1Bridge`, select a MIDI track with a MIDI clip in a
    clip slot, and press **BROWSE** to enter Steps mode.
 2. Start playback of that clip (fire the clip or start the transport with
-   Live's play control; the F1 SYNC button works once ticket #12 is merged).
+   Live's play control; the F1 SYNC button toggles the transport).
    The current step pad should turn the playhead colour and move across pads
    1–16 at 1/16-note speed; the display should follow the current step
    (`01`–`16`) when no transient is showing.
@@ -628,5 +628,124 @@ transient immediately and the current step display resumes after ~0.8 s.
 8. Switch between Drum, Melodic and Chords tracks and clips while playing:
    updates should be prompt (within the ~50 ms poll) with no stale pad colours
    or display values. Confirm Select mode never shows the playhead colour.
+
+Manual verification in Live with the F1 hardware is still pending.
+
+## 10. Transport, undo, and state safety
+
+### SYNC and REVERSE
+
+- **SYNC** (CC 12) toggles Live's Song transport: `Song.start_playing()` when
+  stopped and `Song.stop_playing()` when playing. The SYNC button LED is bright
+  while `Song.is_playing` and off while stopped.
+- The SYNC LED follows external transport changes too: the controller updates
+  it on every playback poll tick (50 ms), on Refresh/Refresh hooks, and via the
+  shell's `Song.is_playing` listener when Live provides one. A failed backend
+  call is a safe no-op with a logged status message (`TRANSPORT_FAILED_MESSAGE`).
+- **REVERSE** (CC 15) calls `Song.undo()`. After a successful undo the
+  controller clears any held-step edit target, re-reads the selected clip
+  state/notes and playback state, and repaints the Steps grid and display. A
+  failed call is a safe no-op with a logged status message
+  (`UNDO_FAILED_MESSAGE`).
+
+### Undo grouping
+
+Clip mutations are wrapped in one Live undo step per user action using
+`Song.begin_undo_step()` / `Song.end_undo_step()` through a safe
+`try`/`finally` transaction helper: the end call runs even when an edit fails,
+so a group is never left open.
+
+| Action | One undo group contains |
+|---|---|
+| Step toggle ON on an empty slot | clip creation (`create_clip(4.0)`) **and** the new note(s) |
+| Step toggle ON on an existing MIDI clip | the new note(s) (all chord tones in one add) |
+| Step toggle OFF | removal of all notes of the active selection at that step (chord tones together) |
+| Held-step parameter change (Velocity, Gate, Pitch, Nudge) | all note updates for that single encoder change; each subsequent encoder tick is its own group |
+| Chord Pitch edit | all transposed chord tones in one update/group |
+
+Invalid or no-op actions (audio clip, no active selection, held step with no
+notes, clamped parameter that changes nothing, failed edit) do not open a
+group; failed edits still close any group they opened and log/show
+`STEP_EDIT_FAILED_MESSAGE`. The test fake records every group and its
+mutations (`song.undo_groups`) so headless tests assert no partial groups.
+
+### Selected-track and clip-slot changes
+
+- **Selected track change** (or mode change on the same track, for example
+  adding/removing a Drum Rack) recomputes Drum / Melodic / None mode, picks a
+  safe default active selection (lowest populated Drum Rack pad, scale root
+  note, or Chords degree 1 when the Chords picker is retained), resets the
+  context device and bank to 1 (pickup unlatched), stops Record and restores
+  Live's previous recording quantization if it was active, clears the held
+  step, recomputes/clears the playhead and pending display transient, and
+  repaints pads, display, and button LEDs (including SYNC). Audio and empty
+  tracks enter None mode: controls are safe no-ops with no active selection.
+- **Track type change** (new Drum Rack or removed instrument) is re-evaluated
+  on Refresh and on the playback poll, so mode/pads/context follow the current
+  selected track devices.
+- **Selected clip-slot change** refreshes the clip state/notes and Steps grid,
+  clears the held step, and turns Record off safely (restoring quantization)
+  when active. It keeps the active selection (rebuilt for the new slot) and
+  the current bank on the same track. Selecting an audio/unsupported clip in
+  Steps reports `AUDIO_CLIP_MESSAGE` / `NON_MIDI_CLIP_MESSAGE` and leaves the
+  pads off with no edits.
+- Scale/root changes refresh the Melodic picker and return to the default
+  selection (scale root or Chords degree 1).
+
+### Safe no-op and error feedback
+
+All status paths go through one controller helper: the message is logged with
+`log_message` and shown in Live's status bar via `show_message`; the
+controller's `status_message` holds the latest message. No numeric error codes
+are added to the 7-segment display (the display keeps its current value on
+no-ops; numeric display codes remain the documented transient values).
+
+Logged/shown no-op and error cases include:
+
+- audio clip slot or unsupported/non-MIDI clip (`AUDIO_CLIP_MESSAGE`,
+  `NON_MIDI_CLIP_MESSAGE`, `NO_TARGET_CLIP_MESSAGE`);
+- audio/empty track (`NO_TRACK_MODE_MESSAGE`), empty Drum Rack pad
+  (`EMPTY_DRUM_PAD_MESSAGE`), Drum Rack with no populated pads
+  (`NO_DRUM_VOICES_MESSAGE`), no active selection (`NO_ACTIVE_SELECTION_MESSAGE`);
+- missing context device/parameter (`NO_CONTEXT_DEVICE_MESSAGE`,
+  `PARAMETER_WRITE_FAILED_MESSAGE`), no parameter banks
+  (`NO_BANK_MESSAGE`), bank unavailable on single-bank devices;
+- missing `F1Bridge` (`MISSING_BRIDGE_MESSAGE`): audition/record are silent but
+  selection and step/clip editing still work;
+- unavailable actions: TYPE outside Melodic Select
+  (`TYPE_UNAVAILABLE_MESSAGE`), S1/S2 outside Melodic Chords Select
+  (`MODIFIER_UNAVAILABLE_MESSAGE`), CAPTURE in Steps
+  (`RECORD_STEPS_MODE_MESSAGE`), parameter edits with no held step/notes
+  (`STEP_PARAMETER_NO_TARGET_MESSAGE`);
+- edit failures (`CLIP_CREATE_FAILED_MESSAGE`, `STEP_EDIT_FAILED_MESSAGE`,
+  `RECORD_UNAVAILABLE_MESSAGE`, `RECORD_FAILED_MESSAGE`) and transport/undo
+  failures (`TRANSPORT_FAILED_MESSAGE`, `UNDO_FAILED_MESSAGE`).
+
+### Manual verification
+
+1. With the F1 connected and `F1Main`/`F1Bridge` loaded, press **SYNC**: the
+   song should start and the SYNC LED should light. Press again: playback stops
+   and the LED goes off. Start/stop from Live's own transport controls: the
+   F1 SYNC LED should follow within about 50 ms.
+2. With a MIDI clip slot empty on a Drum Rack track, enter Steps and press an
+   off step: a 1-bar clip is created with the note and the SYNC/other LEDs stay
+   untouched. Press **REVERSE**: one undo should remove the note/clip edit
+   (live undo removes the whole grouped action, not just the last note of a
+   chord). Repeat with a chord step ON/OFF and a held-step encoder change to
+   confirm one undo reverses each action as a unit, and no partial state
+   remains.
+3. Select a different track (Drum → Melodic → audio/empty) and confirm mode,
+   default active selection, pads, bank (S4 then track change resets to bank
+   1), capture LED/quantization restoration, held step, and display all follow
+   safely. Select a different clip slot on the same track while in Steps:
+   the grid refreshes, held step clears, and active selection/bank stay.
+4. Load a Drum Rack onto a previously melodic track (or remove it) and wait for
+   the next poll / trigger a refresh: mode and pads should re-evaluate.
+5. Press S1/S2 outside Chords Select, TYPE outside Melodic Select, CAPTURE in
+   Steps, knob/fader with no context device, S3/S4 with one bank, and a step in
+   an audio clip slot: each should be a safe no-op logged in `Log.txt` and
+   shown in Live's status bar, with no crash and no unintended parameter/clip
+   change. Disable the `F1Bridge` row and confirm selection/step editing still
+   works while audition is silent and the bridge message is logged/shown.
 
 Manual verification in Live with the F1 hardware is still pending.
