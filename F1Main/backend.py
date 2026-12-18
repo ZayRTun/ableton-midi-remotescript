@@ -274,6 +274,16 @@ class LiveBackend(Protocol):
         self, updates: Sequence[ClipNoteUpdate], tolerance: float
     ) -> bool: ...
 
+    def start_playing(self) -> bool: ...
+
+    def stop_playing(self) -> bool: ...
+
+    def undo(self) -> bool: ...
+
+    def begin_undo_step(self) -> bool: ...
+
+    def end_undo_step(self) -> bool: ...
+
 
 def _normalized_quantization_name(value) -> str:
     return "".join(ch for ch in str(value).lower() if ch.isalnum())
@@ -842,6 +852,41 @@ class LomLiveBackend:
             return bool(getattr(self._song, "is_playing", False))
         except Exception:
             return False
+
+    def start_playing(self) -> bool:
+        try:
+            self._song.start_playing()
+        except Exception:
+            return False
+        return True
+
+    def stop_playing(self) -> bool:
+        try:
+            self._song.stop_playing()
+        except Exception:
+            return False
+        return True
+
+    def undo(self) -> bool:
+        try:
+            self._song.undo()
+        except Exception:
+            return False
+        return True
+
+    def begin_undo_step(self) -> bool:
+        try:
+            self._song.begin_undo_step()
+        except Exception:
+            return False
+        return True
+
+    def end_undo_step(self) -> bool:
+        try:
+            self._song.end_undo_step()
+        except Exception:
+            return False
+        return True
 
     def song_current_time(self) -> float:
         try:

@@ -51,21 +51,42 @@ def _note_spec_value(spec, name, default=None):
     return default if value is None else value
 
 
+@dataclass
+class FakeUndoGroup:
+    """Mutations performed between begin_undo_step and end_undo_step."""
+
+    mutations: list = field(default_factory=list)
+
+
 class FakeClip:
-    def __init__(self, length=4.0):
+    def __init__(self, length=4.0, song=None):
         self.length = float(length)
         self.is_midi_clip = True
         self.is_audio_clip = False
         self.notes = []
         self.playing_position = 0.0
         self._next_note_id = 1
+        self._song = song
+
+    def _record_mutation(self, mutation):
+        if self._song is not None:
+            self._song.record_mutation(mutation)
 
     def add_new_notes(self, notes):
         if isinstance(notes, dict):
             notes = notes.get("notes", ())
-        for spec in notes:
+        specs = list(notes)
+        for spec in specs:
             self.notes.append(self._note_from_spec(spec))
         self.notes.sort(key=lambda note: (note.start_time, note.pitch))
+        self._record_mutation(
+            (
+                "add_notes",
+                tuple(
+                    int(_note_spec_value(spec, "pitch")) for spec in specs
+                ),
+            )
+        )
 
     def _note_from_spec(self, spec, note_id=None):
         assigned_id = self._next_note_id if note_id is None else int(note_id)
@@ -118,6 +139,12 @@ class FakeClip:
             time_span = self.length
         end_time = from_time + time_span
         end_pitch = from_pitch + pitch_span
+        removed = tuple(
+            note.pitch
+            for note in self.notes
+            if from_time <= note.start_time < end_time
+            and from_pitch <= note.pitch < end_pitch
+        )
         self.notes = [
             note
             for note in self.notes
@@ -126,18 +153,74 @@ class FakeClip:
                 and from_pitch <= note.pitch < end_pitch
             )
         ]
+        if removed:
+            self._record_mutation(("remove_notes", removed))
 
     def remove_notes_by_id(self, note_ids):
         wanted = set(note_ids)
+        removed = tuple(
+            note.pitch for note in self.notes if note.id in wanted
+        )
         self.notes = [note for note in self.notes if note.id not in wanted]
+        if removed:
+            self._record_mutation(("remove_notes", removed))
 
     def apply_note_modifications(self, notes):
+        specs = list(notes)
         replacements = {}
-        for spec in notes:
+        for spec in specs:
             note_id = _note_spec_value(spec, "note_id")
             if note_id is None:
                 continue
             replacements[int(note_id)] = spec
+        recorded = []
+        for spec in specs:
+            note_id = _note_spec_value(spec, "note_id")
+            if note_id is None:
+                continue
+            original = next(
+                (note for note in self.notes if note.id == int(note_id)),
+                None,
+            )
+            recorded.append(
+                (
+                    int(note_id),
+                    int(
+                        _note_spec_value(
+                            spec,
+                            "pitch",
+                            original.pitch if original is not None else 0,
+                        )
+                    ),
+                    float(
+                        _note_spec_value(
+                            spec,
+                            "start_time",
+                            original.start_time
+                            if original is not None
+                            else 0.0,
+                        )
+                    ),
+                    float(
+                        _note_spec_value(
+                            spec,
+                            "duration",
+                            original.duration
+                            if original is not None
+                            else 0.25,
+                        )
+                    ),
+                    int(
+                        _note_spec_value(
+                            spec,
+                            "velocity",
+                            original.velocity
+                            if original is not None
+                            else 100,
+                        )
+                    ),
+                )
+            )
         updated = []
         for note in self.notes:
             spec = replacements.pop(note.id, None)
@@ -178,6 +261,8 @@ class FakeClip:
             updated.append(self._note_from_spec(spec, note_id=note_id))
         self.notes = updated
         self.notes.sort(key=lambda note: (note.start_time, note.pitch))
+        if recorded:
+            self._record_mutation(("update_notes", tuple(recorded)))
 
     def deselect_all_notes(self):
         pass
@@ -203,7 +288,10 @@ class FakeClipSlot:
     def create_clip(self, length):
         if self._clip is not None:
             raise RuntimeError("Clip slot already contains a clip")
-        self._clip = FakeClip(length)
+        song = getattr(self._track, "_song", None) if self._track is not None else None
+        self._clip = FakeClip(length, song=song)
+        if song is not None:
+            song.record_mutation(("create_clip", float(length)))
 
     def delete_clip(self):
         self._clip = None
@@ -385,6 +473,7 @@ class FakeSong:
             self._attach_track(track)
         self.view = FakeSongView()
         self.is_playing = False
+        self._is_playing_listeners = []
         self._session_record = False
         self.midi_recording_quantization = RecordingQuantization.SIXTEENTH
         self.current_song_time = 0.0
@@ -392,6 +481,31 @@ class FakeSong:
         self.begin_undo_step_calls = 0
         self.end_undo_step_calls = 0
         self._undo_actions = []
+        self.undo_groups = []
+        self.ungrouped_mutations = []
+        self._open_undo_groups = []
+
+    @property
+    def is_playing(self):
+        return getattr(self, "_is_playing", False)
+
+    @is_playing.setter
+    def is_playing(self, value):
+        new_value = bool(value)
+        previous = getattr(self, "_is_playing", False)
+        self._is_playing = new_value
+        if new_value != previous:
+            for callback in list(
+                getattr(self, "_is_playing_listeners", ())
+            ):
+                callback()
+
+    def add_is_playing_listener(self, callback):
+        self._is_playing_listeners.append(callback)
+
+    def remove_is_playing_listener(self, callback):
+        if callback in self._is_playing_listeners:
+            self._is_playing_listeners.remove(callback)
 
     @property
     def root_note(self):
@@ -498,9 +612,28 @@ class FakeSong:
 
     def begin_undo_step(self):
         self.begin_undo_step_calls += 1
+        group = FakeUndoGroup()
+        self.undo_groups.append(group)
+        self._open_undo_groups.append(group)
 
     def end_undo_step(self):
         self.end_undo_step_calls += 1
+        if self._open_undo_groups:
+            self._open_undo_groups.pop()
+
+    def record_mutation(self, mutation):
+        if self._open_undo_groups:
+            self._open_undo_groups[-1].mutations.append(mutation)
+        else:
+            self.ungrouped_mutations.append(mutation)
+
+    def clear_undo_log(self):
+        self.undo_groups.clear()
+        self.ungrouped_mutations.clear()
+        self._open_undo_groups.clear()
+        self.undo_calls = 0
+        self.begin_undo_step_calls = 0
+        self.end_undo_step_calls = 0
 
     def create_midi_track(self, index):
         track = FakeTrack(name="MIDI %d" % (index + 1))
@@ -513,3 +646,11 @@ class FakeLiveBackend(LomLiveBackend):
     def __init__(self, song=None):
         self.song = song if song is not None else FakeSong()
         super().__init__(self.song)
+
+    @property
+    def undo_groups(self):
+        return self.song.undo_groups
+
+    @property
+    def ungrouped_mutations(self):
+        return self.song.ungrouped_mutations

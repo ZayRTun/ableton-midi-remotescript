@@ -42,8 +42,10 @@ class F1Main(ControlSurface):
         self._start_playback_poll()
         self._scale_listeners = []
         self._view_listeners = []
+        self._transport_listeners = []
         self._observe_scale()
         self._observe_view()
+        self._observe_transport()
         self.request_rebuild_midi_map()
         self.log_message("F1Main loaded controls=%d" % len(self.controls))
         self.show_message("F1Main loaded")
@@ -173,10 +175,38 @@ class F1Main(ControlSurface):
                 pass
         self._scale_listeners = []
 
+    def _observe_transport(self):
+        song = self.song()
+        callback = self._on_song_is_playing_changed
+        add_listener = getattr(song, "add_is_playing_listener", None)
+        remove_listener = getattr(
+            song, "remove_is_playing_listener", None
+        )
+        if not callable(add_listener) or not callable(remove_listener):
+            return
+        try:
+            add_listener(callback)
+            self._transport_listeners.append((remove_listener, callback))
+        except Exception:
+            self.log_message("F1Main: could not observe Song.is_playing")
+
+    def _on_song_is_playing_changed(self, *args):
+        if self._controller is not None:
+            self._controller.refresh_transport_led()
+
+    def _remove_transport_listeners(self):
+        for remove_listener, callback in self._transport_listeners:
+            try:
+                remove_listener(callback)
+            except Exception:
+                pass
+        self._transport_listeners = []
+
     def disconnect(self):
         self._stop_playback_poll()
         self._remove_scale_listeners()
         self._remove_view_listeners()
+        self._remove_transport_listeners()
         if self._controller is not None:
             self._controller.release_all()
             self._controller = None
