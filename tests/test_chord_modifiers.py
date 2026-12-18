@@ -1,0 +1,666 @@
+import unittest
+
+from F1Main.backend import TrackMode
+from F1Main.controller import (
+    STEP_AUDITION_DURATION,
+    MelodicPickerMode,
+    PadMode,
+    SequencerController,
+)
+from F1Main.events import ButtonPress, EncoderDelta, PadPress, PadRelease
+from F1Main.feedback import LedState, PadColour
+from tests.fakes.framework import (
+    FakeCInstance,
+    install_fake_framework,
+    reset_fake_framework,
+)
+from tests.fakes.live import (
+    FakeDevice,
+    FakeLiveBackend,
+    FakeSong,
+    FakeTrack,
+    make_drum_rack,
+)
+from tests.fakes.surface import FakeNoteBridge, FakeSurfaceOutput
+
+install_fake_framework()
+
+
+def build_controller(song=None, bridge=None):
+    if song is None:
+        song = FakeSong()
+    backend = FakeLiveBackend(song)
+    surface = FakeSurfaceOutput()
+    logs = []
+    controller = SequencerController(
+        backend=backend,
+        bridge=bridge,
+        surface=surface,
+        log_message=logs.append,
+    )
+    return controller, surface, logs, backend
+
+
+def _melodic_song(root_note=0, scale_intervals=None):
+    track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
+    song = FakeSong(
+        tracks=[track],
+        root_note=root_note,
+        scale_intervals=scale_intervals,
+    )
+    song.select_track(track)
+    return song, track
+
+
+def _press(controller, name):
+    controller.handle(ButtonPress(name=name))
+
+
+class ChordSeventhTests(unittest.TestCase):
+    def test_s1_toggles_seventh_on_off_updating_chord_audition_and_led(self):
+        song, track = _melodic_song(root_note=0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        _press(controller, "TYPE")
+
+        self.assertEqual(controller.active_selection.notes, (60, 64, 67))
+        self.assertEqual(controller.button_led("S1"), LedState.OFF)
+        self.assertEqual(surface.button_leds.get("S1"), LedState.OFF)
+
+        _press(controller, "S1")
+
+        self.assertEqual(controller.active_selection.notes, (60, 64, 67, 71))
+        self.assertEqual(controller.active_selection.display_code, 1)
+        self.assertEqual(controller.button_led("S1"), LedState.BRIGHT)
+        self.assertEqual(surface.button_leds["S1"], LedState.BRIGHT)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
+
+        bridge.events.clear()
+        controller.handle(PadPress(index=1))  # degree 2: D F A C
+        self.assertEqual(
+            bridge.events,
+            [
+                ("on", 62, 100, 0),
+                ("on", 65, 100, 0),
+                ("on", 69, 100, 0),
+                ("on", 72, 100, 0),
+            ],
+        )
+        controller.handle(PadRelease(index=1))
+        self.assertEqual(
+            bridge.events,
+            [
+                ("on", 62, 100, 0),
+                ("on", 65, 100, 0),
+                ("on", 69, 100, 0),
+                ("on", 72, 100, 0),
+                ("off", 62, 0),
+                ("off", 65, 0),
+                ("off", 69, 0),
+                ("off", 72, 0),
+            ],
+        )
+
+        _press(controller, "S1")
+
+        self.assertEqual(controller.active_selection.notes, (62, 65, 69))
+        self.assertEqual(controller.button_led("S1"), LedState.OFF)
+        self.assertEqual(surface.button_leds["S1"], LedState.OFF)
+
+
+class ChordInversionTests(unittest.TestCase):
+    def test_s2_cycles_triads_root_first_second_and_shows_number(self):
+        song, track = _melodic_song(root_note=0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        _press(controller, "TYPE")
+
+        self.assertEqual(controller.active_selection.notes, (60, 64, 67))
+        self.assertIsNone(controller.display_value)
+
+        _press(controller, "S2")
+        self.assertEqual(controller.active_selection.notes, (64, 67, 72))
+        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(surface.displays[-1], 1)
+
+        _press(controller, "S2")
+        self.assertEqual(controller.active_selection.notes, (67, 72, 76))
+        self.assertEqual(controller.display_value, 2)
+        self.assertEqual(surface.displays[-1], 2)
+
+        _press(controller, "S2")
+        self.assertEqual(controller.active_selection.notes, (60, 64, 67))
+        self.assertEqual(controller.display_value, 0)
+        self.assertEqual(surface.displays[-1], 0)
+
+    def test_inversion_applies_to_selected_degree_and_auditions_voicing(self):
+        song, track = _melodic_song(root_note=0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        _press(controller, "TYPE")
+        controller.handle(PadPress(index=1))  # degree 2: D F A
+        controller.handle(PadRelease(index=1))
+        bridge.events.clear()
+
+        _press(controller, "S2")
+
+        self.assertEqual(controller.active_selection.notes, (65, 69, 74))
+        self.assertEqual(controller.active_selection.pad_index, 1)
+        self.assertEqual(controller.display_value, 1)
+        controller.handle(PadPress(index=1))
+        self.assertEqual(
+            bridge.events,
+            [
+                ("on", 65, 100, 0),
+                ("on", 69, 100, 0),
+                ("on", 74, 100, 0),
+            ],
+        )
+        controller.handle(PadRelease(index=1))
+        self.assertEqual(
+            bridge.events[-3:],
+            [("off", 65, 0), ("off", 69, 0), ("off", 74, 0)],
+        )
+
+    def test_chord_voicings_across_scales_triads_sevenths_and_inversions(self):
+        cases = [
+            (
+                "major",
+                0,
+                (0, 2, 4, 5, 7, 9, 11),
+                {
+                    "triad": (
+                        (60, 64, 67),
+                        (64, 67, 72),
+                        (67, 72, 76),
+                    ),
+                    "seventh": (
+                        (60, 64, 67, 71),
+                        (64, 67, 71, 72),
+                        (67, 71, 72, 76),
+                    ),
+                },
+            ),
+            (
+                "minor",
+                9,
+                (0, 2, 3, 5, 7, 8, 10),
+                {
+                    "triad": (
+                        (69, 72, 76),
+                        (72, 76, 81),
+                        (76, 81, 84),
+                    ),
+                    "seventh": (
+                        (69, 72, 76, 79),
+                        (72, 76, 79, 81),
+                        (76, 79, 81, 84),
+                    ),
+                },
+            ),
+            (
+                "pentatonic",
+                0,
+                (0, 2, 4, 7, 9),
+                {
+                    "triad": (
+                        (60, 64, 69),
+                        (64, 69, 72),
+                        (69, 72, 76),
+                    ),
+                    "seventh": (
+                        (60, 64, 69, 74),
+                        (64, 69, 72, 74),
+                        (69, 72, 74, 76),
+                    ),
+                },
+            ),
+            (
+                "three-note",
+                0,
+                (0, 4, 7),
+                {
+                    "triad": (
+                        (60, 67, 76),
+                        (67, 72, 76),
+                        (72, 76, 79),
+                    ),
+                    "seventh": (
+                        (60, 67, 76, 84),
+                        (67, 72, 76, 84),
+                        (72, 76, 79, 84),
+                    ),
+                },
+            ),
+        ]
+        for (
+            label,
+            root_note,
+            intervals,
+            expected,
+        ) in cases:
+            with self.subTest(scale=label):
+                song, _ = _melodic_song(
+                    root_note=root_note, scale_intervals=list(intervals)
+                )
+                controller, surface, logs, backend = build_controller(song=song)
+                _press(controller, "TYPE")
+
+                for inversion in (0, 1, 2):
+                    if inversion > 0:
+                        _press(controller, "S2")
+                    self.assertEqual(
+                        controller.active_selection.notes,
+                        expected["triad"][inversion],
+                    )
+                    if inversion > 0:
+                        self.assertEqual(controller.display_value, inversion)
+
+                _press(controller, "S2")  # wrap back to root inversion
+                self.assertEqual(controller.display_value, 0)
+                _press(controller, "S1")
+                self.assertEqual(
+                    controller.active_selection.notes,
+                    expected["seventh"][0],
+                )
+                for inversion in (1, 2):
+                    _press(controller, "S2")
+                    self.assertEqual(
+                        controller.active_selection.notes,
+                        expected["seventh"][inversion],
+                    )
+                    self.assertEqual(controller.display_value, inversion)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ChordModifierPresenceAndStepsTests(unittest.TestCase):
+    def test_presence_hint_reflects_current_seventh_and_inversion_voicing(self):
+        song, track = _melodic_song(root_note=0)
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        slot.clip.add_new_notes(
+            {
+                "notes": [
+                    # Degree 2 root-position triad (D F A) at step 1.
+                    {"pitch": 62, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+                    {"pitch": 65, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+                    {"pitch": 69, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+                    # Degree 2 first-inversion triad (F A D+12) at step 2.
+                    {"pitch": 65, "start_time": 0.25, "duration": 0.25, "velocity": 100},
+                    {"pitch": 69, "start_time": 0.25, "duration": 0.25, "velocity": 100},
+                    {"pitch": 74, "start_time": 0.25, "duration": 0.25, "velocity": 100},
+                ]
+            }
+        )
+        controller, surface, logs, backend = build_controller(song=song)
+        _press(controller, "TYPE")
+
+        # Degree 1 is active; degree 2's root triad is present.
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_GREEN)
+
+        # Seventh enabled: the degree 2 seventh chord is not present.
+        _press(controller, "S1")
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
+
+        _press(controller, "S1")
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_GREEN)
+
+        # First inversion: degree 2's first-inversion triad is present.
+        _press(controller, "S2")
+        self.assertEqual(controller.active_selection.notes, (64, 67, 72))
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_GREEN)
+
+        # Second inversion: degree 2's second-inversion triad is not present.
+        _press(controller, "S2")
+        self.assertEqual(controller.active_selection.notes, (67, 72, 76))
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
+
+    def test_steps_placed_with_seventh_and_inversion_match_and_remove_as_voicing(self):
+        song, track = _melodic_song(root_note=0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        _press(controller, "TYPE")
+        _press(controller, "S1")
+        _press(controller, "S2")
+        self.assertEqual(
+            controller.active_selection.notes,
+            (64, 67, 71, 72),
+        )
+        _press(controller, "BROWSE")
+
+        controller.handle(PadPress(index=0))
+
+        slot = track.clip_slots[0]
+        self.assertTrue(slot.has_clip)
+        self.assertEqual(slot.clip.length, 4.0)
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in slot.clip.notes
+            ],
+            [
+                (64, 0.0, 0.25, 100),
+                (67, 0.0, 0.25, 100),
+                (71, 0.0, 0.25, 100),
+                (72, 0.0, 0.25, 100),
+            ],
+        )
+        self.assertEqual(
+            bridge.events,
+            [
+                ("short", 64, 100, 0, STEP_AUDITION_DURATION),
+                ("short", 67, 100, 0, STEP_AUDITION_DURATION),
+                ("short", 71, 100, 0, STEP_AUDITION_DURATION),
+                ("short", 72, 100, 0, STEP_AUDITION_DURATION),
+            ],
+        )
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+
+        controller.handle(PadPress(index=0))  # OFF: silent removal
+
+        self.assertEqual(slot.clip.notes, [])
+        self.assertEqual(len(bridge.events), 4)
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+
+    def test_switching_voicing_updates_selection_and_never_rewrites_clip_notes(self):
+        song, track = _melodic_song(root_note=0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        _press(controller, "TYPE")
+        _press(controller, "BROWSE")
+        controller.handle(PadPress(index=0))  # place root triad at step 1
+        controller.handle(PadRelease(index=0))
+        clip = track.clip_slots[0].clip
+        placed = [
+            (n.pitch, n.start_time, n.duration, n.velocity)
+            for n in clip.notes
+        ]
+        self.assertEqual(
+            placed,
+            [
+                (60, 0.0, 0.25, 100),
+                (64, 0.0, 0.25, 100),
+                (67, 0.0, 0.25, 100),
+            ],
+        )
+
+        _press(controller, "BROWSE")  # back to Select
+        _press(controller, "S2")  # 1st inversion
+        self.assertEqual(controller.active_selection.notes, (64, 67, 72))
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in clip.notes
+            ],
+            placed,
+        )
+        _press(controller, "S1")  # seventh + 1st inversion
+        self.assertEqual(
+            controller.active_selection.notes,
+            (64, 67, 71, 72),
+        )
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in clip.notes
+            ],
+            placed,
+        )
+
+        # The old step is not "on" for the new voicing, but its notes stay.
+        _press(controller, "BROWSE")
+        self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
+        controller.handle(PadPress(index=0))  # adds only the missing tones
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip.notes],
+            [(60, 0.0), (64, 0.0), (67, 0.0), (71, 0.0), (72, 0.0)],
+        )
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+
+        events_before_off = len(bridge.events)
+        controller.handle(PadPress(index=0))  # removes the active voicing tones
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip.notes],
+            [(60, 0.0)],
+        )
+        self.assertEqual(len(bridge.events), events_before_off)
+        self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
+
+
+class ChordModifierNoOpTests(unittest.TestCase):
+    def test_s1_s2_are_noops_in_drum_mode(self):
+        drum_rack = make_drum_rack((36, 37))
+        track = FakeTrack(name="Drums", devices=[drum_rack])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        self.assertEqual(controller.track_mode, TrackMode.DRUM)
+        self.assertEqual(controller.active_selection.notes, (36,))
+
+        _press(controller, "S1")
+        _press(controller, "S2")
+
+        self.assertEqual(controller.active_selection.notes, (36,))
+        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.button_led("S1"), LedState.OFF)
+        self.assertIsNone(controller.display_value)
+        self.assertEqual(surface.displays, [])
+        self.assertEqual(bridge.events, [])
+
+    def test_s1_s2_are_noops_in_melodic_notes_submode(self):
+        song, track = _melodic_song(root_note=0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        self.assertEqual(controller.picker_mode, MelodicPickerMode.NOTES)
+        controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
+        display_before = controller.display_value
+        displays_before = list(surface.displays)
+        bridge.events.clear()
+
+        _press(controller, "S1")
+        _press(controller, "S2")
+
+        self.assertEqual(controller.active_selection.notes, (60,))
+        self.assertEqual(controller.picker_mode, MelodicPickerMode.NOTES)
+        self.assertEqual(controller.active_selection.display_code, 1)
+        self.assertEqual(controller.button_led("S1"), LedState.OFF)
+        self.assertEqual(controller.display_value, display_before)
+        self.assertEqual(surface.displays, displays_before)
+        self.assertEqual(bridge.events, [])
+
+    def test_s1_s2_are_noops_in_steps_mode_even_with_chords_selected(self):
+        song, track = _melodic_song(root_note=0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        _press(controller, "TYPE")
+        _press(controller, "BROWSE")
+        self.assertEqual(controller.pad_mode, PadMode.STEPS)
+        self.assertEqual(controller.active_selection.notes, (60, 64, 67))
+
+        _press(controller, "S1")
+        _press(controller, "S2")
+
+        self.assertEqual(controller.active_selection.notes, (60, 64, 67))
+        self.assertEqual(controller.button_led("S1"), LedState.OFF)
+        self.assertIsNone(controller.display_value)
+        self.assertEqual(surface.displays, [])
+        self.assertEqual(bridge.events, [])
+
+        # Returning to Select shows no modifier was applied; S2 now works.
+        _press(controller, "BROWSE")
+        self.assertEqual(controller.active_selection.notes, (60, 64, 67))
+        _press(controller, "S2")
+        self.assertEqual(controller.active_selection.notes, (64, 67, 72))
+        self.assertEqual(controller.display_value, 1)
+
+    def test_s2_in_steps_mode_does_not_advance_inversion_with_seventh_enabled(self):
+        song, track = _melodic_song(root_note=0)
+        controller, surface, logs, backend = build_controller(song=song)
+        _press(controller, "TYPE")
+        _press(controller, "S1")
+        seventh_root = controller.active_selection.notes
+        self.assertEqual(seventh_root, (60, 64, 67, 71))
+        _press(controller, "BROWSE")
+        surface.displays.clear()
+
+        _press(controller, "S2")
+
+        self.assertEqual(controller.active_selection.notes, seventh_root)
+        self.assertIsNone(controller.display_value)
+        self.assertEqual(surface.displays, [])
+
+        _press(controller, "BROWSE")
+        self.assertEqual(controller.active_selection.notes, seventh_root)
+        _press(controller, "S2")
+        self.assertEqual(controller.active_selection.notes, (64, 67, 71, 72))
+        self.assertEqual(controller.display_value, 1)
+
+
+class ChordVoicingEdgeTests(unittest.TestCase):
+    def test_inversion_and_seventh_clamp_safely_at_maximum_octave(self):
+        song, track = _melodic_song(
+            root_note=0, scale_intervals=list(range(12))
+        )
+        controller, surface, logs, backend = build_controller(song=song)
+        _press(controller, "TYPE")
+        controller.handle(PadPress(index=6))
+        controller.handle(PadRelease(index=6))
+        controller.handle(EncoderDelta(delta=20))
+        self.assertEqual(controller.display_value, 7)
+        self.assertEqual(controller.active_selection.notes, (114, 116, 118))
+
+        _press(controller, "S2")
+        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(controller.active_selection.notes, (116, 118, 126))
+
+        # Second inversion would exceed MIDI 127: fall back to root voicing.
+        _press(controller, "S2")
+        self.assertEqual(controller.display_value, 2)
+        self.assertEqual(controller.active_selection.notes, (114, 116, 118))
+
+        _press(controller, "S2")
+        self.assertEqual(controller.display_value, 0)
+        self.assertEqual(controller.active_selection.notes, (114, 116, 118))
+
+        _press(controller, "S1")
+        self.assertEqual(
+            controller.active_selection.notes, (114, 116, 118, 120)
+        )
+        _press(controller, "S2")
+        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(
+            controller.active_selection.notes, (116, 118, 120, 126)
+        )
+        _press(controller, "S2")
+        self.assertEqual(controller.display_value, 2)
+        self.assertEqual(
+            controller.active_selection.notes, (114, 116, 118, 120)
+        )
+
+    def test_short_scale_inversions_stay_ascending_and_duplicate_free(self):
+        song, track = _melodic_song(
+            root_note=0, scale_intervals=[0, 2, 4, 6]
+        )
+        controller, surface, logs, backend = build_controller(song=song)
+        _press(controller, "TYPE")
+        self.assertEqual(controller.active_selection.notes, (60, 64, 72))
+
+        _press(controller, "S2")
+        self.assertEqual(controller.active_selection.notes, (64, 72, 84))
+        _press(controller, "S2")
+        self.assertEqual(controller.active_selection.notes, (72, 76, 84))
+        _press(controller, "S2")  # wrap
+        _press(controller, "S1")
+        self.assertEqual(
+            controller.active_selection.notes, (60, 64, 72, 76)
+        )
+        for expected in ((64, 72, 76, 84), (72, 76, 84, 88)):
+            _press(controller, "S2")
+            notes = controller.active_selection.notes
+            self.assertEqual(notes, expected)
+            self.assertEqual(list(notes), sorted(notes))
+            self.assertEqual(len(notes), len(set(notes)))
+            self.assertTrue(all(0 <= note <= 127 for note in notes))
+
+
+class ChordModifierShellTests(unittest.TestCase):
+    def setUp(self):
+        reset_fake_framework()
+        import F1Bridge
+        import F1Main
+
+        self.create_main = F1Main.create_instance
+        self.create_bridge = F1Bridge.create_instance
+
+    def test_s1_and_s2_buttons_drive_chord_modifiers_through_bridge(self):
+        from F1Main import control_map
+
+        track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
+        song = FakeSong(tracks=[track], root_note=0)
+        song.select_track(track)
+        main_c_instance = FakeCInstance(song)
+        bridge_c_instance = FakeCInstance(song)
+        bridge = self.create_bridge(bridge_c_instance)
+        main = self.create_main(main_c_instance)
+
+        def find_control(cc):
+            for control in main.controls:
+                if control.message_identifier() == cc:
+                    return control
+            raise AssertionError("No registered control for CC %d" % cc)
+
+        find_control(control_map.TYPE_CC).receive_value(127)
+        s1 = find_control(control_map.S1_CC)
+        s1.receive_value(127)
+        self.assertIn(
+            (0xBC, control_map.S1_CC, 127), main_c_instance.sent_midi
+        )
+        pad_1 = find_control(control_map.PAD_CCS[0])
+        pad_1.receive_value(127)
+        self.assertEqual(
+            bridge_c_instance.sent_midi,
+            [(0x90, 60, 100), (0x90, 64, 100), (0x90, 67, 100), (0x90, 71, 100)],
+        )
+        pad_1.receive_value(0)
+        self.assertEqual(
+            bridge_c_instance.sent_midi[-4:],
+            [(0x80, 60, 0), (0x80, 64, 0), (0x80, 67, 0), (0x80, 71, 0)],
+        )
+
+        bridge_c_instance.sent_midi.clear()
+        main_c_instance.sent_midi.clear()
+        s2 = find_control(control_map.S2_CC)
+        s2.receive_value(127)
+        self.assertIn(
+            (0xBC, control_map.DISPLAY_CC, 1), main_c_instance.sent_midi
+        )
+        pad_1.receive_value(127)
+        self.assertEqual(
+            bridge_c_instance.sent_midi,
+            [(0x90, 64, 100), (0x90, 67, 100), (0x90, 71, 100), (0x90, 72, 100)],
+        )
+        pad_1.receive_value(0)

@@ -26,6 +26,7 @@ from .events import (
 from .feedback import LedState, NullSurfaceOutput, PadColour
 from .scale import (
     BASE_OCTAVE,
+    MAX_CHORD_INVERSION,
     MIDI_MAX_NOTE,
     MIDI_MIN_NOTE,
     resolve_scale,
@@ -78,6 +79,8 @@ class SequencerController:
         self._track_mode = TrackMode.NONE
         self._pad_mode = PadMode.SELECT
         self._picker_mode = MelodicPickerMode.NOTES
+        self._chord_sevenths = False
+        self._chord_inversion = 0
         self._drum_pads = ()
         self._clip_pitches = frozenset()
         self._scale = None
@@ -248,7 +251,12 @@ class SequencerController:
         if self._scale is None or not 0 <= index < self._chord_pad_count():
             return None
         return ActiveSelection(
-            notes=self._scale.chord_notes(index, self._octave),
+            notes=self._scale.chord_voicing(
+                index,
+                self._octave,
+                sevenths=self._chord_sevenths,
+                inversion=self._chord_inversion,
+            ),
             pad_index=index,
             display_code=index + 1,
         )
@@ -372,6 +380,9 @@ class SequencerController:
 
     def _render_button_leds(self) -> None:
         self._button_leds["TYPE"] = self._type_led_state()
+        self._button_leds["S1"] = (
+            LedState.BRIGHT if self._chord_sevenths else LedState.OFF
+        )
         for name in BUTTON_NAMES:
             state = self._button_leds[name]
             self._surface.set_button_led(name, state)
@@ -429,6 +440,44 @@ class SequencerController:
             self._toggle_pad_mode()
         elif name == "TYPE":
             self._toggle_picker_mode()
+        elif name == "S1":
+            self._toggle_chord_seventh()
+        elif name == "S2":
+            self._cycle_chord_inversion()
+
+    def _in_chords_submode(self) -> bool:
+        return (
+            self._track_mode is TrackMode.MELODIC
+            and self._pad_mode is PadMode.SELECT
+            and self._picker_mode is MelodicPickerMode.CHORDS
+        )
+
+    def _toggle_chord_seventh(self) -> None:
+        if not self._in_chords_submode():
+            return
+        self._chord_sevenths = not self._chord_sevenths
+        self._refresh_active_chord_voicing()
+        self._render_pads()
+        self._render_button_leds()
+
+    def _cycle_chord_inversion(self) -> None:
+        if not self._in_chords_submode():
+            return
+        self._chord_inversion = (self._chord_inversion + 1) % (
+            MAX_CHORD_INVERSION + 1
+        )
+        self._refresh_active_chord_voicing()
+        self._render_pads()
+        self._show_display(self._chord_inversion)
+
+    def _refresh_active_chord_voicing(self) -> None:
+        current = self._active_selection
+        pad_index = current.pad_index if current is not None else 0
+        selection = self._chord_selection(pad_index)
+        if selection is None:
+            selection = self._selection_at(0)
+        if selection is not None:
+            self._active_selection = selection
 
     def _toggle_picker_mode(self) -> None:
         if (
