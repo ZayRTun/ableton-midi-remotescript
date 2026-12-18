@@ -35,6 +35,8 @@ class F1Main(ControlSurface):
             surface=self._output,
             log_message=self.log_message,
         )
+        self._scale_listeners = []
+        self._observe_scale()
         self.request_rebuild_midi_map()
         self.log_message("F1Main loaded controls=%d" % len(self.controls))
         self.show_message("F1Main loaded")
@@ -81,7 +83,37 @@ class F1Main(ControlSurface):
         self._ensure_bridge()
         self._controller.handle(Refresh())
 
+    def _observe_scale(self):
+        song = self.song()
+        callback = self._on_scale_changed
+        for attribute in ("root_note", "scale_name", "scale_intervals"):
+            add_listener = getattr(song, "add_%s_listener" % attribute, None)
+            remove_listener = getattr(
+                song, "remove_%s_listener" % attribute, None
+            )
+            if not callable(add_listener) or not callable(remove_listener):
+                continue
+            try:
+                add_listener(callback)
+                self._scale_listeners.append((remove_listener, callback))
+            except Exception:
+                self.log_message(
+                    "F1Main: could not observe Song.%s" % attribute
+                )
+
+    def _on_scale_changed(self, *args):
+        self._refresh_from_live()
+
+    def _remove_scale_listeners(self):
+        for remove_listener, callback in self._scale_listeners:
+            try:
+                remove_listener(callback)
+            except Exception:
+                pass
+        self._scale_listeners = []
+
     def disconnect(self):
+        self._remove_scale_listeners()
         if self._controller is not None:
             self._controller.release_all()
             self._controller = None

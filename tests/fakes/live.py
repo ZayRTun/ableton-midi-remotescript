@@ -275,13 +275,18 @@ class FakeSong:
         scale_name="Major",
         scale_intervals=None,
     ):
-        self.root_note = root_note
-        self.scale_name = scale_name
-        self.scale_intervals = list(
+        self._root_note = int(root_note)
+        self._scale_name = str(scale_name)
+        self._scale_intervals = list(
             scale_intervals
             if scale_intervals is not None
             else self.DEFAULT_SCALE_INTERVALS
         )
+        self._scale_listeners = {
+            "root_note": [],
+            "scale_name": [],
+            "scale_intervals": [],
+        }
         self.tracks = list(tracks or ())
         self.view = FakeSongView()
         self.is_playing = False
@@ -292,6 +297,58 @@ class FakeSong:
         self.begin_undo_step_calls = 0
         self.end_undo_step_calls = 0
         self._undo_actions = []
+
+    @property
+    def root_note(self):
+        return self._root_note
+
+    @root_note.setter
+    def root_note(self, value):
+        self._root_note = value
+        self._notify_scale_listeners("root_note")
+
+    @property
+    def scale_name(self):
+        return self._scale_name
+
+    @scale_name.setter
+    def scale_name(self, value):
+        self._scale_name = value
+        self._notify_scale_listeners("scale_name")
+
+    @property
+    def scale_intervals(self):
+        return self._scale_intervals
+
+    @scale_intervals.setter
+    def scale_intervals(self, value):
+        self._scale_intervals = value
+        self._notify_scale_listeners("scale_intervals")
+
+    def _notify_scale_listeners(self, name):
+        for callback in list(self._scale_listeners[name]):
+            callback()
+
+    def add_root_note_listener(self, callback):
+        self._scale_listeners["root_note"].append(callback)
+
+    def remove_root_note_listener(self, callback):
+        if callback in self._scale_listeners["root_note"]:
+            self._scale_listeners["root_note"].remove(callback)
+
+    def add_scale_name_listener(self, callback):
+        self._scale_listeners["scale_name"].append(callback)
+
+    def remove_scale_name_listener(self, callback):
+        if callback in self._scale_listeners["scale_name"]:
+            self._scale_listeners["scale_name"].remove(callback)
+
+    def add_scale_intervals_listener(self, callback):
+        self._scale_listeners["scale_intervals"].append(callback)
+
+    def remove_scale_intervals_listener(self, callback):
+        if callback in self._scale_listeners["scale_intervals"]:
+            self._scale_listeners["scale_intervals"].remove(callback)
 
     def select_track(self, track, clip_slot_index=0):
         self.view.selected_track = track

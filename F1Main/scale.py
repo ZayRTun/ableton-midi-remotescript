@@ -1,0 +1,97 @@
+"""Live global scale handling and melodic picker note generation.
+
+Octave numbers follow Ableton Live's display convention where C3 is MIDI note
+60. The picker starts its root at octave 3 (root MIDI note 60 + root pitch
+class). Octave shifts are clamped to octave numbers 0..8 and, more tightly, so
+every generated picker note stays within MIDI 0..127.
+"""
+
+from dataclasses import dataclass
+
+MAJOR_SCALE_INTERVALS = (0, 2, 4, 5, 7, 9, 11)
+PICKER_NOTE_COUNT = 16
+BASE_OCTAVE = 3
+MIN_OCTAVE = 0
+MAX_OCTAVE = 8
+MIDI_MIN_NOTE = 0
+MIDI_MAX_NOTE = 127
+
+
+def normalize_scale_intervals(raw_intervals) -> tuple[int, ...]:
+    """Return sorted semitone offsets, falling back to major when invalid."""
+    if raw_intervals is None:
+        return MAJOR_SCALE_INTERVALS
+    try:
+        values = list(raw_intervals)
+    except TypeError:
+        return MAJOR_SCALE_INTERVALS
+    if not values:
+        return MAJOR_SCALE_INTERVALS
+    offsets = []
+    for value in values:
+        if isinstance(value, bool):
+            return MAJOR_SCALE_INTERVALS
+        try:
+            offset = int(value)
+        except (TypeError, ValueError):
+            return MAJOR_SCALE_INTERVALS
+        if offset != value or not 0 <= offset <= 11:
+            return MAJOR_SCALE_INTERVALS
+        offsets.append(offset)
+    if 0 not in offsets:
+        offsets.append(0)
+    return tuple(sorted(set(offsets)))
+
+
+@dataclass(frozen=True)
+class Scale:
+    root_note: int  # pitch class 0..11
+    intervals: tuple[int, ...]
+
+    @property
+    def degree_count(self) -> int:
+        return len(self.intervals)
+
+    def picker_notes(
+        self, octave: int, count: int = PICKER_NOTE_COUNT
+    ) -> tuple[int, ...]:
+        base = _root_midi_at_octave(self.root_note, octave)
+        length = len(self.intervals)
+        return tuple(
+            base + 12 * (index // length) + self.intervals[index % length]
+            for index in range(count)
+        )
+
+    def degree_for_index(self, index: int) -> int:
+        return index % len(self.intervals) + 1
+
+    def octave_bounds(self) -> tuple[int, int]:
+        base_root = _root_midi_at_octave(self.root_note, BASE_OCTAVE)
+        highest_offset = max(
+            note - base_root for note in self.picker_notes(BASE_OCTAVE)
+        )
+        max_octave = (
+            BASE_OCTAVE + (MIDI_MAX_NOTE - base_root - highest_offset) // 12
+        )
+        return MIN_OCTAVE, min(MAX_OCTAVE, max_octave)
+
+
+def _root_midi_at_octave(root_note: int, octave: int) -> int:
+    return 60 + root_note + (octave - BASE_OCTAVE) * 12
+
+
+def resolve_scale(raw_root_note, raw_intervals) -> Scale:
+    try:
+        root_note = int(raw_root_note) % 12
+    except (TypeError, ValueError):
+        root_note = 0
+    candidates = (
+        normalize_scale_intervals(raw_intervals),
+        MAJOR_SCALE_INTERVALS,
+    )
+    for intervals in candidates:
+        scale = Scale(root_note=root_note, intervals=intervals)
+        min_octave, max_octave = scale.octave_bounds()
+        if min_octave <= max_octave:
+            return scale
+    return Scale(root_note=root_note, intervals=MAJOR_SCALE_INTERVALS)
