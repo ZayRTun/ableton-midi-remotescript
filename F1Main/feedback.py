@@ -22,19 +22,22 @@ class LedState(Enum):
     BRIGHT = "bright"
 
 
-# F1 pads use Controller Editor Indexed mode: the top 2 bits select the dim
-# state and the low 5 bits select one of 32 colours. Palette indices and dim
-# states below are provisional placeholders until mapped on the hardware.
+# F1 pads use Controller Editor Indexed mode. The Controller Editor manual's
+# Indexed table assigns each colour four consecutive MIDI values:
+# dim, dim-flash, bright, flash. Bases: black 0, red 4, orange 8, light
+# orange 12, warm yellow 16, yellow 20, lime 24, green 28, mint 32, cyan 36,
+# turquoise 40, blue 44, plum 48, violet 52, purple 56, magenta 60, fuchsia
+# 64, white 68.
 PAD_COLOUR_MIDI_VALUES = {
-    PadColour.OFF: 0x00,
-    PadColour.DIM_BLUE: 0x21,
-    PadColour.DIM_GREEN: 0x22,
-    PadColour.BRIGHT_GREEN: 0x42,
-    PadColour.BRIGHT_WHITE: 0x43,
-    PadColour.BRIGHT_YELLOW: 0x44,
-    PadColour.CYAN: 0x45,
-    PadColour.PLAYHEAD: 0x46,
-    PadColour.DIM_BLUE_GREY: 0x23,
+    PadColour.OFF: 0,  # black dim
+    PadColour.DIM_BLUE: 44,  # blue dim
+    PadColour.DIM_GREEN: 28,  # green dim
+    PadColour.BRIGHT_GREEN: 30,  # green bright
+    PadColour.BRIGHT_WHITE: 70,  # white bright
+    PadColour.BRIGHT_YELLOW: 18,  # warm yellow bright
+    PadColour.PLAYHEAD: 22,  # yellow bright
+    PadColour.CYAN: 38,  # cyan bright
+    PadColour.DIM_BLUE_GREY: 68,  # white dim (grey)
 }
 
 # Button LEDs are driven by sending a CC value to the button's CC number.

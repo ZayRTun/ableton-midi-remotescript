@@ -64,15 +64,15 @@ class MidiOutputTests(unittest.TestCase):
 
     def test_pad_colour_table_maps_every_semantic_state_to_indexed_value(self):
         expected = {
-            PadColour.OFF: 0x00,
-            PadColour.DIM_BLUE: 0x21,
-            PadColour.DIM_GREEN: 0x22,
-            PadColour.DIM_BLUE_GREY: 0x23,
-            PadColour.BRIGHT_GREEN: 0x42,
-            PadColour.BRIGHT_WHITE: 0x43,
-            PadColour.BRIGHT_YELLOW: 0x44,
-            PadColour.CYAN: 0x45,
-            PadColour.PLAYHEAD: 0x46,
+            PadColour.OFF: 0,
+            PadColour.DIM_BLUE: 44,
+            PadColour.DIM_GREEN: 28,
+            PadColour.DIM_BLUE_GREY: 68,
+            PadColour.BRIGHT_GREEN: 30,
+            PadColour.BRIGHT_WHITE: 70,
+            PadColour.BRIGHT_YELLOW: 18,
+            PadColour.CYAN: 38,
+            PadColour.PLAYHEAD: 22,
         }
 
         self.assertEqual(PAD_COLOUR_MIDI_VALUES, expected)

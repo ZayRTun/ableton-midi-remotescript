@@ -278,27 +278,27 @@ In Controller Editor, each of the 16 pads must be configured:
 - **Color Mode**: `Indexed` (single CC value per pad — the recommended
   one-message mode; do not use Single/Dual/HSB for V1).
 
-Indexed encoding (as implemented): the top 2 bits of the 7-bit value select
-the dim state and the low 5 bits select one of 32 palette indices. The raw
-values below are the current placeholders from `F1Main/feedback.py`
-(`PAD_COLOUR_MIDI_VALUES`) and are **provisional pending F1 palette
-confirmation on hardware**:
+Indexed encoding (as implemented): the Controller Editor manual's Indexed
+table assigns each of the 18 colours four consecutive MIDI values — dim,
+dim-flash, bright, flash: black 0, red 4, orange 8, light orange 12, warm
+yellow 16, yellow 20, lime 24, green 28, mint 32, cyan 36, turquoise 40,
+blue 44, plum 48, violet 52, purple 56, magenta 60, fuchsia 64, white 68.
+The values below are from `F1Main/feedback.py` (`PAD_COLOUR_MIDI_VALUES`):
 
-| PadColour semantic | Used in V1 UI for | Raw hex | Decimal | Top 2 bits (dim state) | Low 5 bits (palette index) |
-|---|---|---:|---:|---:|---:|
-| `OFF` | Empty pad / steps off / no selection | `0x00` | 0 | 0 | 0 |
-| `DIM_BLUE` | Select mode other valid pad | `0x21` | 33 | 1 | 1 |
-| `DIM_GREEN` | Select mode presence hint (has steps) | `0x22` | 34 | 1 | 2 |
-| `DIM_BLUE_GREY` | Steps mode: step not ON for the active selection but containing notes (other/partial) | `0x23` | 35 | 1 | 3 |
-| `BRIGHT_GREEN` | Select mode active selection; Steps ON step | `0x42` | 66 | 2 | 2 |
-| `BRIGHT_WHITE` | Defined in palette; not currently emitted by V1 logic | `0x43` | 67 | 2 | 3 |
-| `BRIGHT_YELLOW` | Defined in palette; not currently emitted by V1 logic | `0x44` | 68 | 2 | 4 |
-| `CYAN` | Steps mode held step | `0x45` | 69 | 2 | 5 |
-| `PLAYHEAD` | Steps mode playhead step | `0x46` | 70 | 2 | 6 |
+| PadColour semantic | Used in V1 UI for | Raw value | F1 Indexed colour / state |
+|---|---|---:|---|
+| `OFF` | Empty pad / steps off / no selection | 0 | black dim (off) |
+| `DIM_BLUE` | Select mode other valid pad | 44 | blue dim |
+| `DIM_GREEN` | Select mode presence hint (has steps) | 28 | green dim |
+| `DIM_BLUE_GREY` | Steps mode: step not ON for the active selection but containing notes (other/partial) | 68 | white dim (grey) |
+| `BRIGHT_GREEN` | Select mode active selection; Steps ON step | 30 | green bright |
+| `BRIGHT_WHITE` | Defined in palette; not currently emitted by V1 logic | 70 | white bright |
+| `BRIGHT_YELLOW` | Defined in palette; not currently emitted by V1 logic | 18 | warm yellow bright |
+| `CYAN` | Steps mode held step | 38 | cyan bright |
+| `PLAYHEAD` | Steps mode playhead step | 22 | yellow bright |
 
 The script sends each pad's colour as
 `(0xBC, PAD_CC, raw_value)` — CC on zero-based channel 12, pad CC 20–35.
-Exact palette indices and the dim-bit encoding must be confirmed on hardware.
 If the colours look wrong, first confirm `LED On = For MIDI In` and `Color
 Mode = Indexed`; then update `PAD_COLOUR_MIDI_VALUES` in
 `F1Main/feedback.py` to the measured values and update this table.
@@ -845,7 +845,7 @@ Each lists where to adjust code if the hardware/Live differs.
 | # | Item | Implemented assumption | What to verify on Live 12.1.11 / F1 | If different, adjust |
 |---|---|---|---|---|
 | 1 | Controller Editor encoder turn and display CCs | Encoder turn = CC 42, relative/endless: values 1–63 = clockwise/next, 65–127 = counter-clockwise/previous (`value − 128`), 0/64 = no move. Display = CC 43 output on channel 13 (script sends `0xBC, 43, value`). | Use a MIDI monitor plus the functional checklist: turning the encoder changes selection/octave/parameter; display shows transient/step/parameter values. Confirm CC 42/43 assignments in Controller Editor. | Update `ENCODER_TURN_CC` / `DISPLAY_CC` in `F1Main/control_map.py`; if the F1's relative format differs (e.g. absolute or a different relative encoding), update `encoder_turn_delta` in `F1Main/midi_translation.py`; if the display is Note-velocity-driven or different, update `F1MidiOutput.show_display` in `F1Main/midi_output.py`. Keep `REGISTERED_CCS` in sync if input CCs change. |
-| 2 | Indexed pad palette and dim bits | `Color Mode = Indexed`, `LED On = For MIDI In`; top 2 bits = dim state, low 5 bits = palette index; placeholder values in `F1Main/feedback.py`: `OFF=0x00`, `DIM_BLUE=0x21`, `DIM_GREEN=0x22`, `DIM_BLUE_GREY=0x23`, `BRIGHT_GREEN=0x42`, `BRIGHT_WHITE=0x43`, `BRIGHT_YELLOW=0x44`, `CYAN=0x45`, `PLAYHEAD=0x46`. | Observe pad colours in Select and Steps modes (active, presence hint, other pads, on/off, held cyan, playhead) and confirm each semantic is visually distinct and matches section 7.4's intent. | Update `PAD_COLOUR_MIDI_VALUES` in `F1Main/feedback.py` and the table in section 7.4; no controller logic change needed. If Indexed mode behaves differently, measure the raw values sent by the script for each semantic and map them accordingly. |
+| 2 | Indexed pad palette and dim bits | `Color Mode = Indexed`, `LED On = For MIDI In`; Controller Editor manual Indexed values in `F1Main/feedback.py`: `OFF=0`, `DIM_BLUE=44`, `DIM_GREEN=28`, `DIM_BLUE_GREY=68`, `BRIGHT_GREEN=30`, `BRIGHT_WHITE=70`, `BRIGHT_YELLOW=18`, `CYAN=38`, `PLAYHEAD=22`. | Observe pad colours in Select and Steps modes (active, presence hint, other pads, on/off, held cyan, playhead) and confirm each semantic is visually distinct and matches section 7.4's intent. | Update `PAD_COLOUR_MIDI_VALUES` in `F1Main/feedback.py` and the table in section 7.4; no controller logic change needed. If Indexed mode behaves differently, measure the raw values sent by the script for each semantic and map them accordingly. |
 | 3 | Live 12.1.11 recording LOM call | Empty slot: `slot.fire(record_length=4.0)` (fallback `slot.fire()` on `TypeError`). Existing MIDI clip: `slot.fire()` with `Song.session_record = True` overdubs. Track armed first. | CAPTURE on empty MIDI slot creates a 1-bar clip and records pads; CAPTURE on existing clip overdubs without replacing; check clip/transport state. | Adjust `LomLiveBackend.start_recording_into_selected_slot` in `F1Main/backend.py`. If `record_length` is ignored or rejected, or Live needs `slot.create_clip(4.0)` before firing on an empty slot, implement that. If existing-clip fire replaces rather than overdubs, switch to the appropriate Live session-record/arm path (e.g. Push's `session_recording_component` pattern) there. |
 | 4 | Live 12.1.11 `RecordingQuantization` enum names | `Live.Song.RecordingQuantization` (fallback `Live.RecordingQuantization`, then type of current value) with aliases in `LIVE_RECORDING_QUANTIZATION_ALIASES` and documented order `Off`, `1/4`, `1/8`, `1/8T`, `1/8+1/8T`, `1/16`, `1/16T`, `1/16+1/16T`, `1/32`. | Set QUANT choices while recording and confirm Live's `midi_recording_quantization` follows; Record OFF restores the previous value (including `1/8+1/8T` / `1/16+1/16T` if set before). Check Log.txt for errors. | Inspect the runtime enum member names in Live 12.1.11 and add correct alias spellings to `LIVE_RECORDING_QUANTIZATION_ALIASES` in `F1Main/backend.py` (and update the order only if Live's order differs). |
 | 5 | Additional hardware observations | Display formats values 0–99 literally and 100–127 as `00`–`27` + dot; bank display sends integer 1–NN; `Song.view.add_highlighted_clip_slot_listener` / `highlighted_clip_slot` observer is attempted at startup. | Confirm display formatting for 100–127 (QUANT `108`/`116`, velocity 100–127) and bank numbers; watch Log.txt for `F1Main: could not observe Song.view.highlighted_clip_slot`; confirm selecting another clip slot refreshes the Steps grid (the listener, scene/track hooks, or playback poll should trigger refresh). | If display formatting differs, adjust `show_display`/code mapping in `F1Main/midi_output.py`; if the clip-slot observer is unavailable in Live 12.1.11, add a suitable refresh trigger in `F1Main/main.py` (or document that selecting a slot can require a scene/track refresh) and update the checklist note. |
