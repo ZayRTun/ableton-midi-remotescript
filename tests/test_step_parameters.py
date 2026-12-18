@@ -563,7 +563,7 @@ class PitchParameterTests(unittest.TestCase):
         self.assertEqual(list(pitches), sorted(set(pitches)))
         self.assertEqual(controller.display_value, 2)
 
-    def test_pitch_clamps_to_midi_range_boundary(self):
+    def test_pitch_transposition_clamps_at_high_midi_boundary_staying_in_scale(self):
         song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
@@ -580,8 +580,12 @@ class PitchParameterTests(unittest.TestCase):
         press_size(controller, MELODIC_ARMED_PRESSES["pitch"])
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=4))
-        self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [122])
-        self.assertEqual(controller.display_value, 2)
+
+        # Boundary clamp: the move stops at the highest in-scale pitch <= 127
+        # (G, degree 5) instead of rejecting the turn or leaving the scale.
+        self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [127])
+        self.assertEqual(controller.display_value, 5)
+        self.assertEqual((127 - 0) % 12, 7)
 
         controller.handle(EncoderDelta(delta=3))
         self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [127])
@@ -590,6 +594,26 @@ class PitchParameterTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [127])
         self.assertEqual(controller.display_value, 5)
+
+    def test_pitch_transposition_clamps_at_low_midi_boundary_staying_in_scale(self):
+        song, track = melodic_song(root_note=0)
+        controller, surface, logs, backend = build_controller(song=song)
+        for _ in range(3):
+            controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.display_value, 0)
+        self.assertEqual(controller.active_selection.notes, (24,))
+
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["pitch"])
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=-14))
+
+        self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [0])
+        self.assertEqual(controller.display_value, 1)
+
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [0])
+        self.assertEqual(controller.display_value, 1)
 
 
 class NudgeParameterTests(unittest.TestCase):
@@ -699,16 +723,27 @@ class NudgeParameterTests(unittest.TestCase):
 
 
 class StepEditingSafetyTests(unittest.TestCase):
-    def test_missing_step_notes_is_safe_no_op_for_every_parameter_and_mode(self):
-        cases = [
-            ("drum", drum_song, False, [36], (0, 1, 2)),
-            ("melodic_notes", lambda: melodic_song(root_note=0), False, [60], (0, 1, 2, 3)),
-            ("chords", lambda: melodic_song(root_note=0), True, [60, 64, 67], (0, 1, 2, 3)),
-        ]
-        for mode, builder, chords, pitches, press_counts in cases:
-            for presses in press_counts:
-                with self.subTest(mode=mode, size_presses=presses):
-                    song, track = builder()
+    def test_existing_on_step_edit_restores_notes_with_edited_parameter(self):
+        mode_pitches = {
+            "drum": (36,),
+            "melodic_notes": (60,),
+            "chords": (60, 64, 67),
+        }
+        parameters = (
+            ("velocity", 0, -5, "velocity", 95, 95),
+            ("gate", 1, 1, "duration", 0.5, 2),
+            ("pitch", 2, 1, "pitch", None, 2),
+            ("nudge", 3, 10, "start_time", 0.025, 10),
+        )
+        for mode, pitches in mode_pitches.items():
+            armed_counts = (
+                DRUM_ARMED_PRESSES if mode == "drum" else MELODIC_ARMED_PRESSES
+            )
+            for parameter, presses, delta, field, expected, display in parameters:
+                if parameter == "pitch" and mode == "drum":
+                    continue
+                with self.subTest(mode=mode, parameter=parameter):
+                    song, track, chords = setup_mode(mode)
                     seed_notes(
                         track,
                         [
@@ -727,19 +762,98 @@ class StepEditingSafetyTests(unittest.TestCase):
                     )
                     prepare_picker(controller, chords)
                     enter_steps(controller)
-                    press_size(controller, presses)
-                    display_before_toggle = controller.display_value
+                    press_size(controller, armed_counts[parameter])
 
-                    # Pressing the ON step toggles it OFF, leaving no notes to edit.
+                    # Pressing the ON step removes its notes while held.
                     controller.handle(PadPress(index=0))
                     self.assertEqual(clip_notes(track), [])
-                    display_before_turn = controller.display_value
+                    self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+                    bridge.events.clear()
+
+                    controller.handle(EncoderDelta(delta=delta))
+
+                    restored = notes_at_step(track, 0)
+                    if parameter == "pitch":
+                        expected_pitches = (
+                            (62,) if mode == "melodic_notes" else (62, 65, 69)
+                        )
+                        self.assertEqual(
+                            tuple(note.pitch for note in restored),
+                            expected_pitches,
+                        )
+                        self.assertEqual(controller.display_value, display)
+                    else:
+                        self.assertEqual(
+                            sorted(note.pitch for note in restored), list(pitches)
+                        )
+                        for note in restored:
+                            self.assertEqual(getattr(note, field), expected)
+                        self.assertEqual(controller.display_value, display)
+                    self.assertEqual(bridge.events, [])
+                    self.assertEqual(controller.held_step_index, 0)
+                    self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+
+                    controller.handle(PadRelease(index=0))
+                    self.assertIsNone(controller.held_step_index)
+                    expected_colour = (
+                        PadColour.DIM_BLUE_GREY
+                        if parameter == "pitch"
+                        else PadColour.BRIGHT_GREEN
+                    )
+                    self.assertEqual(controller.pad_colour(0), expected_colour)
+
+    def test_existing_on_step_press_without_encoder_stays_off_after_release(self):
+        song, track = drum_song(populated=(36,))
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 36,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 100,
+                }
+            ],
+        )
+        controller, surface, logs, backend = build_controller(song=song)
+        enter_steps(controller)
+        display_before = controller.display_value
+
+        controller.handle(PadPress(index=0))
+        self.assertEqual(clip_notes(track), [])
+        controller.handle(PadRelease(index=0))
+
+        self.assertEqual(clip_notes(track), [])
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+        self.assertEqual(controller.display_value, display_before)
+
+    def test_missing_step_target_is_safe_no_op_for_every_parameter_and_mode(self):
+        cases = [
+            ("drum", drum_song, False, (0, 1, 2)),
+            ("melodic_notes", lambda: melodic_song(root_note=0), False, (0, 1, 2, 3)),
+            ("chords", lambda: melodic_song(root_note=0), True, (0, 1, 2, 3)),
+        ]
+        for mode, builder, chords, press_counts in cases:
+            for presses in press_counts:
+                with self.subTest(mode=mode, size_presses=presses):
+                    song, track = builder()
+                    slot = track.clip_slots[0]
+                    slot.create_clip(4.0)
+                    slot.clip.is_audio_clip = True
+                    slot.clip.is_midi_clip = False
+                    controller, surface, logs, backend = build_controller(
+                        song=song
+                    )
+                    prepare_picker(controller, chords)
+                    enter_steps(controller)
+                    press_size(controller, presses)
+                    display_before = controller.display_value
+
+                    controller.handle(PadPress(index=0))
                     controller.handle(EncoderDelta(delta=3))
 
                     self.assertEqual(clip_notes(track), [])
-                    self.assertEqual(
-                        controller.display_value, display_before_turn
-                    )
+                    self.assertEqual(controller.display_value, display_before)
                     self.assertEqual(controller.held_step_index, 0)
                     self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
 

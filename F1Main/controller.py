@@ -1,8 +1,9 @@
 """Pure-Python F1 Sequencer controller."""
 
+import math
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import Enum
 
 from .backend import (
@@ -38,15 +39,10 @@ from .scale import (
 )
 from .step_editing import (
     STEP_PARAMETER_CODES,
+    HeldStepTarget,
     StepParameter,
-    clamp_gate_steps,
-    clamp_nudge,
-    clamp_velocity,
-    gate_duration,
-    gate_steps_from_duration,
+    edit_held_step,
     next_step_parameter,
-    nudge_from_start,
-    nudge_start_time,
 )
 
 PAD_VELOCITY = 100
@@ -124,21 +120,6 @@ class ActiveSelection:
     display_code: int | None
 
 
-@dataclass(frozen=True)
-class HeldStepTarget:
-    """Selection notes captured at a held step while it is being edited.
-
-    The target is captured after the step pad press toggles the step. When a
-    step was already ON, pressing it toggles it OFF and leaves no notes, so no
-    target is captured and parameter turns are a safe no-op. Notes outside the
-    held step are never part of the target.
-    """
-
-    step_index: int
-    notes: tuple[ClipNote, ...]
-    root_pitch: int | None
-
-
 class PadMode(Enum):
     SELECT = "select"
     STEPS = "steps"
@@ -169,6 +150,7 @@ class SequencerController:
         self._chord_sevenths = False
         self._chord_inversion = 0
         self._drum_pads = ()
+        self._clip_notes_full = ()
         self._clip_pitches = frozenset()
         self._scale = None
         self._min_octave = 0
@@ -189,6 +171,7 @@ class SequencerController:
         self._held_pads = {}
         self._held_step_index = None
         self._held_step_target = None
+        self._removed_step_target = None
         self._armed_step_parameter = StepParameter.VELOCITY
         self._context_track = None
         self._refresh_track = None
@@ -226,6 +209,10 @@ class SequencerController:
     @property
     def active_selection(self):
         return self._active_selection
+
+    @property
+    def clip_kind(self) -> ClipKind:
+        return self._clip_state.kind
 
     @property
     def bridge_available(self) -> bool:
@@ -278,6 +265,7 @@ class SequencerController:
         self._held_pads = {}
         self._held_step_index = None
         self._held_step_target = None
+        self._removed_step_target = None
         if self._bridge is None:
             return
         for notes in held.values():
@@ -339,6 +327,7 @@ class SequencerController:
         self._handle_record_context_change()
         self._held_step_index = None
         self._held_step_target = None
+        self._removed_step_target = None
         self._track_mode = self._safe_track_mode()
         mode_changed = self._track_mode is not mode_before
         if (
@@ -417,7 +406,7 @@ class SequencerController:
             return self._default_selection(self._track_mode)
         if self._track_mode is TrackMode.DRUM:
             pad = self._drum_pad_at(current.pad_index)
-            if pad is not None and pad.populated:
+            if pad is not None:
                 return self._drum_selection(pad)
             return self._default_selection(self._track_mode)
         if self._track_mode is TrackMode.MELODIC:
@@ -457,11 +446,19 @@ class SequencerController:
         except Exception:
             state = SelectedClipState(ClipKind.NONE)
         self._clip_state = state
+        self._clip_notes_full = self._read_full_clip_notes(state)
+        self._clip_pitches = frozenset(
+            note.pitch for note in self._clip_notes_full
+        )
+
+    def _read_full_clip_notes(self, state) -> tuple[ClipNote, ...]:
+        if state.kind is not ClipKind.MIDI:
+            return ()
+        span = state.length if state.length > 0 else BAR_BEATS
         try:
-            pitches = self._backend.clip_pitches()
+            return tuple(self._backend.read_clip_notes(0.0, span))
         except Exception:
-            pitches = frozenset()
-        self._clip_pitches = frozenset(pitches)
+            return ()
 
     def _drum_pad_at(self, index: int):
         for pad in self._drum_pads:
@@ -470,8 +467,9 @@ class SequencerController:
         return None
 
     def _drum_selection(self, pad) -> ActiveSelection:
+        notes = (pad.note,) if pad.populated else ()
         return ActiveSelection(
-            notes=(pad.note,),
+            notes=notes,
             pad_index=pad.index,
             display_code=pad.index + 1,
         )
@@ -560,10 +558,13 @@ class SequencerController:
         return PadColour.DIM_BLUE
 
     def _chord_is_present(self, selection) -> bool:
-        for step in range(STEPS_PER_BAR):
-            if self._step_is_on(
-                self._clip_state.notes, selection, self._step_start(step)
-            ):
+        notes = self._clip_notes_full
+        if not notes:
+            return False
+        span = self._clip_state.length if self._clip_state.length > 0 else BAR_BEATS
+        step_count = max(STEPS_PER_BAR, int(math.ceil(span / STEP_BEATS)))
+        for step in range(step_count):
+            if self._step_is_on(notes, selection, self._step_start(step)):
                 return True
         return False
 
@@ -611,15 +612,11 @@ class SequencerController:
         }
         return pitches.issubset(matched)
 
-    def _step_has_other_notes(self, notes, selection, index: int) -> bool:
-        active_pitches = set(selection.notes)
+    def _step_has_notes(self, notes, index: int) -> bool:
         step_start = self._step_start(index)
-        for note in notes:
-            if note.pitch in active_pitches:
-                continue
-            if self._note_in_step_window(note, step_start):
-                return True
-        return False
+        return any(
+            self._note_in_step_window(note, step_start) for note in notes
+        )
 
     def _step_pad_colour(self, index: int) -> PadColour:
         # Precedence in Steps mode: held (cyan) > playhead > on (green) >
@@ -635,7 +632,7 @@ class SequencerController:
         step_start = self._step_start(index)
         if self._step_is_on(state.notes, selection, step_start):
             return PadColour.BRIGHT_GREEN
-        if self._step_has_other_notes(state.notes, selection, index):
+        if self._step_has_notes(state.notes, index):
             return PadColour.DIM_BLUE_GREY
         return PadColour.OFF
 
@@ -693,8 +690,10 @@ class SequencerController:
         if self._pad_mode is PadMode.STEPS:
             self._held_step_index = index
             self._held_step_target = None
-            self._toggle_step(index)
-            self._capture_held_step_target(index)
+            self._removed_step_target = None
+            toggled_on = self._toggle_step(index)
+            if toggled_on:
+                self._capture_held_step_target(index)
             self._render_pads()
             return
         if index in self._held_pads:
@@ -732,6 +731,7 @@ class SequencerController:
         if self._pad_mode is PadMode.STEPS and self._held_step_index == index:
             self._held_step_index = None
             self._held_step_target = None
+            self._removed_step_target = None
             self._render_pads()
         notes = self._held_pads.pop(index, None)
         if notes is None or self._bridge is None:
@@ -788,6 +788,7 @@ class SequencerController:
             return
         self._held_step_index = None
         self._held_step_target = None
+        self._removed_step_target = None
         self._refresh_clip_state()
         self._refresh_playback_state()
         self._render_pads()
@@ -864,6 +865,7 @@ class SequencerController:
     def _toggle_pad_mode(self) -> None:
         self._held_step_index = None
         self._held_step_target = None
+        self._removed_step_target = None
         if self._pad_mode is PadMode.SELECT:
             if self._recording:
                 self._stop_recording()
@@ -1034,35 +1036,40 @@ class SequencerController:
                 except Exception:
                     pass
 
-    def _toggle_step(self, index: int) -> None:
+    def _toggle_step(self, index: int) -> bool:
         self._refresh_clip_state()
         state = self._clip_state
         if state.kind is ClipKind.AUDIO:
             self._report_status(AUDIO_CLIP_MESSAGE)
-            return
+            return False
         if state.kind is ClipKind.UNSUPPORTED:
             self._report_status(NON_MIDI_CLIP_MESSAGE)
-            return
+            return False
         selection = self._active_selection
-        if selection is None or state.kind is ClipKind.NONE:
+        if (
+            selection is None
+            or not selection.notes
+            or state.kind is ClipKind.NONE
+        ):
             self._report_status(NO_TARGET_CLIP_MESSAGE)
-            return
+            return False
         step_start = self._step_start(index)
         edited = False
         toggled_on = False
         with self._undo_transaction():
             if state.kind is ClipKind.EMPTY:
                 if not self._create_target_clip():
-                    return
+                    return False
                 self._refresh_clip_state()
                 state = self._clip_state
                 if state.kind is not ClipKind.MIDI:
                     self._report_status(CLIP_CREATE_FAILED_MESSAGE)
-                    return
+                    return False
             elif state.kind is not ClipKind.MIDI:
                 self._report_status(NO_TARGET_CLIP_MESSAGE)
-                return
+                return False
             if self._step_is_on(state.notes, selection, step_start):
+                self._removed_step_target = self._held_target_for_step(index)
                 edited = self._remove_step_notes(selection, step_start)
                 toggled_on = False
             else:
@@ -1072,6 +1079,7 @@ class SequencerController:
         self._render_pads()
         if edited and toggled_on:
             self._audition_selection(selection)
+        return toggled_on
 
     def _create_target_clip(self) -> bool:
         try:
@@ -1131,6 +1139,8 @@ class SequencerController:
         return edited
 
     def _audition_selection(self, selection) -> None:
+        if not selection.notes:
+            return
         if self._bridge is None:
             self._report_missing_bridge(log=False)
             return
@@ -1160,21 +1170,23 @@ class SequencerController:
         self._report_status(NO_TRACK_MODE_MESSAGE)
 
     def _capture_held_step_target(self, index: int) -> None:
-        self._held_step_target = None
+        self._held_step_target = self._held_target_for_step(index)
+
+    def _held_target_for_step(self, index: int) -> HeldStepTarget | None:
         selection = self._active_selection
-        if selection is None:
-            return
+        if selection is None or not selection.notes:
+            return None
         if self._clip_state.kind is not ClipKind.MIDI:
-            return
+            return None
         notes = self._step_selection_notes(
             self._clip_state.notes, selection, self._step_start(index)
         )
         if not notes:
-            return
+            return None
         matched_pitches = {note.pitch for note in notes}
         if not set(selection.notes).issubset(matched_pitches):
-            return
-        self._held_step_target = HeldStepTarget(
+            return None
+        return HeldStepTarget(
             step_index=index,
             notes=notes,
             root_pitch=self._selection_root_pitch(selection),
@@ -1192,91 +1204,61 @@ class SequencerController:
     def _edit_held_step(self, delta: int) -> None:
         target = self._held_step_target
         if target is None or target.step_index != self._held_step_index:
-            self._report_status(STEP_PARAMETER_NO_TARGET_MESSAGE)
+            removed = self._removed_step_target
+            if removed is None or removed.step_index != self._held_step_index:
+                self._report_status(STEP_PARAMETER_NO_TARGET_MESSAGE)
+                return
+            self._restore_removed_step_edit(removed, delta)
             return
         parameter = self._armed_step_parameter
-        if parameter is StepParameter.VELOCITY:
-            self._edit_held_step_velocity(target, delta)
-        elif parameter is StepParameter.GATE:
-            self._edit_held_step_gate(target, delta)
-        elif parameter is StepParameter.PITCH:
-            self._edit_held_step_pitch(target, delta)
-        elif parameter is StepParameter.NUDGE:
-            self._edit_held_step_nudge(target, delta)
+        edit = edit_held_step(parameter, target, delta, self._scale)
+        if edit is None:
+            return
+        if not edit.changed:
+            if edit.value is not None:
+                self._show_display(edit.value)
+            return
+        if self._apply_held_step_update(target, edit.notes, edit.root_pitch):
+            if edit.value is not None:
+                self._show_display(edit.value)
+        elif edit.previous_value is not None:
+            self._show_display(edit.previous_value)
 
-    def _edit_held_step_velocity(self, target: HeldStepTarget, delta: int) -> None:
-        current = target.notes[0].velocity
-        value = clamp_velocity(current + delta)
-        if value == current:
-            self._show_display(value)
+    def _restore_removed_step_edit(self, target: HeldStepTarget, delta: int) -> None:
+        parameter = self._armed_step_parameter
+        edit = edit_held_step(parameter, target, delta, self._scale)
+        if edit is None:
             return
-        updated_notes = tuple(
-            replace(note, velocity=value) for note in target.notes
+        restored_notes = tuple(
+            ClipNote(
+                pitch=note.pitch,
+                start_time=note.start_time,
+                duration=note.duration,
+                velocity=note.velocity,
+            )
+            for note in edit.notes
         )
-        if self._apply_held_step_update(target, updated_notes, target.root_pitch):
-            self._show_display(value)
-        else:
-            self._show_display(current)
-
-    def _edit_held_step_gate(self, target: HeldStepTarget, delta: int) -> None:
-        current = gate_steps_from_duration(target.notes[0].duration)
-        steps = clamp_gate_steps(current + delta)
-        if steps == current:
-            self._show_display(steps)
+        restored = False
+        with self._undo_transaction():
+            try:
+                restored = bool(self._backend.add_clip_notes(restored_notes))
+            except Exception:
+                restored = False
+        if not restored:
+            self._report_status(STEP_EDIT_FAILED_MESSAGE)
+            if edit.previous_value is not None:
+                self._show_display(edit.previous_value)
             return
-        duration = gate_duration(steps)
-        updated_notes = tuple(
-            replace(note, duration=duration) for note in target.notes
+        self._removed_step_target = None
+        self._held_step_target = HeldStepTarget(
+            step_index=target.step_index,
+            notes=restored_notes,
+            root_pitch=edit.root_pitch,
         )
-        if self._apply_held_step_update(target, updated_notes, target.root_pitch):
-            self._show_display(steps)
-        else:
-            self._show_display(current)
-
-    def _edit_held_step_nudge(self, target: HeldStepTarget, delta: int) -> None:
-        step_start = self._step_start(target.step_index)
-        current = nudge_from_start(target.notes[0].start_time, step_start)
-        nudge = clamp_nudge(current + delta)
-        if nudge == current:
-            self._show_display(nudge)
-            return
-        start_time = nudge_start_time(step_start, nudge)
-        updated_notes = tuple(
-            replace(note, start_time=start_time) for note in target.notes
-        )
-        if self._apply_held_step_update(target, updated_notes, target.root_pitch):
-            self._show_display(nudge)
-        else:
-            self._show_display(current)
-
-    def _edit_held_step_pitch(self, target: HeldStepTarget, delta: int) -> None:
-        scale = self._scale
-        if (
-            self._track_mode is not TrackMode.MELODIC
-            or scale is None
-            or target.root_pitch is None
-        ):
-            return
-        current_root = target.root_pitch
-        current_degree = scale.degree_for_pitch(current_root)
-        new_root = scale.transpose_pitch(current_root, delta)
-        new_pitches = scale.transpose_pitches(
-            tuple(note.pitch for note in target.notes), delta
-        )
-        if new_root is None or new_pitches is None:
-            if current_degree is not None:
-                self._show_display(current_degree)
-            return
-        new_degree = scale.degree_for_pitch(new_root)
-        updated_notes = tuple(
-            replace(note, pitch=new_pitch)
-            for note, new_pitch in zip(target.notes, new_pitches)
-        )
-        if self._apply_held_step_update(target, updated_notes, new_root):
-            if new_degree is not None:
-                self._show_display(new_degree)
-        elif current_degree is not None:
-            self._show_display(current_degree)
+        self._refresh_clip_state()
+        self._render_pads()
+        if edit.value is not None:
+            self._show_display(edit.value)
 
     def _apply_held_step_update(
         self,
@@ -1371,21 +1353,25 @@ class SequencerController:
         self._show_display(self._octave)
 
     def _cycle_drum_pad(self, delta: int) -> None:
-        populated = [pad for pad in self._drum_pads if pad.populated]
-        if not populated:
+        if not self._drum_pads:
             self._report_status(NO_DRUM_VOICES_MESSAGE)
             return
-        positions = [pad.index for pad in populated]
         current = (
             self._active_selection.pad_index
             if self._active_selection is not None
             else None
         )
-        if current in positions:
-            position = (positions.index(current) + delta) % len(populated)
+        if current is not None and 0 <= current < PAD_COUNT:
+            index = (current + delta) % PAD_COUNT
         else:
-            position = 0 if delta > 0 else -1
-        selection = self._drum_selection(populated[position])
+            index = 0 if delta > 0 else PAD_COUNT - 1
+        pad = self._drum_pad_at(index)
+        if pad is None:
+            selection = ActiveSelection(
+                notes=(), pad_index=index, display_code=index + 1
+            )
+        else:
+            selection = self._drum_selection(pad)
         self._active_selection = selection
         self._refresh_context()
         self._render_pads()

@@ -8,9 +8,10 @@ Nudge 0-99 percent late). Pitch starts at offset 0 (the selection's own
 pitches) and moves in scale degrees.
 """
 
+from dataclasses import dataclass, replace
 from enum import Enum
 
-from .backend import STEP_BEATS, TrackMode
+from .backend import STEP_BEATS, ClipNote, TrackMode
 
 VELOCITY_MIN = 0
 VELOCITY_MAX = 127
@@ -94,3 +95,123 @@ def nudge_from_start(start_time: float, step_start: float) -> int:
 
 def nudge_start_time(step_start: float, nudge: int) -> float:
     return float(step_start) + STEP_BEATS * (clamp_nudge(nudge) / 100.0)
+
+
+@dataclass(frozen=True)
+class HeldStepTarget:
+    """Selection notes captured while a step is held for editing.
+
+    ``notes`` are the active selection notes at the held step, and
+    ``root_pitch`` tracks the current note/chord root for melodic pitch edits.
+    """
+
+    step_index: int
+    notes: tuple[ClipNote, ...]
+    root_pitch: int | None
+
+
+@dataclass(frozen=True)
+class HeldStepEdit:
+    notes: tuple[ClipNote, ...]
+    root_pitch: int | None
+    value: int | None
+    previous_value: int | None
+    changed: bool
+
+
+def _edit_velocity(target: HeldStepTarget, delta: int) -> HeldStepEdit:
+    current = target.notes[0].velocity
+    value = clamp_velocity(current + delta)
+    notes = tuple(replace(note, velocity=value) for note in target.notes)
+    return HeldStepEdit(
+        notes=notes,
+        root_pitch=target.root_pitch,
+        value=value,
+        previous_value=current,
+        changed=value != current,
+    )
+
+
+def _edit_gate(target: HeldStepTarget, delta: int) -> HeldStepEdit:
+    current = gate_steps_from_duration(target.notes[0].duration)
+    steps = clamp_gate_steps(current + delta)
+    duration = gate_duration(steps)
+    notes = tuple(replace(note, duration=duration) for note in target.notes)
+    return HeldStepEdit(
+        notes=notes,
+        root_pitch=target.root_pitch,
+        value=steps,
+        previous_value=current,
+        changed=steps != current,
+    )
+
+
+def _edit_nudge(target: HeldStepTarget, delta: int) -> HeldStepEdit:
+    step_start = target.step_index * STEP_BEATS
+    current = nudge_from_start(target.notes[0].start_time, step_start)
+    nudge = clamp_nudge(current + delta)
+    start_time = nudge_start_time(step_start, nudge)
+    notes = tuple(replace(note, start_time=start_time) for note in target.notes)
+    return HeldStepEdit(
+        notes=notes,
+        root_pitch=target.root_pitch,
+        value=nudge,
+        previous_value=current,
+        changed=nudge != current,
+    )
+
+
+def _edit_pitch(target: HeldStepTarget, delta: int, scale) -> HeldStepEdit | None:
+    if scale is None or target.root_pitch is None:
+        return None
+    current_root = target.root_pitch
+    current_degree = scale.degree_for_pitch(current_root)
+    source_pitches = (current_root,) + tuple(note.pitch for note in target.notes)
+    moved = scale.transpose_pitches(source_pitches, delta)
+    if moved is None:
+        return HeldStepEdit(
+            notes=target.notes,
+            root_pitch=target.root_pitch,
+            value=current_degree,
+            previous_value=current_degree,
+            changed=False,
+        )
+    new_root = moved[0]
+    new_pitches = moved[1:]
+    notes = tuple(
+        replace(note, pitch=new_pitch)
+        for note, new_pitch in zip(target.notes, new_pitches)
+    )
+    new_degree = scale.degree_for_pitch(new_root)
+    changed = new_pitches != tuple(note.pitch for note in target.notes)
+    return HeldStepEdit(
+        notes=notes,
+        root_pitch=new_root,
+        value=new_degree,
+        previous_value=current_degree,
+        changed=changed,
+    )
+
+
+HELD_STEP_EDITORS = {
+    StepParameter.VELOCITY: _edit_velocity,
+    StepParameter.GATE: _edit_gate,
+    StepParameter.NUDGE: _edit_nudge,
+}
+
+
+def edit_held_step(
+    parameter: StepParameter, target: HeldStepTarget, delta: int, scale
+) -> HeldStepEdit | None:
+    """Compute the held-step edit for ``parameter`` by ``delta`` ticks.
+
+    Returns ``None`` when the parameter does not apply (e.g. Pitch without a
+    melodic scale/root). The edit is computed only; applying it to the clip is
+    the caller's responsibility.
+    """
+    if parameter is StepParameter.PITCH:
+        return _edit_pitch(target, delta, scale)
+    editor = HELD_STEP_EDITORS.get(parameter)
+    if editor is None:
+        return None
+    return editor(target, delta)

@@ -404,15 +404,10 @@ class UndoGroupingTests(unittest.TestCase):
         )
 
     def test_no_target_parameter_edit_does_not_open_group_or_change_display(self):
-        song, track = drum_song(populated=(36,))
-        seed_notes(
-            track,
-            0,
-            [{"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}],
-        )
+        song, track = drum_song(populated=())
         controller, surface, logs, backend, song = build_controller(song)
         controller.handle(ButtonPress(name="BROWSE"))
-        controller.handle(PadPress(index=0))  # ON -> OFF leaves no target
+        controller.handle(PadPress(index=0))  # no active selection target
         display_before = controller.display_value
         song.clear_undo_log()
 
@@ -424,6 +419,33 @@ class UndoGroupingTests(unittest.TestCase):
         self.assertIn(STEP_PARAMETER_NO_TARGET_MESSAGE, logs)
         self.assertIn(STEP_PARAMETER_NO_TARGET_MESSAGE, surface.status_messages)
         self.assertEqual(controller.status_message, STEP_PARAMETER_NO_TARGET_MESSAGE)
+
+    def test_existing_on_step_edit_restores_notes_in_one_group(self):
+        song, track = drum_song(populated=(36,))
+        seed_notes(
+            track,
+            0,
+            [{"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}],
+        )
+        controller, surface, logs, backend, song = build_controller(song)
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(PadPress(index=0))  # ON -> OFF removes the notes
+        self.assertEqual(track.clip_slots[0].clip.notes, [])
+        song.clear_undo_log()
+
+        controller.handle(EncoderDelta(delta=1))
+
+        self.assertEqual(len(song.undo_groups), 1)
+        self.assertEqual(len(song.undo_groups[0].mutations), 1)
+        kind, payload = song.undo_groups[0].mutations[0]
+        self.assertEqual(kind, "add_notes")
+        self.assertEqual(payload, (36,))
+        self.assertEqual(song.ungrouped_mutations, [])
+        restored = track.clip_slots[0].clip.notes
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in restored], [(36, 101)]
+        )
+        self.assertEqual(controller.display_value, 101)
 
     def test_failed_parameter_update_still_closes_group_and_reports(self):
         song, track = drum_song(populated=(36,))
@@ -699,7 +721,7 @@ class StateResetTests(unittest.TestCase):
         song.select_track(track)
         controller, surface, logs, backend, song = build_controller(song)
         controller.handle(ButtonPress(name="BROWSE"))
-        controller.handle(EncoderDelta(delta=1))  # active voice 38
+        controller.handle(EncoderDelta(delta=2))  # active voice 38
         self.assertEqual(controller.active_selection.notes, (38,))
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
@@ -737,7 +759,7 @@ class StateResetTests(unittest.TestCase):
         song.select_track(track, clip_slot_index=1)
         controller.handle(Refresh())
 
-        self.assertEqual(controller._clip_state.kind, ClipKind.AUDIO)
+        self.assertEqual(controller.clip_kind, ClipKind.AUDIO)
         self.assertTrue(
             all(controller.pad_colour(i) == PadColour.OFF for i in range(16))
         )
@@ -846,6 +868,16 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         controller, surface, logs, backend, song = build_controller(song)
         self.assertIsNone(controller.active_selection)
 
+        # With 16 empty pad slots, the encoder cycles them safely.
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.notes, ())
+        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.display_value, 1)
+        self.assertNotIn(NO_DRUM_VOICES_MESSAGE, logs)
+
+        # A backend that reports no pad slots still reports NO_DRUM_VOICES.
+        backend.drum_pads = lambda: ()
+        controller.handle(Refresh())
         controller.handle(EncoderDelta(delta=1))
         self.assertIn(NO_DRUM_VOICES_MESSAGE, logs)
         self.assertIn(NO_DRUM_VOICES_MESSAGE, surface.status_messages)
