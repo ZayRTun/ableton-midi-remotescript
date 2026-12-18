@@ -5,15 +5,17 @@ is zero-based channel 12. Every input control must be registered on that
 channel so Live forwards its MIDI messages to the script.
 
 Encoder push CC 41, encoder turn CC 42 and display CC 43 are the Page 1
-assignments documented in docs/setup.md. The display value assignment still
-needs hardware confirmation; the 32-colour pad palette is also provisional.
+assignments documented in docs/setup.md.
 """
 
 MIDI_CHANNEL = 12  # zero-based; channel 13 one-based
 MIDI_CC_STATUS = 0xB0
 
-# Pads 1-16 in Controller Editor order (4 rows of 4).
-PAD_CCS = tuple(range(20, 36))
+# Pads 1-16 in reading order: top row left-to-right, then down row by row.
+# In the F1Main_Sequencer Controller Editor template the physical rows carry
+# CCs top->bottom: 32-35, 28-31, 24-27, 20-23, hence pad 1 (top-left) = 32
+# and pad 16 (bottom-right) = 23.
+PAD_CCS = (32, 33, 34, 35, 28, 29, 30, 31, 24, 25, 26, 27, 20, 21, 22, 23)
 PAD_COUNT = len(PAD_CCS)
 
 KNOB_CCS = (2, 3, 4, 5)

@@ -55,8 +55,10 @@
   `0xBC` (channel 13) and CC numbers:
   - [ ] knobs K1–K4 = CC 2–5, values 0–127
   - [ ] faders F1–F4 = CC 6–9, values 0–127
-  - [ ] pads 1–16 = CC 20–35; press value > 0, release 0; pad CC 20 is the
-    physical bottom-left pad and CC 35 top-right
+  - [ ] pads 1–16 = CC 20–35 on channel 13; press value > 0, release 0;
+    reading order top-left → right → down: top row 32–35, second 28–31,
+    third 24–27, bottom 20–23 (pad 1 top-left = CC 32, pad 16 bottom-right =
+    CC 23)
   - [ ] SYNC 12, QUANT 13, CAPTURE 14, REVERSE 15, TYPE 16, SIZE 17,
     BROWSE 18; press > 0, release 0
   - [ ] S1–S4 (STOP 1–4) = CC 37–40; press > 0, release 0
@@ -229,14 +231,14 @@
   slot selected, press BROWSE. Expected: BROWSE LED bright; Steps grid shown
   for the active voice (empty steps off); press BROWSE again: LED off,
   Select picker returns.
-- [ ] **ST2 — First step ON creates 1-bar clip + notes + audition**: On an
-  empty MIDI clip slot, enter Steps, press step 1 (pad 1, bottom-left).
+- [ ] **ST2 — First step ON creates 1-bar clip + notes (silent)**: On an
+  empty MIDI clip slot, enter Steps, press step 1 (pad 1, top-left).
   Expected: a 1-bar (4-beat) clip is created in the slot; active voice note
   is added at beat 0, duration 0.25 beat, velocity 100; the held pad shows
-  cyan while pressed and step 1 turns bright green on release; a short
-  (~0.25 s) audition sounds (Log.txt `F1Bridge note on` then `note off`);
-  other pads remain off. (General rule: any held step pad is cyan while
-  held; after release it shows ON green, playhead, dim blue-grey, or off.)
+  cyan while pressed and step 1 turns bright green on release; no sound is
+  produced and no `F1Bridge note on/off` is logged; other pads remain off.
+  (General rule: any held step pad is cyan while held; after release it
+  shows ON green, playhead, dim blue-grey, or off.)
 - [ ] **ST3 — Step grid timing and other steps**: Toggle steps 2 and 16 ON in
   the same clip. Expected: notes at beats 0.25 and 3.75 respectively (first
   bar, 1/16 grid); steps 2 and 16 bright green (after release); other steps
@@ -263,16 +265,15 @@
   all active chord tones exist.
 - [ ] **ST8 — Chords Steps toggle as unit / old voicing**: In Chords Steps,
   toggle step ON then OFF. Expected: ON adds all active chord tones together
-  with shared start/duration 0.25/velocity 100 and a short chord audition;
-  OFF removes only that chord's tones at that step, silently, leaving other
-  notes untouched. Change S1/S2 voicing and revisit a step placed with the
+  with shared start/duration 0.25/velocity 100 and no sound; OFF removes only
+  that chord's tones at that step, silently, leaving other notes untouched. Change S1/S2 voicing and revisit a step placed with the
   old voicing: the old notes show as other notes (dim blue-grey), not as ON
   for the new voicing; toggling ON uses the new voicing without touching
   other notes.
 - [ ] **ST9 — Melodic Notes Steps**: On Track B in Notes mode, use Steps
-  mode: toggling steps creates/removes the active melodic note at the step;
-  ON auditions; OFF silent; other notes untouched; presence behaviour as
-  above.
+  mode: toggling steps creates/removes the active melodic note at the step
+  silently (no audition in Steps); other notes untouched; presence behaviour
+  as above.
 - [ ] **ST10 — Steps encoder (no step held) cycles selection**: With no step
   held, turn the encoder in Steps mode:
   - [ ] Drum: cycles all 16 pads (including empty pads), grid repaints,
@@ -285,11 +286,11 @@
 - [ ] **ST11 — Steps encoder + held step is edit, not selection cycle**:
   Hold a step pad and turn the encoder: confirm it edits the held step's
   armed parameter (section 7) and does **not** change the active selection.
-- [ ] **ST12 — Step audition silent without bridge**: Disabled/missing bridge
-  (see section 12): with Steps mode, toggling an OFF step ON still creates
-  clip/notes and updates pad colour, but no audible audition and no bridge
-  note log; status shows missing-bridge message. Toggling OFF remains
-  silent.
+- [ ] **ST12 — Steps mode is silent regardless of bridge**: With the bridge
+  present or disabled/missing, toggling steps ON/OFF creates/removes
+  clip/notes and updates pad colour with no sound and no bridge note log. If
+  the bridge is disabled/missing, Select-mode pad presses and encoder push
+  show the missing-bridge status instead.
 
 ## 6. Encoder push and navigation summary
 
@@ -459,7 +460,7 @@
 - [ ] **T1 — SYNC toggle + LED**: Press SYNC while stopped. Expected: Live
   song starts playing; SYNC LED bright. Press again while playing: playback
   stops; SYNC LED off. Start/stop from Live's own transport controls:
-  SYNC LED follows within ~50 ms (and immediately if the transport listener
+  SYNC LED follows within ~20 ms (and immediately if the transport listener
   is available). No error logged; if backend fails, a safe no-op status
   `F1Main: failed to toggle Song transport` is shown.
 - [ ] **T2 — REVERSE undo of empty-slot step ON**: On an empty MIDI slot in
@@ -492,7 +493,7 @@
   restored; audio/empty enters safe None mode.
 - [ ] **T7 — Track type change re-evaluates mode**: Load/remove a Drum Rack
   on the selected MIDI track (or remove its instrument) while F1Main is
-  loaded. Expected: within the next refresh/50 ms poll, mode and pads update
+  loaded. Expected: within the next refresh/20 ms poll, mode and pads update
   appropriately (Drum↔Melodic↔None); no crash or stale pad colours.
 - [ ] **T8 — Clip-slot change on same track**: In Steps on a MIDI track,
   change the selected clip slot (e.g. different scene's slot) while a step
@@ -511,9 +512,9 @@
 - [ ] **F1 — Playhead highlight**: On a MIDI track with a non-empty MIDI
   clip in the selected slot, enter Steps, start the selected clip playing and
   start the transport (SYNC or Live). Expected: the current step pad shows the
-  playhead colour and moves across pads 1–16 at 1/16-note speed; wrap repeats
-  every 4 beats; display shows the current step `1`–`16` (expected `01`–`16`
-  on hardware) when no transient is active.
+  yellow playhead colour and moves across pads 1–16 in reading order at
+  1/16-note speed; wrap repeats every 4 beats; the 7-segment display does not
+  count steps.
 - [ ] **F2 — Playhead precedence**: While playhead passes, set some steps ON
   for the active selection and have other-notes/empty steps too. Expected:
   playhead colour overrides bright-green ON, dim blue-grey other-notes, and
@@ -524,17 +525,16 @@
 - [ ] **F3 — Playhead requires playing selected MIDI clip**: Stop transport
   or stop the clip; select an empty slot, audio clip, audio track, or empty
   track while transport keeps playing. Expected: no stale playhead highlight;
-  audio/empty/no-clip selection shows no playhead; display idle may still
-  follow `Song.current_song_time` `1`–`16` while the transport is playing.
-  Select the playing clip again to restore highlight promptly (within ~50 ms
-  poll). In Select mode, confirm no playhead colour is ever shown.
-- [ ] **F4 — Transient display priority**: While playing with current-step
-  display, trigger transients (e.g. press SIZE, QUANT, S2, turn encoder for
-  selection/octave, press S3/S4, edit held step). Expected: transient value
-  appears immediately, overrides current step for ~0.8 s, latest value wins
-  and restarts the timer, then current-step display resumes. When stopped,
-  last transient value remains (or last shown value; display never sends a
-  blanking value).
+  audio/empty/no-clip selection shows no playhead; the display does not run
+  steps. Select the playing clip again to restore highlight promptly (within
+  ~20 ms poll). In Select mode, confirm no playhead colour is ever shown.
+- [ ] **F4 — Transient display behaviour**: While playing, trigger transients
+  (e.g. press SIZE, QUANT, S2, turn encoder for selection/octave, press
+  S3/S4, edit held step). Expected: transient value appears immediately for
+  ~0.8 s, latest value wins and restarts the timer, then the display keeps
+  that last value; the display never shows a running step count. When
+  stopped, the last shown value remains (display never sends a blanking
+  value).
 - [ ] **F5 — Display conventions/hardware values**: Confirm numeric display
   matches setup guide §7.6: 0–99 literal, 100–127 as `00`–`27` + top-left
   dot; no letters; bank numbers intended `01`–`NN` (script sends 1–NN);

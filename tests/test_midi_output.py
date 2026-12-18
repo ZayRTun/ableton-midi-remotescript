@@ -20,10 +20,10 @@ class MidiOutputTests(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)
         status, cc, value = self.sent[0]
         self.assertEqual(status, 0xB0 | 12)
-        self.assertEqual(cc, 20)
+        self.assertEqual(cc, 32)
         self.assertGreater(value, 0)
         self.assertLessEqual(value, 127)
-        self.assertEqual(self.sent[1][0:2], (0xBC, 35))
+        self.assertEqual(self.sent[1][0:2], (0xBC, 23))
         self.assertLessEqual(self.sent[1][2], 127)
 
     def test_pad_colours_map_to_distinct_off_and_bright_values(self):
@@ -87,7 +87,7 @@ class MidiOutputTests(unittest.TestCase):
         for colour, value in PAD_COLOUR_MIDI_VALUES.items():
             self.sent.clear()
             self.output.set_pad_colour(0, colour)
-            self.assertEqual(self.sent, [(0xBC, 20, value)])
+            self.assertEqual(self.sent, [(0xBC, 32, value)])
 
     def test_status_messages_are_forwarded(self):
         self.output.show_status("hello")

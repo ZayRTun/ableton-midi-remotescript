@@ -19,7 +19,7 @@ from .events import Refresh
 from .midi_output import F1MidiOutput
 from .midi_translation import translate_cc
 
-PLAYBACK_POLL_INTERVAL = 0.05
+PLAYBACK_POLL_INTERVAL = 0.02
 
 
 class F1Main(ControlSurface):

@@ -598,14 +598,15 @@ class StateResetTests(unittest.TestCase):
         slot.clip.playing_position = 0.0
         controller.handle(ButtonPress(name="BROWSE"))
         controller.tick()
-        self.assertEqual(controller.display_value, 1)
+        self.assertIsNone(controller.display_value)
 
         controller.handle(ButtonPress(name="SIZE"))
         self.assertEqual(controller.display_value, 2)
         song.select_track(other)
         controller.handle(Refresh())
 
-        self.assertEqual(controller.display_value, 1)
+        # Playing no longer drives the display; the last transient remains.
+        self.assertEqual(controller.display_value, 2)
 
     def test_melodic_track_change_in_chords_submode_selects_degree_one(self):
         first_device = make_device("SynthA", 16)

@@ -45,7 +45,7 @@ def _press_each_pad(controller, bridge, surface):
 
 
 class StepsModeTests(unittest.TestCase):
-    def test_empty_slot_first_on_step_creates_one_bar_clip_and_auditions(self):
+    def test_empty_slot_first_on_step_creates_one_bar_clip_without_audition(self):
         song, track = drum_song()
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
@@ -71,10 +71,8 @@ class StepsModeTests(unittest.TestCase):
             ],
             [(36, 0.0, 0.25, 100)],
         )
-        self.assertEqual(
-            bridge.events,
-            [("short", 36, 100, 0, STEP_AUDITION_DURATION)],
-        )
+        # Steps-mode pad presses are silent: no audition notes are sent.
+        self.assertEqual(bridge.events, [])
         self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
         self.assertEqual(surface.pad_colours[0], PadColour.CYAN)
@@ -83,22 +81,15 @@ class StepsModeTests(unittest.TestCase):
         controller.handle(PadRelease(index=0))
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
         self.assertEqual(surface.pad_colours[0], PadColour.BRIGHT_GREEN)
-        self.assertEqual(
-            bridge.events,
-            [("short", 36, 100, 0, STEP_AUDITION_DURATION)],
-        )
+        self.assertEqual(bridge.events, [])
 
         # Pressing the ON step removes it silently and keeps the clip.
         controller.handle(PadPress(index=0))
         controller.handle(PadRelease(index=0))
         self.assertEqual(slot.clip.notes, [])
         self.assertEqual(slot.clip.length, 4.0)
-        self.assertEqual(
-            bridge.events,
-            [("short", 36, 100, 0, STEP_AUDITION_DURATION)],
-        )
+        self.assertEqual(bridge.events, [])
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
-
     def test_releasing_select_pad_after_switching_to_steps_sends_note_off(self):
         song, track = drum_song()
         bridge = FakeNoteBridge()
@@ -146,13 +137,7 @@ class StepsModeTests(unittest.TestCase):
         )
         controller.handle(PadRelease(index=4))
         self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
-        self.assertEqual(
-            bridge.events,
-            [
-                ("short", 36, 100, 0, STEP_AUDITION_DURATION),
-                ("short", 36, 100, 0, STEP_AUDITION_DURATION),
-            ],
-        )
+        self.assertEqual(bridge.events, [])
 
     def test_steps_mode_step_matching_uses_pitch_and_start_time_epsilon(self):
         song, track = drum_song(populated=(36, 38))
@@ -246,10 +231,7 @@ class StepsModeTests(unittest.TestCase):
                 (38, 4.5, 0.25, 90),
             ],
         )
-        self.assertEqual(
-            bridge.events,
-            [("short", 36, 100, 0, STEP_AUDITION_DURATION)],
-        )
+        self.assertEqual(bridge.events, [])
 
         # Toggling it off removes only the new note; the other voice remains.
         controller.handle(PadPress(index=5))
@@ -258,7 +240,7 @@ class StepsModeTests(unittest.TestCase):
             [(38, 4.5)],
         )
         self.assertEqual(slot.clip.length, 8.0)
-        self.assertEqual(len(bridge.events), 1)
+        self.assertEqual(len(bridge.events), 0)
 
     def test_steps_mode_audio_clip_is_safe_and_reported(self):
         song, track = drum_song()
@@ -1323,7 +1305,7 @@ class MelodicPickerTests(unittest.TestCase):
         self.assertEqual(bridge.events[0][1], 121)
         controller.handle(PadRelease(index=15))
 
-    def test_melodic_steps_toggle_active_scale_note_with_short_audition(self):
+    def test_melodic_steps_toggle_active_scale_note_without_audition(self):
         song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
@@ -1346,25 +1328,18 @@ class MelodicPickerTests(unittest.TestCase):
             ],
             [(64, 0.25, 0.25, 100)],
         )
-        self.assertEqual(
-            bridge.events, [("short", 64, 100, 0, STEP_AUDITION_DURATION)]
-        )
+        self.assertEqual(bridge.events, [])
         self.assertEqual(controller.pad_colour(1), PadColour.CYAN)
 
         controller.handle(PadRelease(index=1))
         self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
-        self.assertEqual(
-            bridge.events, [("short", 64, 100, 0, STEP_AUDITION_DURATION)]
-        )
+        self.assertEqual(bridge.events, [])
 
         controller.handle(PadPress(index=1))  # OFF: silent removal
         controller.handle(PadRelease(index=1))
         self.assertEqual(slot.clip.notes, [])
-        self.assertEqual(
-            bridge.events, [("short", 64, 100, 0, STEP_AUDITION_DURATION)]
-        )
+        self.assertEqual(bridge.events, [])
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
-
     def test_melodic_steps_presence_hint_refreshes_when_returning_to_select(self):
         song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
@@ -1768,7 +1743,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.pad_index, 2)
         self.assertEqual(controller.active_selection.display_code, 3)
 
-    def test_chord_steps_on_adds_all_triad_tones_as_unit_and_auditions_chord(self):
+    def test_chord_steps_on_adds_all_triad_tones_as_unit_without_audition(self):
         song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
@@ -1793,27 +1768,19 @@ class ChordsPickerTests(unittest.TestCase):
                 (67, 0.25, 0.25, 100),
             ],
         )
-        self.assertEqual(
-            bridge.events,
-            [
-                ("short", 60, 100, 0, STEP_AUDITION_DURATION),
-                ("short", 64, 100, 0, STEP_AUDITION_DURATION),
-                ("short", 67, 100, 0, STEP_AUDITION_DURATION),
-            ],
-        )
+        self.assertEqual(bridge.events, [])
         self.assertEqual(controller.pad_colour(1), PadColour.CYAN)
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
         controller.handle(PadRelease(index=1))
         self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
-        self.assertEqual(len(bridge.events), 3)
+        self.assertEqual(len(bridge.events), 0)
 
         controller.handle(PadPress(index=1))  # OFF: silent removal of chord tones
         controller.handle(PadRelease(index=1))
         self.assertEqual(slot.clip.notes, [])
-        self.assertEqual(len(bridge.events), 3)
+        self.assertEqual(len(bridge.events), 0)
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
-
     def test_chord_steps_off_removes_only_chord_tones_at_that_step(self):
         song, track = melodic_song(root_note=0)
         slot = track.clip_slots[0]
@@ -1837,7 +1804,7 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(PadRelease(index=0))
         controller.handle(PadPress(index=4))  # step 5 chord ON
         controller.handle(PadRelease(index=4))
-        self.assertEqual(len(bridge.events), 6)
+        self.assertEqual(len(bridge.events), 0)
 
         controller.handle(PadPress(index=0))  # step 1 chord OFF
         controller.handle(PadRelease(index=0))
@@ -1846,7 +1813,7 @@ class ChordsPickerTests(unittest.TestCase):
             [(n.pitch, n.start_time) for n in slot.clip.notes],
             [(62, 0.0), (60, 0.75), (60, 1.0), (64, 1.0), (67, 1.0)],
         )
-        self.assertEqual(len(bridge.events), 6)
+        self.assertEqual(len(bridge.events), 0)
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
         self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
 

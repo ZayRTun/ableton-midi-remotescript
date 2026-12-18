@@ -598,6 +598,8 @@ class SequencerController:
                 colour = self._step_pad_colour(index)
             else:
                 colour = self._pad_colour_for(index)
+            if self._pad_colours[index] == colour:
+                continue
             self._pad_colours[index] = colour
             self._surface.set_pad_colour(index, colour)
 
@@ -920,8 +922,6 @@ class SequencerController:
                 toggled_on = True
             self._refresh_clip_state()
         self._render_pads()
-        if edited and toggled_on:
-            self._audition_selection(selection)
         return toggled_on
 
     def _create_target_clip(self) -> bool:
@@ -1266,7 +1266,9 @@ class SequencerController:
         self._display.show(value)
 
     def _refresh_display(self) -> None:
-        self._display.refresh(self._transport_step)
+        # Playback steps are shown on the pads; the 7-segment display only
+        # shows transient values, so do not feed the transport step to it.
+        self._display.refresh(None)
 
     def _report_missing_bridge(self, log: bool) -> None:
         self._report_status(MISSING_BRIDGE_MESSAGE, log=log)

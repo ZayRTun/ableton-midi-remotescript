@@ -17,7 +17,10 @@ class ControlMapTests(unittest.TestCase):
         self.assertEqual(control_map.MIDI_CHANNEL, 12)
 
     def test_pad_ccs_are_20_to_35(self):
-        self.assertEqual(control_map.PAD_CCS, tuple(range(20, 36)))
+        self.assertEqual(
+            control_map.PAD_CCS,
+            (32, 33, 34, 35, 28, 29, 30, 31, 24, 25, 26, 27, 20, 21, 22, 23),
+        )
         self.assertEqual(control_map.PAD_COUNT, 16)
 
     def test_knobs_and_faders_ccs(self):
@@ -52,10 +55,10 @@ class ControlMapTests(unittest.TestCase):
 
 class TranslateCcTests(unittest.TestCase):
     def test_pad_cc_press_and_release_by_index(self):
-        self.assertEqual(translate_cc(20, 127), PadPress(index=0))
-        self.assertEqual(translate_cc(20, 0), PadRelease(index=0))
-        self.assertEqual(translate_cc(35, 1), PadPress(index=15))
-        self.assertEqual(translate_cc(35, 0), PadRelease(index=15))
+        self.assertEqual(translate_cc(32, 127), PadPress(index=0))
+        self.assertEqual(translate_cc(32, 0), PadRelease(index=0))
+        self.assertEqual(translate_cc(23, 1), PadPress(index=15))
+        self.assertEqual(translate_cc(23, 0), PadRelease(index=15))
 
     def test_button_cc_presses_by_name_and_release_is_ignored(self):
         self.assertEqual(translate_cc(18, 127), ButtonPress(name="BROWSE"))

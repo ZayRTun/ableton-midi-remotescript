@@ -78,7 +78,7 @@ class F1MainShellTests(unittest.TestCase):
             )
         )
 
-        pad_1 = find_control(main, 20)
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
         pad_1.receive_value(127)
         self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 36, 100)])
 
@@ -91,7 +91,7 @@ class F1MainShellTests(unittest.TestCase):
         # Hardware feedback for the selected pad and display is routed to main's F1 port.
         self.assertIn((0xBC, 43, 1), self.main_c_instance.sent_midi)
         pad_cc_messages = [
-            message for message in self.main_c_instance.sent_midi if message[1] == 20
+            message for message in self.main_c_instance.sent_midi if message[1] == control_map.PAD_CCS[0]
         ]
         self.assertTrue(any(message[2] > 0 for message in pad_cc_messages))
 
@@ -99,7 +99,7 @@ class F1MainShellTests(unittest.TestCase):
         self.song.select_track(self.melodic_track)
         main, bridge = self._create_with_bridge()
 
-        pad_1 = find_control(main, 20)
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
         pad_1.receive_value(127)
         pad_1.receive_value(0)
 
@@ -114,7 +114,7 @@ class F1MainShellTests(unittest.TestCase):
         self.song.select_track(self.melodic_track)
         main._on_selected_track_changed()
 
-        pad_1 = find_control(main, 20)
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
         pad_1.receive_value(127)
         self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 60, 100)])
 
@@ -124,7 +124,7 @@ class F1MainShellTests(unittest.TestCase):
         self.assertIn(MISSING_BRIDGE_MESSAGE, self.main_c_instance.logs)
         self.assertIn(MISSING_BRIDGE_MESSAGE, self.main_c_instance.messages)
 
-        pad_1 = find_control(main, 20)
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
         pad_1.receive_value(127)
         pad_1.receive_value(0)
 
@@ -136,7 +136,7 @@ class F1MainShellTests(unittest.TestCase):
         main = self.create_main(self.main_c_instance)
         self.create_bridge(self.bridge_c_instance)
 
-        pad_1 = find_control(main, 20)
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
         pad_1.receive_value(127)
         pad_1.receive_value(0)
 
@@ -148,7 +148,7 @@ class F1MainShellTests(unittest.TestCase):
     def test_disconnect_releases_held_pad_notes(self):
         main, bridge = self._create_with_bridge()
 
-        pad_1 = find_control(main, 20)
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
         pad_1.receive_value(127)
         self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 36, 100)])
 
@@ -166,7 +166,7 @@ class F1MainShellTests(unittest.TestCase):
         self.song.select_track(self.drum_track)
         main._on_selected_track_changed()
 
-        pad_3 = find_control(main, 22)
+        pad_3 = find_control(main, control_map.PAD_CCS[2])
         pad_3.receive_value(127)
         self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 38, 100)])
         self.assertIn((0xBC, 43, 3), self.main_c_instance.sent_midi)
@@ -191,7 +191,7 @@ class F1MainShellTests(unittest.TestCase):
         self.song.select_track(FakeTrack(name="Audio", has_midi_input=False))
         main._on_selected_track_changed()
         self.bridge_c_instance.sent_midi.clear()
-        pad_1 = find_control(main, 20)
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
         pad_1.receive_value(127)
         pad_1.receive_value(0)
         encoder_turn.receive_value(1)
@@ -200,8 +200,8 @@ class F1MainShellTests(unittest.TestCase):
     def test_melodic_scale_change_refreshes_picker_through_song_listeners(self):
         self.song.select_track(self.melodic_track)
         main, bridge = self._create_with_bridge()
-        pad_1 = find_control(main, 20)
-        pad_6 = find_control(main, 25)
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
+        pad_6 = find_control(main, control_map.PAD_CCS[5])
 
         self.song.root_note = 2  # D major
         pad_1.receive_value(127)
@@ -232,7 +232,7 @@ class F1MainShellTests(unittest.TestCase):
             and cc == control_map.DISPLAY_CC
         ]
         self.assertIn(4, display_messages)
-        pad_1 = find_control(main, 20)
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
         pad_1.receive_value(127)
         self.assertEqual(
             self.bridge_c_instance.sent_midi, [(0x90, 72, 100)]
@@ -255,8 +255,8 @@ class F1MainShellTests(unittest.TestCase):
         browse.receive_value(0)
         self.assertIn((0xBC, control_map.BROWSE_CC, 127), self.main_c_instance.sent_midi)
 
-        find_control(main, 20).receive_value(127)
-        find_control(main, 20).receive_value(0)
+        find_control(main, control_map.PAD_CCS[0]).receive_value(127)
+        find_control(main, control_map.PAD_CCS[0]).receive_value(0)
 
         slot = self.drum_track.clip_slots[0]
         self.assertTrue(slot.has_clip)
@@ -265,17 +265,11 @@ class F1MainShellTests(unittest.TestCase):
             [(n.pitch, n.start_time) for n in slot.clip.notes],
             [(36, 0.0)],
         )
-        self.assertEqual(
-            self.bridge_c_instance.sent_midi, [(0x90, 36, 100)]
-        )
-        self.assertEqual(len(bridge._tasks.tasks), 1)
-        bridge._tasks.run_all()
-        self.assertEqual(
-            self.bridge_c_instance.sent_midi,
-            [(0x90, 36, 100), (0x80, 36, 0)],
-        )
+        # Steps mode step presses are silent: no bridge notes are emitted.
+        self.assertEqual(self.bridge_c_instance.sent_midi, [])
+        self.assertEqual(len(bridge._tasks.tasks), 0)
         self.assertIn(
-            (0xBC, 20, PAD_COLOUR_MIDI_VALUES[PadColour.BRIGHT_GREEN]),
+            (0xBC, control_map.PAD_CCS[0], PAD_COLOUR_MIDI_VALUES[PadColour.BRIGHT_GREEN]),
             self.main_c_instance.sent_midi,
         )
 
@@ -291,7 +285,7 @@ class F1MainShellTests(unittest.TestCase):
         main, bridge = self._create_with_bridge()
 
         find_control(main, control_map.BROWSE_CC).receive_value(127)
-        pad_1 = find_control(main, 20)
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
         pad_1.receive_value(127)
         find_control(main, control_map.SIZE_CC).receive_value(127)
         find_control(main, control_map.ENCODER_TURN_CC).receive_value(2)
@@ -325,8 +319,8 @@ class F1MainShellTests(unittest.TestCase):
         main, bridge = self._create_with_bridge()
         find_control(main, control_map.BROWSE_CC).receive_value(127)
 
-        self.song.select_track(self.drum_track, clip_slot_index=1)
         self.main_c_instance.sent_midi.clear()
+        self.song.select_track(self.drum_track, clip_slot_index=1)
         main._on_selected_scene_changed()
 
         pad_messages = {
@@ -335,9 +329,9 @@ class F1MainShellTests(unittest.TestCase):
             if status == (0xB0 | control_map.MIDI_CHANNEL)
             and cc in control_map.PAD_CCS
         }
-        self.assertEqual(pad_messages[20], PAD_COLOUR_MIDI_VALUES[PadColour.OFF])
+        self.assertEqual(pad_messages[control_map.PAD_CCS[0]], PAD_COLOUR_MIDI_VALUES[PadColour.OFF])
         self.assertEqual(
-            pad_messages[21],
+            pad_messages[control_map.PAD_CCS[1]],
             PAD_COLOUR_MIDI_VALUES[PadColour.BRIGHT_GREEN],
         )
     def test_type_toggles_chords_and_auditions_triad_through_bridge(self):
@@ -351,7 +345,7 @@ class F1MainShellTests(unittest.TestCase):
             (0xBC, control_map.TYPE_CC, 127), self.main_c_instance.sent_midi
         )
 
-        pad_1 = find_control(main, 20)
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
         pad_1.receive_value(127)
         self.assertEqual(
             self.bridge_c_instance.sent_midi,

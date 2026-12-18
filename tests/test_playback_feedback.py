@@ -280,13 +280,26 @@ class PlayheadControllerTests(unittest.TestCase):
 
 
 class DisplayPriorityTests(unittest.TestCase):
-    def test_idle_display_shows_current_step_while_playing_and_last_transient_when_stopped(self):
+    def test_idle_display_does_not_show_running_steps(self):
         song, track, slot = _drum_clip_song(populated=(36, 38, 51))
         clock = FakeClock()
         controller, surface, _, backend = build_controller(song, clock=clock)
         self.assertIsNone(controller.display_value)
 
-        # Show a transient while stopped; it stays as the last transient value.
+        _start_playback(song, slot, 0.0)
+        controller.tick()
+        self.assertIsNone(controller.display_value)
+
+        slot.clip.playing_position = 0.75
+        controller.tick()
+        self.assertIsNone(controller.display_value)
+        self.assertEqual(surface.displays, [])
+
+    def test_last_transient_stays_on_display_while_playing(self):
+        song, track, slot = _drum_clip_song(populated=(36, 38, 51))
+        clock = FakeClock()
+        controller, surface, _, backend = build_controller(song, clock=clock)
+
         controller.handle(EncoderDelta(delta=2))  # selects pad 38 -> code 3
         self.assertEqual(controller.display_value, 3)
         clock.advance(DISPLAY_TRANSIENT_SECONDS)
@@ -295,31 +308,21 @@ class DisplayPriorityTests(unittest.TestCase):
 
         _start_playback(song, slot, 0.0)
         controller.tick()
-        self.assertEqual(controller.display_value, 1)
-        self.assertEqual(surface.displays[-1], 1)
-
+        self.assertEqual(controller.display_value, 3)
         slot.clip.playing_position = 0.75
         controller.tick()
-        self.assertEqual(controller.display_value, 4)
-        self.assertEqual(surface.displays[-1], 4)
-
-        song.stop_playing()
-        controller.tick()
         self.assertEqual(controller.display_value, 3)
-        self.assertEqual(surface.displays[-1], 3)
-
-    def test_stopped_without_transient_keeps_last_display_value(self):
+    def test_stopped_without_transient_keeps_display_blank(self):
         song, track, slot = _drum_clip_song()
         controller, surface, _, backend = build_controller(song, clock=FakeClock())
         _start_playback(song, slot, 0.75)
         controller.tick()
-        self.assertEqual(controller.display_value, 4)
+        self.assertIsNone(controller.display_value)
 
         song.stop_playing()
         controller.tick()
-        self.assertEqual(controller.display_value, 4)
-
-    def test_idle_display_uses_song_time_when_clip_not_playing(self):
+        self.assertIsNone(controller.display_value)
+    def test_idle_display_does_not_use_song_time_when_clip_not_playing(self):
         song, track, slot = _drum_clip_song()
         controller, surface, _, backend = build_controller(song, clock=FakeClock())
         song.start_playing()
@@ -329,16 +332,15 @@ class DisplayPriorityTests(unittest.TestCase):
         controller.tick()
 
         self.assertIsNone(controller.playhead_step)
-        self.assertEqual(controller.display_value, 5)
-
-    def test_transient_overrides_playing_step_until_expiry_and_latest_wins(self):
+        self.assertIsNone(controller.display_value)
+    def test_transient_shows_until_expiry_and_latest_wins_without_step_display(self):
         song, track, slot = _drum_clip_song(populated=(36, 38, 51))
         clock = FakeClock()
         controller, surface, _, backend = build_controller(song, clock=clock)
         controller.handle(ButtonPress(name="BROWSE"))
         _start_playback(song, slot, 1.0)  # step 5
         controller.tick()
-        self.assertEqual(controller.display_value, 5)
+        self.assertIsNone(controller.display_value)
 
         controller.handle(EncoderDelta(delta=2))  # transient 3, expires at t=0.8
         self.assertEqual(controller.display_value, 3)
@@ -357,9 +359,8 @@ class DisplayPriorityTests(unittest.TestCase):
 
         clock.advance(0.01)
         controller.tick()
-        self.assertEqual(controller.display_value, 6)
-        self.assertEqual(surface.displays[-1], 6)
-
+        self.assertEqual(controller.display_value, 16)
+        self.assertEqual(surface.displays[-1], 16)
     def test_transient_expiry_while_stopped_keeps_last_transient(self):
         song, track, slot = _drum_clip_song(populated=(36, 38, 51))
         clock = FakeClock()
@@ -478,7 +479,7 @@ class PlaybackShellTests(unittest.TestCase):
             if message[0] == status and message[1] in control_map.PAD_CCS
         ]
 
-    def test_shell_poll_updates_playhead_and_display_then_clears_on_stop(self):
+    def test_shell_poll_updates_playhead_then_clears_on_stop_without_step_display(self):
         main = self._create_with_bridge()
         self._enter_steps(main)
         self.song.start_playing()
@@ -489,15 +490,16 @@ class PlaybackShellTests(unittest.TestCase):
 
         main._tasks.run_all()
 
-        self.assertIn(
-            (
-                0xBC,
-                control_map.PAD_CCS[0],
-                PAD_COLOUR_MIDI_VALUES[PadColour.PLAYHEAD],
-            ),
-            self.main_c_instance.sent_midi,
+        playhead_step_1 = (
+            0xBC,
+            control_map.PAD_CCS[0],
+            PAD_COLOUR_MIDI_VALUES[PadColour.PLAYHEAD],
         )
-        self.assertIn((0xBC, control_map.DISPLAY_CC, 1), self.main_c_instance.sent_midi)
+        self.assertIn(playhead_step_1, self.main_c_instance.sent_midi)
+        self.assertNotIn(
+            control_map.DISPLAY_CC,
+            [message[1] for message in self.main_c_instance.sent_midi],
+        )
 
         self.main_c_instance.sent_midi.clear()
         self.slot.clip.playing_position = 0.25
@@ -515,7 +517,10 @@ class PlaybackShellTests(unittest.TestCase):
             ),
             self.main_c_instance.sent_midi,
         )
-        self.assertIn((0xBC, control_map.DISPLAY_CC, 2), self.main_c_instance.sent_midi)
+        self.assertNotIn(
+            control_map.DISPLAY_CC,
+            [message[1] for message in self.main_c_instance.sent_midi],
+        )
 
         self.main_c_instance.sent_midi.clear()
         self.song.stop_playing()

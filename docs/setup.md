@@ -162,7 +162,7 @@ Select both the track and a Session clip slot before playing the F1.
 | Audio track (or track without MIDI input) | **None** | Safe no-op; status/log message. |
 
 Mode re-evaluates when the selected track changes, when the selected track's
-device list changes (detected on the 50 ms playback poll and on refresh), and
+device list changes (detected on the 20 ms playback poll and on refresh), and
 on scale/root changes. Default active selection: lowest populated Drum Rack
 pad (Drum; if no pad is populated there is no active selection until the
 encoder cycles onto a pad), scale root / degree 1 (Melodic Notes), or
@@ -202,7 +202,7 @@ faders are absolute CCs; the encoder turn is relative/endless.
 | TYPE | 16 | Button, Momentary | Melodic Select: Notes ↔ Chords; LED bright in Chords. |
 | SIZE | 17 | Button, Momentary | Cycles armed step parameter (Velocity/Gate/Pitch/Nudge); display flashes code. |
 | BROWSE | 18 | Button, Momentary | Toggles Select ↔ Steps; LED bright in Steps. |
-| Pads 1–16 | 20–35 | Pad, Momentary | 4×4 grid; LED On = For MIDI In, Color Mode = Indexed. Pad 1 = CC 20 = physical bottom-left; pad 16 = CC 35 = top-right. |
+| Pads 1–16 | 20–35 | Pad, Momentary | 4×4 grid; LED On = For MIDI In, Color Mode = Indexed. Reading order top-left → right → down: top row 32–35, second 28–31, third 24–27, bottom 20–23. Pad 1 = top-left = CC 32; pad 16 = bottom-right = CC 23. |
 | Bottom row S1–S4 (STOP 1–4) | 37–40 | Button, Momentary | S1 = chord 7th toggle; S2 = inversion cycle; S3 = bank −; S4 = bank +. |
 | Encoder push | 41 | Button, Momentary | Auditions the active selection (short note/chord/drum hit). |
 | Encoder turn | 42 | CC, relative/endless | 1–63 = clockwise/next; 65–127 = counter-clockwise/previous (`value − 128`); 0/64 = no move. |
@@ -210,13 +210,15 @@ faders are absolute CCs; the encoder turn is relative/endless.
 
 Important template details:
 
-- **Pad physical order**: assign CC 20–35 so that pad 1/CC 20 is the
-  **bottom-left** physical pad, ascending left-to-right and bottom row to top
-  row, ending with pad 16/CC 35 at top-right. That matches Live's 4×4 Drum
-  Rack order (note 36 bottom-left … note 51 top-right) and the 16-step grid
-  (step 1 = CC 20 at beat 0 … step 16 = CC 35 at beat 3.75). If your
-  Controller Editor pad numbering is top-to-bottom, still ensure the physical
-  bottom-left pad sends CC 20.
+- **Pad physical order**: the script reads pads in top-left → right → down
+  order. The `F1Main_Sequencer` Controller Editor template assigns the
+  physical rows top→bottom as CC 32–35, 28–31, 24–27, 20–23, so pad 1
+  (top-left) = CC 32 and pad 16 (bottom-right) = CC 23. Drum Rack note 36 is
+  pad 1 (top-left), ascending left-to-right and top-to-bottom to note 51 at
+  the bottom-right; the 16-step grid is step 1 at beat 0 (top-left) … step 16
+  at beat 3.75 (bottom-right). If you reassign CCs in Controller Editor,
+  keep the list in `F1Main/control_map.py` (`PAD_CCS`) in sync with the
+  physical layout.
 - **Registering requirement**: Live only forwards MIDI to a Remote Script for
   controls the script has registered. `F1Main` registers every CC in the
   table above on zero-based channel 12 (pads, knobs, faders, all buttons,
@@ -339,17 +341,15 @@ hardware; if the display is assigned to a different CC or to note velocity,
 update `F1Main/control_map.py` (`DISPLAY_CC`) and `F1Main/midi_output.py`
 (`show_display`).
 
-Display priority:
+Display behaviour:
 
 1. **Transient messages** (~0.8 s, `DISPLAY_TRANSIENT_SECONDS`): any control
-   action that flashes a value overrides idle display. Latest message wins and
-   restarts the timer.
-2. **Idle while transport is playing**: the current step `01`–`16` (sent as an
-   integer; on hardware two-digit). If the selected clip is not playing, the
-   step is still derived from `Song.current_song_time` modulo 4 beats.
-3. **Idle when stopped**: the last transient value; if none has been shown,
-   the last display value is kept (the script never sends a blanking value).
-4. Errors/no-ops **do not** use numeric display codes: they are logged with
+   action that flashes a value shows it; latest message wins and restarts the
+   timer.
+2. **Idle**: the display does **not** count running steps while playback runs
+   (the pads show the moving playhead instead). After a transient expires the
+   display keeps its last value (blank until the first transient).
+3. Errors/no-ops **do not** use numeric display codes: they are logged with
    `log_message` and shown in Live's status bar (`show_message`), and the
    display keeps its current value.
 
@@ -364,7 +364,6 @@ Numeric codes sent by the script:
 | Select pad press / encoder selection cycle | `1`–`16` or `1`–`N` | Drum pad number `1`–`16`; melodic note scale degree `1`–`N` (usually `1`–`7`); chord degree `1`–`min(N, 7)`. |
 | S3/S4 bank change | `1`–`NN` | Bank number (intended as two-digit `01`–`NN`); script sends integer 1–NN. |
 | Held-step parameter edit | See table below | Armed parameter's current value on every encoder tick. |
-| Idle while playing | `1`–`16` | Current step (`01`–`16` on hardware), derived modulo 4 beats. |
 
 Held-step edit values:
 
@@ -391,8 +390,9 @@ track reports the corresponding status message safely.
 When the selected track contains a Drum Rack, Select mode is a Drum picker:
 
 - Pads 1–16 map 1:1 to the 16 visible Drum Rack pads in Live's 4×4 order:
-  pad 1 (bottom-left, CC 20) = note 36 ascending to pad 16 (top-right,
-  CC 35) = note 51. Only notes 36–51 are represented.
+  pad 1 (top-left, CC 32) = note 36 ascending in reading order (left-to-right,
+  then row by row downward) to pad 16 (bottom-right, CC 23) = note 51. Only
+  notes 36–51 are represented.
 - Default active voice is the lowest populated Drum Rack pad; if the rack has
   no populated pads, there is no active selection by default (the encoder
   still cycles all 16 pads; see below).
@@ -484,7 +484,7 @@ off in Notes; TYPE is a no-op in Drum mode and in Steps mode (reports
   duplicate-free, and within MIDI 0–127. S2 has no LED state requirement.
 - Seventh and inversion state apply to every degree chord and are retained
   when leaving/re-entering Chords Select (and on track/mode changes); they
-  affect the active chord, its Select press audit, Steps ON audit, presence
+  affect the active chord, its Select-mode press audition, presence
   hints, and Steps matching. Switching voicing changes only the active
   selection and never rewrites existing clip steps, so a step matches/removes
   only the current voicing's notes.
@@ -494,17 +494,18 @@ off in Notes; TYPE is a no-op in Drum mode and in Steps mode (reports
 - In Steps mode the active chord toggles as one unit: turning a step ON adds
   all active chord tones at that step with shared start time, duration
   0.25 beat, velocity 100 (completing an existing partial chord without
-  duplicating tones) and auditions the chord briefly; turning the step OFF
-  removes only that chord's tones at that step, silently, leaving other notes
-  untouched. A step is ON only when all active chord tones exist at the step
+  duplicating tones); Steps-mode pad presses are silent. Turning the step
+  OFF removes only that chord's tones at that step, silently, leaving other
+  notes untouched. A step is ON only when all active chord tones exist at the step
   start.
 - Encoder push auditions the active chord as a short chord stab.
 
 ### 8.5 Steps mode
 
 In Steps mode the 16 pads are steps 1–16 of the **active selection** of the
-selected clip slot at 1/16 resolution (first bar): pad 1 starts at beat 0,
-pad 2 at beat 0.25, … pad 16 at beat 3.75.
+selected clip slot at 1/16 resolution (first bar): pad 1 (top-left) starts at
+beat 0, pad 2 at beat 0.25, … pad 16 (bottom-right) at beat 3.75, reading
+left-to-right and row by row downward.
 
 - **Press OFF step → ON**:
   - If the selected slot is empty and the track is MIDI, creates a 1-bar
@@ -517,10 +518,10 @@ pad 2 at beat 0.25, … pad 16 at beat 3.75.
     notes outside the first bar are untouched.
   - For chords, all chord tones are added together (missing tones only, never
     duplicates).
-  - Auditions the active selection briefly through the bridge (short
-    fixed-duration note, `STEP_AUDITION_DURATION = 0.25` s; chord tones all
-    sound together). If `F1Bridge` is missing, the edit still happens, the
-    audition is silent, and the missing-bridge status is shown.
+  - Steps-mode pad presses are **silent**: no note is sent through the
+    bridge. (Select-mode pads and encoder push still audition; if `F1Bridge`
+    is missing those auditions are silent and the missing-bridge status is
+    shown.)
 - **Press ON step → OFF**: removes only the active selection's notes whose
   start time falls at/in that step (within tolerance; chord tones together)
   and is silent. Other voices/notes at that step and at other steps are
@@ -536,7 +537,7 @@ pad 2 at beat 0.25, … pad 16 at beat 3.75.
 - **Steps mode pad colours** (highest precedence first):
   1. held step: cyan (`CYAN`);
   2. playhead while the selected clip plays: playhead colour (`PLAYHEAD`,
-     bright yellow/white); overrides active/other/off;
+     bright yellow); overrides active/other/off;
   3. active selection ON step: bright green;
   4. step not ON for the active selection but containing any notes (other
      voices/notes, or only a partial chord/subset): dim blue-grey;
@@ -739,11 +740,12 @@ Implemented in `LomLiveBackend` (`F1Main/backend.py`):
   for an empty slot (falls back to `slot.fire()` on `TypeError`) and
   `slot.fire()` for an existing clip.
 
-### 8.10 Playback feedback: playhead highlight and current-step display
+### 8.10 Playback feedback: playhead highlight
 
-While the selected clip is playing, the Steps grid shows a playhead colour on
-the current step pad and the display shows the current step `01`–`16` when no
-transient message is active.
+While the selected clip is playing, the Steps grid shows a yellow playhead
+colour on the current step pad (moving left-to-right, row by row downward).
+The 7-segment display does not count steps during playback; it only shows
+transient values.
 
 - **Playback evaluation** happens only while `Song.is_playing` is true. The
   selected clip's playing state comes from `ClipSlot.is_playing`, with
@@ -760,19 +762,18 @@ transient message is active.
   clip actually playing. Stopped transport, non-playing/empty slot, audio
   clip, or audio/empty track show no playhead highlight. Select mode never
   shows the playhead colour.
-- **Polling**: `F1Main` adds a `_Framework` looping task every 50 ms
-  (`PLAYBACK_POLL_INTERVAL = 0.05`) that calls `SequencerController.tick()`
-  to update playback, SYNC LED, display expiry, and to detect track-mode
-  changes; the task is killed on `disconnect()`. Track/clip-slot refresh
-  hooks, scale listeners, and the transport listener (where available) also
-  refresh state so stale highlights clear on changes.
-- **Display priority** (also section 7.6):
-  1. transient messages (~0.8 s; latest wins and restarts timer);
-  2. idle while transport playing: current step `1`–`16` (`01`–`16` on
-     hardware); if selected clip is not playing, step is derived from
-     `Song.current_song_time` modulo 4 beats;
-  3. idle when stopped: last transient value if any; otherwise keep last
-     display value (never blanked; blank until first value).
+- **Polling and LED updates**: `F1Main` adds a `_Framework` looping task every
+  20 ms (`PLAYBACK_POLL_INTERVAL = 0.02`) that calls
+  `SequencerController.tick()` to update playback, SYNC LED, display expiry,
+  and to detect track-mode changes; the task is killed on `disconnect()`.
+  `_render_pads()` only sends CCs for pads whose colour actually changed, so
+  a playhead step transition sends two pad CCs (old step, new step) instead
+  of all 16. Track/clip-slot refresh hooks, scale listeners, and the
+  transport listener (where available) also refresh state so stale
+  highlights clear on changes.
+- **Display** (also section 7.6): transient messages (~0.8 s; latest wins and
+  restarts timer); otherwise the last value is kept. Running steps are not
+  shown on the display.
 - **Steps pad precedence**: held cyan > playhead > active ON bright green >
   other-notes dim blue-grey > off. Held-step cyan remains distinct from the
   playhead when both target the same pad.
@@ -785,7 +786,7 @@ transient message is active.
 - **SYNC** (CC 12) toggles Live's transport: `Song.start_playing()` when
   stopped, `Song.stop_playing()` when playing. SYNC LED is bright while
   `Song.is_playing` and off while stopped. The LED follows external transport
-  changes on every playback poll (50 ms) and via the
+  changes on every playback poll (20 ms) and via the
   `Song.is_playing` listener when Live provides one. A failed backend call
   is a safe no-op with `TRANSPORT_FAILED_MESSAGE` logged/shown.
 - **REVERSE** (CC 15) calls `Song.undo()`. After a successful undo the
@@ -844,7 +845,7 @@ Each lists where to adjust code if the hardware/Live differs.
 
 | # | Item | Implemented assumption | What to verify on Live 12.1.11 / F1 | If different, adjust |
 |---|---|---|---|---|
-| 1 | Controller Editor encoder turn and display CCs | Encoder turn = CC 42, relative/endless: values 1–63 = clockwise/next, 65–127 = counter-clockwise/previous (`value − 128`), 0/64 = no move. Display = CC 43 output on channel 13 (script sends `0xBC, 43, value`). | Use a MIDI monitor plus the functional checklist: turning the encoder changes selection/octave/parameter; display shows transient/step/parameter values. Confirm CC 42/43 assignments in Controller Editor. | Update `ENCODER_TURN_CC` / `DISPLAY_CC` in `F1Main/control_map.py`; if the F1's relative format differs (e.g. absolute or a different relative encoding), update `encoder_turn_delta` in `F1Main/midi_translation.py`; if the display is Note-velocity-driven or different, update `F1MidiOutput.show_display` in `F1Main/midi_output.py`. Keep `REGISTERED_CCS` in sync if input CCs change. |
+| 1 | Controller Editor encoder turn and display CCs | Encoder turn = CC 42, relative/endless: values 1–63 = clockwise/next, 65–127 = counter-clockwise/previous (`value − 128`), 0/64 = no move. Display = CC 43 output on channel 13 (script sends `0xBC, 43, value`). | Use a MIDI monitor plus the functional checklist: turning the encoder changes selection/octave/parameter; display shows transient/parameter values (no running-step display). Confirm CC 42/43 assignments in Controller Editor. | Update `ENCODER_TURN_CC` / `DISPLAY_CC` in `F1Main/control_map.py`; if the F1's relative format differs (e.g. absolute or a different relative encoding), update `encoder_turn_delta` in `F1Main/midi_translation.py`; if the display is Note-velocity-driven or different, update `F1MidiOutput.show_display` in `F1Main/midi_output.py`. Keep `REGISTERED_CCS` in sync if input CCs change. |
 | 2 | Indexed pad palette and dim bits | `Color Mode = Indexed`, `LED On = For MIDI In`; Controller Editor manual Indexed values in `F1Main/feedback.py`: `OFF=0`, `DIM_BLUE=44`, `DIM_GREEN=28`, `DIM_BLUE_GREY=68`, `BRIGHT_GREEN=30`, `BRIGHT_WHITE=70`, `BRIGHT_YELLOW=18`, `CYAN=38`, `PLAYHEAD=22`. | Observe pad colours in Select and Steps modes (active, presence hint, other pads, on/off, held cyan, playhead) and confirm each semantic is visually distinct and matches section 7.4's intent. | Update `PAD_COLOUR_MIDI_VALUES` in `F1Main/feedback.py` and the table in section 7.4; no controller logic change needed. If Indexed mode behaves differently, measure the raw values sent by the script for each semantic and map them accordingly. |
 | 3 | Live 12.1.11 recording LOM call | Empty slot: `slot.fire(record_length=4.0)` (fallback `slot.fire()` on `TypeError`). Existing MIDI clip: `slot.fire()` with `Song.session_record = True` overdubs. Track armed first. | CAPTURE on empty MIDI slot creates a 1-bar clip and records pads; CAPTURE on existing clip overdubs without replacing; check clip/transport state. | Adjust `LomLiveBackend.start_recording_into_selected_slot` in `F1Main/backend.py`. If `record_length` is ignored or rejected, or Live needs `slot.create_clip(4.0)` before firing on an empty slot, implement that. If existing-clip fire replaces rather than overdubs, switch to the appropriate Live session-record/arm path (e.g. Push's `session_recording_component` pattern) there. |
 | 4 | Live 12.1.11 `RecordingQuantization` enum names | `Live.Song.RecordingQuantization` (fallback `Live.RecordingQuantization`, then type of current value) with aliases in `LIVE_RECORDING_QUANTIZATION_ALIASES` and documented order `Off`, `1/4`, `1/8`, `1/8T`, `1/8+1/8T`, `1/16`, `1/16T`, `1/16+1/16T`, `1/32`. | Set QUANT choices while recording and confirm Live's `midi_recording_quantization` follows; Record OFF restores the previous value (including `1/8+1/8T` / `1/16+1/16T` if set before). Check Log.txt for errors. | Inspect the runtime enum member names in Live 12.1.11 and add correct alias spellings to `LIVE_RECORDING_QUANTIZATION_ALIASES` in `F1Main/backend.py` (and update the order only if Live's order differs). |

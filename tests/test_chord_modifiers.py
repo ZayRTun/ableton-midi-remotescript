@@ -332,15 +332,7 @@ class ChordModifierPresenceAndStepsTests(unittest.TestCase):
                 (72, 0.0, 0.25, 100),
             ],
         )
-        self.assertEqual(
-            bridge.events,
-            [
-                ("short", 64, 100, 0, STEP_AUDITION_DURATION),
-                ("short", 67, 100, 0, STEP_AUDITION_DURATION),
-                ("short", 71, 100, 0, STEP_AUDITION_DURATION),
-                ("short", 72, 100, 0, STEP_AUDITION_DURATION),
-            ],
-        )
+        self.assertEqual(bridge.events, [])
         self.assertEqual(controller.held_step_index, 0)
         self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
         controller.handle(PadRelease(index=0))
@@ -352,7 +344,7 @@ class ChordModifierPresenceAndStepsTests(unittest.TestCase):
         controller.handle(PadRelease(index=0))
 
         self.assertEqual(slot.clip.notes, [])
-        self.assertEqual(len(bridge.events), 4)
+        self.assertEqual(len(bridge.events), 0)
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
     def test_switching_voicing_updates_selection_and_never_rewrites_clip_notes(self):
