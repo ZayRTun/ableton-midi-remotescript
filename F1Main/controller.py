@@ -465,11 +465,9 @@ class SequencerController:
         self._held_pads[index] = selection.notes
 
     def _on_pad_release(self, index: int) -> None:
-        if self._pad_mode is PadMode.STEPS:
-            if self._held_step_index == index:
-                self._held_step_index = None
-                self._render_pads()
-            return
+        if self._pad_mode is PadMode.STEPS and self._held_step_index == index:
+            self._held_step_index = None
+            self._render_pads()
         notes = self._held_pads.pop(index, None)
         if notes is None or self._bridge is None:
             return

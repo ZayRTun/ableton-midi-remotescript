@@ -114,6 +114,24 @@ class StepsModeTests(unittest.TestCase):
         )
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
+    def test_releasing_select_pad_after_switching_to_steps_sends_note_off(self):
+        song, track = self._drum_song()
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+
+        controller.handle(PadPress(index=0))
+        controller.handle(ButtonPress(name="BROWSE"))
+        self.assertEqual(controller.pad_mode, PadMode.STEPS)
+        self.assertEqual(bridge.events, [("on", 36, 100, 0)])
+
+        controller.handle(PadRelease(index=0))
+
+        self.assertEqual(
+            bridge.events, [("on", 36, 100, 0), ("off", 36, 0)]
+        )
+
     def test_steps_map_pads_to_sixteenth_positions(self):
         song, track = self._drum_song()
         bridge = FakeNoteBridge()
