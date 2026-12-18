@@ -34,10 +34,16 @@ class FakeNote:
     release_velocity: float = 64.0
     id: int = 0
 
+    @property
+    def note_id(self):
+        return self.id
+
 
 class FakeClip:
     def __init__(self, length=4.0):
         self.length = float(length)
+        self.is_midi_clip = True
+        self.is_audio_clip = False
         self.notes = []
         self._next_note_id = 1
 

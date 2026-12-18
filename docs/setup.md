@@ -1,9 +1,9 @@
-# Setup: F1 Sequencer Remote Scripts (tickets #2–#3)
+# Setup: F1 Sequencer Remote Scripts (tickets #2–#4)
 
 This covers the minimum setup to load `F1Main` and `F1Bridge` in Ableton Live
 12 Lite (macOS), verify the pad → controller → bridge → IAC → Live track
-path, and use the Drum Select picker on a Drum Rack track. Later tickets extend
-this document.
+path, and use the Drum Select picker and Drum Steps grid on a Drum Rack track.
+Later tickets extend this document.
 
 ## 1. Install the Remote Script packages
 
@@ -137,6 +137,37 @@ Select mode:
   1–16 (latest message wins). Encoder push is assigned for audition but its
   behaviour is not part of this ticket.
 
+### Drum Steps behaviour
+
+Press **BROWSE** to latch between Select mode and Steps mode. The BROWSE LED is
+bright in Steps mode and off in Select mode.
+
+In Steps mode the 16 pads are steps 1–16 of the selected clip slot at 1/16
+resolution: pad 1 starts at beat 0, pad 2 at beat 0.25, … pad 16 at beat 3.75.
+The active drum voice is the voice selected in Select mode (or cycled with the
+encoder while in Steps mode).
+
+- Pressing an off step on an empty MIDI clip slot creates a one-bar (4-beat)
+  clip in that slot, adds the active voice note at the step start with duration
+  0.25 beat and velocity 100, and briefly auditions the voice through the
+  bridge (a short fixed-duration note).
+- Existing MIDI clips are edited in their first 16 steps only; clip length and
+  resolution are not changed. Notes outside the first bar are untouched.
+- Pressing an on step removes only the active voice's notes matching that
+  step's start time (within a small tolerance) and is silent. Other voices and
+  notes at other steps remain untouched.
+- A step is on for the active voice when the clip has that voice's note at the
+  step start (within a small tolerance).
+- Pad colours in Steps mode: active-voice on steps are bright green, steps
+  containing other voices' notes are dim blue-grey, and empty steps are off.
+- An audio clip in the selected slot (or a non-MIDI clip) is safely ignored:
+  no edits are made, all pads are off, and a message is logged/displayed.
+  Audio and empty tracks are safe no-ops.
+- If the bridge is missing, step edits still work but the audition is silent.
+- Pressing BROWSE again returns to the Select picker colours and behaviour.
+- Selecting a different track or scene/clip slot refreshes the Steps grid via
+  the Live shell refresh hooks.
+
 ## 5. Quick verification
 
 1. Start Live, select the armed IAC target track and a clip slot. The main
@@ -163,5 +194,20 @@ Select mode:
    bar and `Log.txt` should show a clear bridge-not-found message, the script
    should stay loaded, selection/highlighting should still work, and pad
    presses should not raise errors.
+7. Select an empty MIDI clip slot on the Drum Rack track and press BROWSE: the
+   BROWSE LED should light bright and all pads should be off. Press step 1
+   (pad 1): a 1-bar MIDI clip should be created, the voice should sound once,
+   and pad 1 should turn bright green. Release the pad: no held note-off
+   sequence should remain (the audition is short and fixed-duration).
+8. Press step 2 while another rack voice is not active, then select the other
+   voice in Select mode and return to Steps: the other voice's step should be
+   dim blue-grey, its own steps bright green once toggled, and empty steps off.
+   Pressing an on step should remove only that voice's note at that step,
+   silently, leaving other voices intact.
+9. Add notes beyond beat 4 or use an existing longer clip: editing steps 1–16
+   should not change clip length/resolution or notes outside the first bar.
+10. Select an audio clip slot (or audio track): no edits and no crashes should
+    occur, with a safe status/log message. Pressing BROWSE again should return
+    to Select mode and its picker colours.
 
 Manual verification in Live with the F1 hardware is still pending.

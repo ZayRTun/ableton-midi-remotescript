@@ -1,7 +1,17 @@
 import unittest
 
 from F1Main.backend import TrackMode
-from F1Main.controller import MISSING_BRIDGE_MESSAGE, SequencerController
+from F1Main.controller import (
+    AUDIO_CLIP_MESSAGE,
+    CLIP_CREATE_FAILED_MESSAGE,
+    MISSING_BRIDGE_MESSAGE,
+    NO_TARGET_CLIP_MESSAGE,
+    NON_MIDI_CLIP_MESSAGE,
+    STEP_AUDITION_DURATION,
+    STEP_EDIT_FAILED_MESSAGE,
+    PadMode,
+    SequencerController,
+)
 from F1Main.events import (
     ButtonPress,
     EncoderDelta,
@@ -35,6 +45,459 @@ def build_controller(song=None, bridge=None):
         log_message=logs.append,
     )
     return controller, surface, logs, backend
+
+
+class StepsModeTests(unittest.TestCase):
+    def _drum_song(self, populated=(36, 37), clip_slots_count=1):
+        drum_rack = make_drum_rack(populated)
+        track = FakeTrack(
+            name="Drums",
+            devices=[drum_rack],
+            clip_slots_count=clip_slots_count,
+        )
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        return song, track
+
+    def test_empty_slot_first_on_step_creates_one_bar_clip_and_auditions(self):
+        song, track = self._drum_song()
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+
+        controller.handle(ButtonPress(name="BROWSE"))
+        self.assertEqual(controller.pad_mode, PadMode.STEPS)
+        slot = track.clip_slots[0]
+        self.assertFalse(slot.has_clip)
+        self.assertTrue(
+            all(controller.pad_colour(i) == PadColour.OFF for i in range(16))
+        )
+
+        controller.handle(PadPress(index=0))
+
+        self.assertTrue(slot.has_clip)
+        self.assertEqual(slot.clip.length, 4.0)
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in slot.clip.notes
+            ],
+            [(36, 0.0, 0.25, 100)],
+        )
+        self.assertEqual(
+            bridge.events,
+            [("short", 36, 100, 0, STEP_AUDITION_DURATION)],
+        )
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.OFF)
+        self.assertEqual(surface.pad_colours[0], PadColour.BRIGHT_GREEN)
+
+        # Releasing a steps pad does not send a held Note Off.
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(
+            bridge.events,
+            [("short", 36, 100, 0, STEP_AUDITION_DURATION)],
+        )
+
+        # Pressing the ON step removes it silently and keeps the clip.
+        controller.handle(PadPress(index=0))
+        self.assertEqual(slot.clip.notes, [])
+        self.assertEqual(slot.clip.length, 4.0)
+        self.assertEqual(
+            bridge.events,
+            [("short", 36, 100, 0, STEP_AUDITION_DURATION)],
+        )
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+
+    def test_steps_map_pads_to_sixteenth_positions(self):
+        song, track = self._drum_song()
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        controller.handle(PadPress(index=15))
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in track.clip_slots[0].clip.notes
+            ],
+            [(36, 3.75, 0.25, 100)],
+        )
+        self.assertEqual(controller.pad_colour(15), PadColour.BRIGHT_GREEN)
+
+        controller.handle(PadPress(index=4))
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in track.clip_slots[0].clip.notes
+            ],
+            [(36, 1.0, 0.25, 100), (36, 3.75, 0.25, 100)],
+        )
+        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
+        self.assertEqual(
+            bridge.events,
+            [
+                ("short", 36, 100, 0, STEP_AUDITION_DURATION),
+                ("short", 36, 100, 0, STEP_AUDITION_DURATION),
+            ],
+        )
+
+    def test_steps_mode_step_matching_uses_pitch_and_start_time_epsilon(self):
+        song, track = self._drum_song(populated=(36, 38))
+        slot = track.clip_slots[0]
+        slot.create_clip(8.0)
+        slot.clip.add_new_notes(
+            {
+                "notes": [
+                    {"pitch": 36, "start_time": 0.5004, "duration": 0.25, "velocity": 100},
+                    {"pitch": 38, "start_time": 0.5, "duration": 0.25, "velocity": 100},
+                    {"pitch": 36, "start_time": 0.75, "duration": 0.25, "velocity": 100},
+                    {"pitch": 40, "start_time": 4.5, "duration": 0.25, "velocity": 100},
+                ]
+            }
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        # Step 3 (pad index 2) starts at beat 0.5.
+        self.assertEqual(controller.pad_colour(2), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(3), PadColour.BRIGHT_GREEN)
+
+        controller.handle(PadPress(index=2))
+
+        remaining = [(n.pitch, n.start_time) for n in slot.clip.notes]
+        self.assertEqual(
+            remaining,
+            [(38, 0.5), (36, 0.75), (40, 4.5)],
+        )
+        self.assertEqual(slot.clip.length, 8.0)
+        self.assertEqual(controller.pad_colour(2), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(controller.pad_colour(3), PadColour.BRIGHT_GREEN)
+        self.assertEqual(bridge.events, [])
+
+    def test_steps_mode_colours_distinguish_active_other_and_empty_steps(self):
+        song, track = self._drum_song(populated=(36, 38))
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        slot.clip.add_new_notes(
+            {
+                "notes": [
+                    {"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+                    {"pitch": 38, "start_time": 0.25, "duration": 0.25, "velocity": 100},
+                    {"pitch": 36, "start_time": 0.5, "duration": 0.25, "velocity": 100},
+                    {"pitch": 38, "start_time": 0.5, "duration": 0.25, "velocity": 100},
+                ]
+            }
+        )
+        controller, surface, logs, backend = build_controller(song=song)
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(controller.pad_colour(2), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(3), PadColour.OFF)
+        self.assertEqual(controller.pad_colour(15), PadColour.OFF)
+        self.assertEqual(surface.pad_colours[1], PadColour.DIM_BLUE_GREY)
+
+    def test_steps_mode_off_step_adds_note_to_existing_clip_keeping_length(self):
+        song, track = self._drum_song(populated=(36, 38))
+        slot = track.clip_slots[0]
+        slot.create_clip(8.0)
+        slot.clip.add_new_notes(
+            {
+                "notes": [
+                    {"pitch": 38, "start_time": 4.5, "duration": 0.25, "velocity": 90},
+                ]
+            }
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        # Pad index 5 = step 6 at beat 1.25.
+        controller.handle(PadPress(index=5))
+
+        self.assertEqual(slot.clip.length, 8.0)
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in slot.clip.notes
+            ],
+            [
+                (36, 1.25, 0.25, 100),
+                (38, 4.5, 0.25, 90),
+            ],
+        )
+        self.assertEqual(
+            bridge.events,
+            [("short", 36, 100, 0, STEP_AUDITION_DURATION)],
+        )
+
+        # Toggling it off removes only the new note; the other voice remains.
+        controller.handle(PadPress(index=5))
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in slot.clip.notes],
+            [(38, 4.5)],
+        )
+        self.assertEqual(slot.clip.length, 8.0)
+        self.assertEqual(len(bridge.events), 1)
+
+    def test_steps_mode_audio_clip_is_safe_and_reported(self):
+        song, track = self._drum_song()
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        slot.clip.is_audio_clip = True
+        slot.clip.is_midi_clip = False
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        self.assertTrue(all(controller.pad_colour(i) == PadColour.OFF for i in range(16)))
+        self.assertIn(AUDIO_CLIP_MESSAGE, logs)
+        self.assertIn(AUDIO_CLIP_MESSAGE, surface.status_messages)
+        self.assertEqual(controller.status_message, AUDIO_CLIP_MESSAGE)
+
+        controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
+
+        self.assertEqual(slot.clip.notes, [])
+        self.assertEqual(slot.clip.length, 4.0)
+        self.assertEqual(bridge.events, [])
+        self.assertEqual(controller.status_message, AUDIO_CLIP_MESSAGE)
+
+    def test_steps_mode_unsupported_clip_is_safe_and_reported(self):
+        song, track = self._drum_song()
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        slot.clip.is_audio_clip = False
+        slot.clip.is_midi_clip = False
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(PadPress(index=0))
+
+        self.assertIn(NON_MIDI_CLIP_MESSAGE, logs)
+        self.assertEqual(controller.status_message, NON_MIDI_CLIP_MESSAGE)
+        self.assertEqual(slot.clip.notes, [])
+        self.assertEqual(bridge.events, [])
+
+    def test_steps_mode_remove_note_failure_is_logged_and_keeps_note(self):
+        song, track = self._drum_song()
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        slot.clip.add_new_notes(
+            {"notes": [{"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}]}
+        )
+
+        def boom(note_ids):
+            raise RuntimeError("note remove failed")
+
+        slot.clip.remove_notes_by_id = boom
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        controller.handle(PadPress(index=0))
+
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in slot.clip.notes],
+            [(36, 0.0)],
+        )
+        self.assertEqual(bridge.events, [])
+        self.assertIn(STEP_EDIT_FAILED_MESSAGE, logs)
+        self.assertEqual(controller.status_message, STEP_EDIT_FAILED_MESSAGE)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+
+    def test_steps_mode_audio_and_empty_tracks_are_safe_no_ops(self):
+        audio_track = FakeTrack(name="Audio", has_midi_input=False)
+        audio_slot = audio_track.clip_slots[0]
+        audio_slot.create_clip(4.0)
+        audio_slot.clip.is_audio_clip = True
+        audio_slot.clip.is_midi_clip = False
+        empty_midi_track = FakeTrack(name="Empty MIDI", devices=[])
+        song = FakeSong(tracks=[audio_track, empty_midi_track])
+        song.select_track(audio_track)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+
+        controller.handle(ButtonPress(name="BROWSE"))
+        self.assertIn(AUDIO_CLIP_MESSAGE, logs)
+        controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(audio_slot.clip.notes, [])
+        self.assertEqual(bridge.events, [])
+
+        song.select_track(empty_midi_track)
+        controller.handle(Refresh())
+        controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
+        self.assertFalse(empty_midi_track.clip_slots[0].has_clip)
+        self.assertIn(NO_TARGET_CLIP_MESSAGE, logs)
+        self.assertEqual(bridge.events, [])
+
+    def test_steps_mode_create_clip_failure_is_logged_and_silent(self):
+        song, track = self._drum_song()
+        slot = track.clip_slots[0]
+
+        def boom(length):
+            raise RuntimeError("clip creation failed")
+
+        slot.create_clip = boom
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        controller.handle(PadPress(index=0))
+
+        self.assertFalse(slot.has_clip)
+        self.assertEqual(bridge.events, [])
+        self.assertIn(CLIP_CREATE_FAILED_MESSAGE, logs)
+        self.assertIn(CLIP_CREATE_FAILED_MESSAGE, surface.status_messages)
+        self.assertEqual(controller.status_message, CLIP_CREATE_FAILED_MESSAGE)
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+
+    def test_steps_mode_add_note_failure_is_logged_and_silent(self):
+        song, track = self._drum_song()
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+
+        def boom(notes):
+            raise RuntimeError("note add failed")
+
+        slot.clip.add_new_notes = boom
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        controller.handle(PadPress(index=0))
+
+        self.assertEqual(slot.clip.notes, [])
+        self.assertEqual(bridge.events, [])
+        self.assertIn(STEP_EDIT_FAILED_MESSAGE, logs)
+        self.assertEqual(controller.status_message, STEP_EDIT_FAILED_MESSAGE)
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+
+    def test_steps_mode_missing_bridge_still_edits_clip(self):
+        song, track = self._drum_song()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=None
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        controller.handle(PadPress(index=0))
+
+        slot = track.clip_slots[0]
+        self.assertTrue(slot.has_clip)
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in slot.clip.notes],
+            [(36, 0.0)],
+        )
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertIn(MISSING_BRIDGE_MESSAGE, logs)
+
+        controller.handle(PadPress(index=0))
+        self.assertEqual(slot.clip.notes, [])
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+
+    def test_steps_mode_encoder_cycles_voice_and_rerenders_steps(self):
+        song, track = self._drum_song(populated=(36, 38))
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        slot.clip.add_new_notes(
+            {
+                "notes": [
+                    {"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+                    {"pitch": 38, "start_time": 0.25, "duration": 0.25, "velocity": 100},
+                ]
+            }
+        )
+        controller, surface, logs, backend = build_controller(song=song)
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE_GREY)
+
+        controller.handle(EncoderDelta(delta=1))
+
+        self.assertEqual(controller.active_selection.notes, (38,))
+        self.assertEqual(controller.display_value, 3)
+        self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
+
+    def test_steps_mode_refreshes_when_selected_clip_slot_changes(self):
+        song, track = self._drum_song(clip_slots_count=3)
+        slot_a = track.clip_slots[0]
+        slot_a.create_clip(4.0)
+        slot_a.clip.add_new_notes(
+            {"notes": [{"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}]}
+        )
+        slot_b = track.clip_slots[1]
+        slot_b.create_clip(4.0)
+        slot_b.clip.add_new_notes(
+            {"notes": [{"pitch": 36, "start_time": 0.25, "duration": 0.25, "velocity": 100}]}
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.OFF)
+
+        song.select_track(track, clip_slot_index=1)
+        controller.handle(Refresh())
+
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+        self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
+
+        song.select_track(track, clip_slot_index=2)
+        controller.handle(Refresh())
+        self.assertTrue(
+            all(controller.pad_colour(i) == PadColour.OFF for i in range(16))
+        )
+        self.assertEqual(bridge.events, [])
+
+    def test_browse_back_to_select_restores_select_picker_colours(self):
+        song, track = self._drum_song(populated=(36, 38))
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        slot.clip.add_new_notes(
+            {"notes": [{"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}]}
+        )
+        controller, surface, logs, backend = build_controller(song=song)
+        controller.handle(ButtonPress(name="BROWSE"))
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.OFF)
+
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        self.assertEqual(controller.pad_mode, PadMode.SELECT)
+        self.assertEqual(controller.button_led("BROWSE"), LedState.OFF)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.OFF)
+        self.assertEqual(controller.pad_colour(2), PadColour.DIM_BLUE)
 
 
 class PadAuditionTests(unittest.TestCase):
@@ -436,13 +899,37 @@ class PadAuditionTests(unittest.TestCase):
         bridge = FakeNoteBridge()
 
         controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
-        controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(KnobValue(index=0, value=64))
         controller.handle(FaderValue(index=3, value=127))
 
         self.assertEqual(bridge.events, [])
-        self.assertEqual(controller.button_led("BROWSE"), LedState.OFF)
         self.assertEqual(controller.button_led("S4"), LedState.OFF)
+        self.assertEqual(controller.pad_mode, PadMode.SELECT)
+
+
+class BrowseModeTests(unittest.TestCase):
+    def test_browse_toggles_select_and_steps_latching_with_led(self):
+        drum_rack = make_drum_rack((36, 37))
+        track = FakeTrack(name="Drums", devices=[drum_rack])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        bridge = FakeNoteBridge()
+
+        controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
+
+        self.assertEqual(controller.pad_mode, PadMode.SELECT)
+        self.assertEqual(controller.button_led("BROWSE"), LedState.OFF)
+
+        controller.handle(ButtonPress(name="BROWSE"))
+        self.assertEqual(controller.pad_mode, PadMode.STEPS)
+        self.assertEqual(controller.button_led("BROWSE"), LedState.BRIGHT)
+        self.assertEqual(surface.button_leds["BROWSE"], LedState.BRIGHT)
+
+        controller.handle(ButtonPress(name="BROWSE"))
+        self.assertEqual(controller.pad_mode, PadMode.SELECT)
+        self.assertEqual(controller.button_led("BROWSE"), LedState.OFF)
+        self.assertEqual(surface.button_leds["BROWSE"], LedState.OFF)
+        self.assertEqual(bridge.events, [])
 
     def test_encoder_turn_cycles_active_drum_pad_next_and_previous_wrapping(self):
         drum_rack = make_drum_rack((36, 38, 51))

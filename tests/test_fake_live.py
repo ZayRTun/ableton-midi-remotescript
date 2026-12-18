@@ -1,6 +1,6 @@
 import unittest
 
-from F1Main.backend import TrackMode
+from F1Main.backend import ClipKind, ClipNote, TrackMode
 from tests.fakes.live import (
     FakeDevice,
     FakeDeviceParameter,
@@ -176,6 +176,165 @@ class FakeLiveBackendTests(unittest.TestCase):
 
         song.select_track(track, clip_slot_index=1)
         self.assertEqual(backend.drum_notes_with_steps(), frozenset())
+
+    def test_selected_clip_state_reports_empty_midi_and_audio_slots(self):
+        rack = make_drum_rack((36,))
+        track = FakeTrack(name="Drums", devices=[rack], clip_slots_count=3)
+        song = FakeSong(tracks=[track])
+        song.select_track(track, clip_slot_index=0)
+        backend = FakeLiveBackend(song)
+
+        state = backend.selected_clip_state()
+        self.assertEqual(state.kind, ClipKind.EMPTY)
+        self.assertFalse(state.has_clip)
+        self.assertFalse(state.is_midi)
+        self.assertFalse(state.is_audio)
+        self.assertEqual(state.notes, ())
+
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        slot.clip.add_new_notes(
+            {"notes": [{"pitch": 36, "start_time": 0.25, "duration": 0.25, "velocity": 100}]}
+        )
+        state = backend.selected_clip_state()
+        self.assertEqual(state.kind, ClipKind.MIDI)
+        self.assertTrue(state.has_clip)
+        self.assertTrue(state.is_midi)
+        self.assertFalse(state.is_audio)
+        self.assertEqual(state.length, 4.0)
+        self.assertEqual(
+            [(n.pitch, n.start_time, n.duration, n.velocity) for n in state.notes],
+            [(36, 0.25, 0.25, 100)],
+        )
+
+        audio_slot = track.clip_slots[1]
+        audio_slot.create_clip(4.0)
+        audio_slot.clip.is_audio_clip = True
+        audio_slot.clip.is_midi_clip = False
+        song.select_track(track, clip_slot_index=1)
+        state = backend.selected_clip_state()
+        self.assertEqual(state.kind, ClipKind.AUDIO)
+        self.assertTrue(state.has_clip)
+        self.assertFalse(state.is_midi)
+        self.assertTrue(state.is_audio)
+
+        song.select_track(track, clip_slot_index=2)
+        self.assertEqual(backend.selected_clip_state().kind, ClipKind.EMPTY)
+
+        song.view.highlighted_clip_slot = None
+        self.assertEqual(backend.selected_clip_state().kind, ClipKind.NONE)
+
+    def test_selected_clip_state_reads_only_first_sixteen_steps(self):
+        track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        slot = track.clip_slots[0]
+        slot.create_clip(8.0)
+        slot.clip.add_new_notes(
+            {
+                "notes": [
+                    {"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+                    {"pitch": 38, "start_time": 3.75, "duration": 0.25, "velocity": 100},
+                    {"pitch": 40, "start_time": 4.0, "duration": 0.25, "velocity": 100},
+                ]
+            }
+        )
+        backend = FakeLiveBackend(song)
+
+        state = backend.selected_clip_state()
+
+        self.assertEqual(state.length, 8.0)
+        self.assertEqual([n.pitch for n in state.notes], [36, 38])
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in backend.read_clip_notes(0.0, 4.0)],
+            [(36, 0.0), (38, 3.75)],
+        )
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in backend.read_clip_notes(0.5, 0.5)],
+            [],
+        )
+
+    def test_create_clip_creates_one_bar_midi_clip_and_fails_safely(self):
+        track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLiveBackend(song)
+
+        self.assertTrue(backend.create_clip(4.0))
+        self.assertTrue(track.clip_slots[0].has_clip)
+        self.assertEqual(track.clip_slots[0].clip.length, 4.0)
+        self.assertIsInstance(track.clip_slots[0].clip, object)
+
+        # An existing clip is left untouched by create_clip.
+        slot = track.clip_slots[0]
+        slot.clip.add_new_notes(
+            {"notes": [{"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}]}
+        )
+        self.assertTrue(backend.create_clip(4.0))
+        self.assertEqual(len(slot.clip.notes), 1)
+
+        song.view.highlighted_clip_slot = None
+        self.assertFalse(backend.create_clip(4.0))
+
+        song.select_track(track)
+        slot.delete_clip()
+
+        def boom(length):
+            raise RuntimeError("clip creation failed")
+
+        slot.create_clip = boom
+        self.assertFalse(backend.create_clip(4.0))
+        self.assertFalse(slot.has_clip)
+
+    def test_add_and_remove_clip_notes_match_pitch_and_start_time(self):
+        track = FakeTrack(name="Drums", devices=[make_drum_rack((36, 38))])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLiveBackend(song)
+        self.assertTrue(backend.create_clip(4.0))
+
+        self.assertTrue(
+            backend.add_clip_notes(
+                [ClipNote(pitch=36, start_time=0.5, duration=0.25, velocity=100)]
+            )
+        )
+        clip = track.clip_slots[0].clip
+        self.assertEqual(len(clip.notes), 1)
+        self.assertEqual(
+            (clip.notes[0].pitch, clip.notes[0].start_time, clip.notes[0].duration, clip.notes[0].velocity),
+            (36, 0.5, 0.25, 100),
+        )
+
+        # Another voice and another step at the same start stay untouched.
+        clip.add_new_notes(
+            {
+                "notes": [
+                    {"pitch": 38, "start_time": 0.5, "duration": 0.25, "velocity": 100},
+                    {"pitch": 36, "start_time": 0.75, "duration": 0.25, "velocity": 100},
+                ]
+            }
+        )
+        self.assertTrue(backend.remove_clip_notes(36, 0.5, 1e-3))
+        remaining = [(n.pitch, n.start_time) for n in clip.notes]
+        self.assertEqual(remaining, [(38, 0.5), (36, 0.75)])
+
+        # Matching allows a small epsilon around the step start.
+        clip.add_new_notes(
+            {"notes": [{"pitch": 36, "start_time": 0.7504, "duration": 0.25, "velocity": 100}]}
+        )
+        self.assertTrue(backend.remove_clip_notes(36, 0.75, 1e-3))
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip.notes],
+            [(38, 0.5)],
+        )
+
+        song.view.highlighted_clip_slot = None
+        self.assertFalse(
+            backend.add_clip_notes(
+                [ClipNote(pitch=36, start_time=0.0, duration=0.25, velocity=100)]
+            )
+        )
+        self.assertFalse(backend.remove_clip_notes(36, 0.5, 1e-3))
 
     def test_device_parameters_are_mutable(self):
         parameter = FakeDeviceParameter(name="Cutoff", value=0.5, min=0.0, max=1.0)
