@@ -1,6 +1,6 @@
 import unittest
 
-from F1Main.backend import ClipKind, ClipNote, TrackMode
+from F1Main.backend import ClipKind, ClipNote, ClipNoteUpdate, TrackMode
 from tests.fakes.live import (
     FakeDevice,
     FakeDeviceParameter,
@@ -335,6 +335,251 @@ class FakeLiveBackendTests(unittest.TestCase):
             )
         )
         self.assertFalse(backend.remove_clip_notes(36, 0.5, 1e-3))
+
+    def test_update_clip_notes_modifies_fields_preserving_note_identity(self):
+        track = FakeTrack(name="Drums", devices=[make_drum_rack((36, 38))])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLiveBackend(song)
+        self.assertTrue(backend.create_clip(4.0))
+        self.assertTrue(
+            backend.add_clip_notes(
+                [
+                    ClipNote(pitch=36, start_time=0.0, duration=0.25, velocity=100),
+                    ClipNote(pitch=38, start_time=0.0, duration=0.25, velocity=100),
+                    ClipNote(pitch=36, start_time=0.5, duration=0.25, velocity=100),
+                ]
+            )
+        )
+        clip = track.clip_slots[0].clip
+        original_ids = sorted(note.id for note in clip.notes)
+        state = backend.selected_clip_state()
+        target = next(
+            note
+            for note in state.notes
+            if note.pitch == 36 and note.start_time == 0.0
+        )
+        self.assertIsNotNone(target.note_id)
+
+        self.assertTrue(
+            backend.update_clip_notes(
+                [
+                    ClipNoteUpdate(
+                        note_id=target.note_id,
+                        original_pitch=target.pitch,
+                        original_start_time=target.start_time,
+                        pitch=38,
+                        start_time=0.025,
+                        duration=0.75,
+                        velocity=90,
+                    )
+                ],
+                1e-3,
+            )
+        )
+
+        updated = next(note for note in clip.notes if note.id == target.note_id)
+        self.assertEqual(
+            (updated.pitch, updated.start_time, updated.duration, updated.velocity),
+            (38, 0.025, 0.75, 90),
+        )
+        self.assertEqual(sorted(note.id for note in clip.notes), original_ids)
+        untouched = [
+            (note.pitch, note.start_time, note.duration, note.velocity)
+            for note in clip.notes
+            if note.id != target.note_id
+        ]
+        self.assertEqual(
+            untouched,
+            [(38, 0.0, 0.25, 100), (36, 0.5, 0.25, 100)],
+        )
+
+    def test_update_clip_notes_matches_by_pitch_and_start_without_note_id(self):
+        track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLiveBackend(song)
+        self.assertTrue(backend.create_clip(4.0))
+        self.assertTrue(
+            backend.add_clip_notes(
+                [
+                    ClipNote(pitch=36, start_time=0.0, duration=0.25, velocity=100),
+                    ClipNote(pitch=36, start_time=0.5, duration=0.25, velocity=100),
+                ]
+            )
+        )
+
+        self.assertTrue(
+            backend.update_clip_notes(
+                [
+                    ClipNoteUpdate(
+                        note_id=None,
+                        original_pitch=36,
+                        original_start_time=0.5,
+                        velocity=110,
+                    )
+                ],
+                1e-3,
+            )
+        )
+
+        clip = track.clip_slots[0].clip
+        self.assertEqual(
+            [(n.start_time, n.velocity) for n in clip.notes],
+            [(0.0, 100), (0.5, 110)],
+        )
+
+    def test_update_clip_notes_missing_target_or_non_midi_clip_fails(self):
+        track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLiveBackend(song)
+        self.assertFalse(
+            backend.update_clip_notes(
+                [
+                    ClipNoteUpdate(
+                        note_id=1,
+                        original_pitch=36,
+                        original_start_time=0.0,
+                        velocity=90,
+                    )
+                ],
+                1e-3,
+            )
+        )
+        self.assertTrue(backend.create_clip(4.0))
+        self.assertTrue(
+            backend.add_clip_notes(
+                [ClipNote(pitch=36, start_time=0.0, duration=0.25, velocity=100)]
+            )
+        )
+
+        self.assertFalse(
+            backend.update_clip_notes(
+                [
+                    ClipNoteUpdate(
+                        note_id=None,
+                        original_pitch=40,
+                        original_start_time=0.0,
+                        velocity=90,
+                    )
+                ],
+                1e-3,
+            )
+        )
+        self.assertEqual(track.clip_slots[0].clip.notes[0].velocity, 100)
+
+        song.view.highlighted_clip_slot = None
+        self.assertFalse(
+            backend.update_clip_notes(
+                [
+                    ClipNoteUpdate(
+                        note_id=None,
+                        original_pitch=36,
+                        original_start_time=0.0,
+                        velocity=90,
+                    )
+                ],
+                1e-3,
+            )
+        )
+
+    def test_update_clip_notes_falls_back_when_apply_note_modifications_fails(self):
+        track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLiveBackend(song)
+        self.assertTrue(backend.create_clip(4.0))
+        self.assertTrue(
+            backend.add_clip_notes(
+                [ClipNote(pitch=36, start_time=0.0, duration=0.25, velocity=100)]
+            )
+        )
+        clip = track.clip_slots[0].clip
+        target = backend.selected_clip_state().notes[0]
+
+        def fail(notes):
+            raise RuntimeError("apply failed")
+
+        clip.apply_note_modifications = fail
+        self.assertTrue(
+            backend.update_clip_notes(
+                [
+                    ClipNoteUpdate(
+                        note_id=target.note_id,
+                        original_pitch=36,
+                        original_start_time=0.0,
+                        duration=0.5,
+                        velocity=80,
+                    )
+                ],
+                1e-3,
+            )
+        )
+        self.assertEqual(len(clip.notes), 1)
+        self.assertEqual(
+            (
+                clip.notes[0].pitch,
+                clip.notes[0].start_time,
+                clip.notes[0].duration,
+                clip.notes[0].velocity,
+            ),
+            (36, 0.0, 0.5, 80),
+        )
+
+    def test_update_clip_notes_accepts_dict_notes_and_sends_note_id_dicts(self):
+        track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        clip = slot.clip
+        applied = []
+
+        def get_notes_extended(
+            from_time=0.0, from_pitch=0, time_span=None, pitch_span=128
+        ):
+            return [
+                {
+                    "note_id": 7,
+                    "pitch": 60,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 100,
+                    "mute": False,
+                    "probability": 1.0,
+                    "velocity_deviation": 0.0,
+                    "release_velocity": 64.0,
+                }
+            ]
+
+        def apply_note_modifications(notes):
+            applied.extend(notes)
+
+        clip.get_notes_extended = get_notes_extended
+        clip.apply_note_modifications = apply_note_modifications
+        backend = FakeLiveBackend(song)
+
+        self.assertTrue(
+            backend.update_clip_notes(
+                [
+                    ClipNoteUpdate(
+                        note_id=7,
+                        original_pitch=60,
+                        original_start_time=0.0,
+                        velocity=50,
+                    )
+                ],
+                1e-3,
+            )
+        )
+
+        self.assertEqual(len(applied), 1)
+        self.assertEqual(applied[0]["note_id"], 7)
+        self.assertEqual(applied[0]["pitch"], 60)
+        self.assertEqual(applied[0]["start_time"], 0.0)
+        self.assertEqual(applied[0]["duration"], 0.25)
+        self.assertEqual(applied[0]["velocity"], 50)
 
     def test_backend_exposes_scale_name_intervals_root_and_selected_device(self):
         device = FakeDevice(name="Drift")

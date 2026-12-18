@@ -2056,7 +2056,7 @@ class EncoderNavigationTests(unittest.TestCase):
         self.assertIsNone(controller.held_step_index)
         self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
 
-    def test_melodic_steps_held_step_blocks_encoder_cycling(self):
+    def test_melodic_steps_held_step_edits_velocity_instead_of_cycling(self):
         for picker_mode in ("notes", "chords"):
             with self.subTest(picker_mode=picker_mode):
                 song, track = _melodic_song(root_note=0)
@@ -2076,7 +2076,13 @@ class EncoderNavigationTests(unittest.TestCase):
                     controller.active_selection.notes, initial_notes
                 )
                 self.assertEqual(controller.active_selection.pad_index, 0)
-                self.assertIsNone(controller.display_value)
+                self.assertEqual(controller.display_value, 101)
+                self.assertTrue(
+                    all(
+                        note.velocity == 101
+                        for note in track.clip_slots[0].clip.notes
+                    )
+                )
 
                 controller.handle(PadRelease(index=1))
                 controller.handle(EncoderDelta(delta=1))

@@ -372,3 +372,54 @@ controls latched.
 
 Manual verification in Live of device parameters, banks, and pickup behaviour
 with the F1 hardware is still pending.
+
+## 7. Step parameter editing (SIZE and held-step encoder)
+
+**SIZE** (CC 17) cycles the armed step parameter; it works in Select and
+Steps modes and never rewrites existing steps. In Melodic modes (Notes and
+Chords) the order is:
+
+Velocity → Gate/Length → Pitch → Nudge
+
+Drum mode skips Pitch:
+
+Velocity → Gate/Length → Nudge
+
+The default armed parameter is Velocity. Each SIZE press flashes the parameter
+code on the display: `1` Velocity, `2` Gate/Length, `3` Pitch, `4` Nudge
+(Drum mode only yields `1`, `2`, `4`). Entering Drum mode while Pitch is armed
+falls back to Velocity.
+
+### Editing a held step
+
+Hold a step pad in Steps mode and turn the encoder to edit that held step's
+armed parameter. The held pad shows its cyan held-step colour while editing.
+
+- The edit target is the active selection's notes whose pitch is in the active
+  selection and whose start time falls in the held step's 1/16 cell
+  (`step_start - ε` to `step_start + 0.25 - ε` beat; ε = 0.001). Only those
+  notes change; notes at all other steps are untouched.
+- Pressing an OFF step toggles it ON and creates notes with the defaults below;
+  holding that pad and turning the encoder shapes the freshly placed step.
+- If no notes for the active selection exist at the held step (for example the
+  step was already ON, so pressing it toggled it OFF and removed its notes),
+  encoder turns are a safe no-op and the display does not change.
+- The display shows the armed parameter's current value on every encoder tick.
+  Missing bridge only affects audition; editing and display still work.
+
+Parameter semantics (one unit per encoder tick, boundaries clamped):
+
+| Parameter | Range / default | Edit and display |
+|---|---|---|
+| Velocity | 0–127, default 100 | All target notes get the raw MIDI velocity. Display shows the raw value (100–127 appear as `00`–`27` plus the top-left dot on the F1 hardware). |
+| Gate/Length | 1–16 steps, default 1 | Duration = steps × 0.25 beat. Display shows the number of steps `1`–`16`. The current step count is derived by rounding `duration / 0.25` and clamping to 1–16. |
+| Pitch | scale degrees; default offset 0 | Melodic modes only; unavailable/skipped in Drum. Moves the held step's note or all chord tones by one scale degree per tick, staying in Live's global scale. For chords every tone and the chord root are transposed diatonically; the scale-degree mapping is strictly increasing, so chord tones stay distinct and ascending (including seventh/inversion voicings). If any moved tone (or the root) would leave MIDI 0–127, the step is left unchanged. Display shows the resulting scale degree of the note (or chord root) `1`–`7`, or `1`–`N` for an N-note scale. |
+| Nudge | 0–99 (% of one step), default 0 | `start_time = step_start + (nudge / 100) × 0.25` beat; `0` is on grid and `99` delays by 99% of a step. Display shows `0`–`99`. The nudged note is still owned by its step cell, so its pad stays ON and pressing it again toggles it OFF normally. |
+
+New step notes always start with Velocity 100, Gate 1 step (0.25 beat),
+Nudge 0 (on grid), and Pitch offset 0 (the selection's own pitch(es)).
+Editing the armed parameter only affects the held step; changing the armed
+parameter with SIZE never alters existing notes.
+
+Manual verification in Live of SIZE cycling and held-step parameter editing
+with the F1 hardware is still pending.

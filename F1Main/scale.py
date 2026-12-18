@@ -68,6 +68,55 @@ class Scale:
     def degree_for_index(self, index: int) -> int:
         return index % len(self.intervals) + 1
 
+    def degree_for_pitch(self, pitch: int) -> int | None:
+        """Return the 1-based scale degree of ``pitch``, or None if not in scale."""
+        offset = (int(pitch) - self.root_note) % 12
+        try:
+            return self.intervals.index(offset) + 1
+        except ValueError:
+            return None
+
+    def transpose_pitch(self, pitch: int, delta: int) -> int | None:
+        """Move a scale pitch by ``delta`` scale degrees, staying in scale.
+
+        Returns ``None`` when ``pitch`` is not in the scale or the moved pitch
+        would fall outside MIDI 0..127. The mapping is strictly increasing, so
+        transposing a distinct ascending chord keeps every tone in scale,
+        distinct and ascending.
+        """
+        pitch = int(pitch)
+        offset = (pitch - self.root_note) % 12
+        try:
+            degree_index = self.intervals.index(offset)
+        except ValueError:
+            return None
+        length = len(self.intervals)
+        octave_index = (pitch - self.root_note - offset) // 12
+        absolute_index = octave_index * length + degree_index + int(delta)
+        result = (
+            self.root_note
+            + 12 * (absolute_index // length)
+            + self.intervals[absolute_index % length]
+        )
+        if not MIDI_MIN_NOTE <= result <= MIDI_MAX_NOTE:
+            return None
+        return result
+
+    def transpose_pitches(
+        self, pitches, delta: int
+    ) -> tuple[int, ...] | None:
+        """Transpose all pitches by scale degrees, rejecting collisions/out-of-range."""
+        source = [int(pitch) for pitch in pitches]
+        transposed = []
+        for pitch in source:
+            result = self.transpose_pitch(pitch, delta)
+            if result is None:
+                return None
+            transposed.append(result)
+        if len(set(transposed)) != len(set(source)):
+            return None
+        return tuple(transposed)
+
     def chord_notes(
         self, degree_index: int, octave: int, degree_offsets=CHORD_TRIAD_OFFSETS
     ) -> tuple[int, ...]:

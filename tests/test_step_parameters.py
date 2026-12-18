@@ -1,0 +1,791 @@
+import unittest
+
+from F1Main import control_map
+from F1Main.backend import STEP_BEATS, TrackMode
+from F1Main.controller import (
+    MISSING_BRIDGE_MESSAGE,
+    STEP_EDIT_FAILED_MESSAGE,
+    SequencerController,
+)
+from F1Main.events import ButtonPress, EncoderDelta, PadPress, PadRelease
+from F1Main.feedback import PadColour
+from F1Main.midi_translation import translate_cc
+from tests.fakes.live import (
+    FakeDevice,
+    FakeLiveBackend,
+    FakeSong,
+    FakeTrack,
+    make_drum_rack,
+)
+from tests.fakes.surface import FakeNoteBridge, FakeSurfaceOutput
+
+
+def build_controller(song=None, bridge=None):
+    if song is None:
+        song = FakeSong()
+    backend = FakeLiveBackend(song)
+    surface = FakeSurfaceOutput()
+    logs = []
+    controller = SequencerController(
+        backend=backend,
+        bridge=bridge,
+        surface=surface,
+        log_message=logs.append,
+    )
+    return controller, surface, logs, backend
+
+
+def drum_song(populated=(36, 38)):
+    track = FakeTrack(name="Drums", devices=[make_drum_rack(populated)])
+    song = FakeSong(tracks=[track])
+    song.select_track(track)
+    return song, track
+
+
+def melodic_song(root_note=0, scale_intervals=None):
+    track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
+    song = FakeSong(
+        tracks=[track], root_note=root_note, scale_intervals=scale_intervals
+    )
+    song.select_track(track)
+    return song, track
+
+
+def enter_steps(controller):
+    controller.handle(ButtonPress(name="BROWSE"))
+
+
+def press_size(controller, times):
+    for _ in range(times):
+        controller.handle(ButtonPress(name="SIZE"))
+
+
+def seed_notes(track, specs):
+    slot = track.clip_slots[0]
+    if not slot.has_clip:
+        slot.create_clip(4.0)
+    slot.clip.add_new_notes({"notes": specs})
+    return slot.clip
+
+
+def clip_notes(track):
+    slot = track.clip_slots[0]
+    if not slot.has_clip:
+        return []
+    return list(slot.clip.notes)
+
+
+def notes_at_step(track, step_index):
+    start = step_index * STEP_BEATS
+    return [
+        note
+        for note in clip_notes(track)
+        if start - 1e-3 <= note.start_time < start + STEP_BEATS - 1e-3
+    ]
+
+
+DRUM_ARMED_PRESSES = {"velocity": 0, "gate": 1, "nudge": 2}
+MELODIC_ARMED_PRESSES = {"velocity": 0, "gate": 1, "pitch": 2, "nudge": 3}
+
+
+def setup_mode(mode):
+    if mode == "drum":
+        song, track = drum_song(populated=(36, 38))
+        return song, track, False
+    song, track = melodic_song(root_note=0)
+    return song, track, mode == "chords"
+
+
+def prepare_picker(controller, chords):
+    if chords:
+        controller.handle(ButtonPress(name="TYPE"))
+
+
+class SizeParameterCycleTests(unittest.TestCase):
+    def test_melodic_notes_size_cycles_velocity_gate_pitch_nudge_with_codes(self):
+        song, track = melodic_song()
+        controller, surface, logs, backend = build_controller(song=song)
+
+        codes = []
+        for _ in range(4):
+            controller.handle(ButtonPress(name="SIZE"))
+            codes.append(controller.display_value)
+
+        self.assertEqual(codes, [2, 3, 4, 1])
+        self.assertEqual(surface.displays, [2, 3, 4, 1])
+
+    def test_melodic_chords_size_cycles_same_order(self):
+        song, track = melodic_song()
+        controller, surface, logs, backend = build_controller(song=song)
+        controller.handle(ButtonPress(name="TYPE"))
+
+        codes = []
+        for _ in range(4):
+            controller.handle(ButtonPress(name="SIZE"))
+            codes.append(controller.display_value)
+
+        self.assertEqual(codes, [2, 3, 4, 1])
+
+    def test_drum_size_cycles_velocity_gate_nudge_skipping_pitch(self):
+        song, track = drum_song()
+        controller, surface, logs, backend = build_controller(song=song)
+
+        codes = []
+        for _ in range(3):
+            controller.handle(ButtonPress(name="SIZE"))
+            codes.append(controller.display_value)
+
+        self.assertEqual(codes, [2, 4, 1])
+        self.assertEqual(surface.displays, [2, 4, 1])
+
+    def test_changing_armed_parameter_never_rewrites_existing_steps(self):
+        for mode in ("drum", "melodic_notes", "chords"):
+            with self.subTest(mode=mode):
+                song, track, chords = setup_mode(mode)
+                seed_notes(
+                    track,
+                    [
+                        {
+                            "pitch": 61,
+                            "start_time": 0.25,
+                            "duration": 0.5,
+                            "velocity": 90,
+                        }
+                    ],
+                )
+                controller, surface, logs, backend = build_controller(song=song)
+                prepare_picker(controller, chords)
+                enter_steps(controller)
+                before = [
+                    (n.pitch, n.start_time, n.duration, n.velocity)
+                    for n in clip_notes(track)
+                ]
+
+                press_size(controller, 5)
+
+                after = [
+                    (n.pitch, n.start_time, n.duration, n.velocity)
+                    for n in clip_notes(track)
+                ]
+                self.assertEqual(after, before)
+
+
+class StepEditingDefaultsTests(unittest.TestCase):
+    def test_new_step_notes_default_to_velocity_100_gate_1_and_nudge_0(self):
+        expected_pitches = {
+            "drum": [36],
+            "melodic_notes": [60],
+            "chords": [60, 64, 67],
+        }
+        for mode in ("drum", "melodic_notes", "chords"):
+            with self.subTest(mode=mode):
+                song, track, chords = setup_mode(mode)
+                bridge = FakeNoteBridge()
+                controller, surface, logs, backend = build_controller(
+                    song=song, bridge=bridge
+                )
+                prepare_picker(controller, chords)
+                enter_steps(controller)
+
+                controller.handle(PadPress(index=2))
+
+                notes = notes_at_step(track, 2)
+                self.assertEqual(
+                    [n.pitch for n in notes], expected_pitches[mode]
+                )
+                for note in notes:
+                    self.assertEqual(note.start_time, 0.5)
+                    self.assertEqual(note.duration, 0.25)
+                    self.assertEqual(note.velocity, 100)
+
+    def test_default_armed_parameter_is_velocity_for_all_modes(self):
+        for mode in ("drum", "melodic_notes", "chords"):
+            with self.subTest(mode=mode):
+                song, track, chords = setup_mode(mode)
+                bridge = FakeNoteBridge()
+                controller, surface, logs, backend = build_controller(
+                    song=song, bridge=bridge
+                )
+                prepare_picker(controller, chords)
+                enter_steps(controller)
+
+                controller.handle(PadPress(index=1))
+                controller.handle(EncoderDelta(delta=1))
+
+                notes = notes_at_step(track, 1)
+                self.assertTrue(notes)
+                self.assertTrue(all(note.velocity == 101 for note in notes))
+                self.assertEqual(controller.display_value, 101)
+
+
+class VelocityParameterTests(unittest.TestCase):
+    def test_drum_velocity_edits_held_step_and_clamps_0_to_127(self):
+        song, track = drum_song()
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=1))
+
+        self.assertEqual(notes_at_step(track, 0)[0].velocity, 101)
+        self.assertEqual(controller.display_value, 101)
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+
+        controller.handle(EncoderDelta(delta=100))
+        self.assertEqual(notes_at_step(track, 0)[0].velocity, 127)
+        self.assertEqual(controller.display_value, 127)
+
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(notes_at_step(track, 0)[0].velocity, 127)
+        self.assertEqual(controller.display_value, 127)
+
+        controller.handle(EncoderDelta(delta=-200))
+        self.assertEqual(notes_at_step(track, 0)[0].velocity, 0)
+        self.assertEqual(controller.display_value, 0)
+
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(notes_at_step(track, 0)[0].velocity, 0)
+        self.assertEqual(controller.display_value, 0)
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+
+    def test_melodic_notes_velocity_edits_only_held_step(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": 0.25,
+                    "duration": 0.25,
+                    "velocity": 80,
+                }
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=-5))
+
+        stepped = notes_at_step(track, 0)
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in stepped], [(60, 95)]
+        )
+        self.assertEqual(controller.display_value, 95)
+        other = notes_at_step(track, 1)
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in other], [(60, 80)]
+        )
+
+    def test_chords_velocity_updates_all_tones_and_leaves_other_steps(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": 0.25,
+                    "duration": 0.25,
+                    "velocity": 80,
+                }
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="TYPE"))
+        enter_steps(controller)
+
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=5))
+
+        stepped = notes_at_step(track, 0)
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in stepped],
+            [(60, 105), (64, 105), (67, 105)],
+        )
+        self.assertEqual(controller.display_value, 105)
+        other = notes_at_step(track, 1)
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in other], [(60, 80)]
+        )
+
+
+class GateParameterTests(unittest.TestCase):
+    def test_gate_edits_duration_in_steps_across_modes_and_leaves_other_steps(self):
+        other_pitches = {
+            "drum": 38,
+            "melodic_notes": 61,
+            "chords": 61,
+        }
+        for mode in ("drum", "melodic_notes", "chords"):
+            with self.subTest(mode=mode):
+                song, track, chords = setup_mode(mode)
+                seed_notes(
+                    track,
+                    [
+                        {
+                            "pitch": other_pitches[mode],
+                            "start_time": 0.0,
+                            "duration": 0.5,
+                            "velocity": 90,
+                        }
+                    ],
+                )
+                bridge = FakeNoteBridge()
+                controller, surface, logs, backend = build_controller(
+                    song=song, bridge=bridge
+                )
+                prepare_picker(controller, chords)
+                enter_steps(controller)
+                press_size(
+                    controller, MELODIC_ARMED_PRESSES["gate"]
+                    if mode != "drum"
+                    else DRUM_ARMED_PRESSES["gate"]
+                )
+                self.assertEqual(controller.display_value, 2)
+
+                controller.handle(PadPress(index=2))
+                controller.handle(EncoderDelta(delta=3))
+
+                stepped = notes_at_step(track, 2)
+                self.assertTrue(stepped)
+                self.assertTrue(
+                    all(note.duration == 1.0 for note in stepped)
+                )
+                self.assertEqual(controller.display_value, 4)
+                self.assertEqual(surface.displays[-1], 4)
+                other = notes_at_step(track, 0)
+                self.assertEqual(
+                    [
+                        (n.pitch, n.start_time, n.duration, n.velocity)
+                        for n in other
+                    ],
+                    [(other_pitches[mode], 0.0, 0.5, 90)],
+                )
+
+    def test_gate_clamps_to_1_and_16_steps(self):
+        song, track = drum_song()
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, 1)  # Gate
+        self.assertEqual(controller.display_value, 2)
+
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=20))
+
+        self.assertEqual(notes_at_step(track, 0)[0].duration, 4.0)
+        self.assertEqual(controller.display_value, 16)
+
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(notes_at_step(track, 0)[0].duration, 4.0)
+        self.assertEqual(controller.display_value, 16)
+
+        controller.handle(EncoderDelta(delta=-30))
+        self.assertEqual(notes_at_step(track, 0)[0].duration, 0.25)
+        self.assertEqual(controller.display_value, 1)
+
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(notes_at_step(track, 0)[0].duration, 0.25)
+        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(surface.displays, [2, 16, 16, 1, 1])
+
+
+class PitchParameterTests(unittest.TestCase):
+    def test_melodic_notes_pitch_transposes_by_scale_degrees_and_displays_result(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": 0.25,
+                    "duration": 0.25,
+                    "velocity": 70,
+                }
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["pitch"])
+        self.assertEqual(controller.display_value, 3)
+
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(
+            [n.pitch for n in notes_at_step(track, 0)], [62]
+        )
+        self.assertEqual(controller.display_value, 2)
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(
+            [n.pitch for n in notes_at_step(track, 0)], [64]
+        )
+        self.assertEqual(controller.display_value, 3)
+
+        controller.handle(EncoderDelta(delta=-2))
+        self.assertEqual(
+            [n.pitch for n in notes_at_step(track, 0)], [60]
+        )
+        self.assertEqual(controller.display_value, 1)
+
+        controller.handle(EncoderDelta(delta=3))
+        self.assertEqual(
+            [n.pitch for n in notes_at_step(track, 0)], [65]
+        )
+        self.assertEqual(controller.display_value, 4)
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+
+        other = notes_at_step(track, 1)
+        self.assertEqual(
+            [(n.pitch, n.start_time, n.duration, n.velocity) for n in other],
+            [(60, 0.25, 0.25, 70)],
+        )
+
+    def test_melodic_notes_pitch_follows_minor_and_pentatonic_degrees(self):
+        cases = [
+            (
+                "c_minor",
+                [0, 2, 3, 5, 7, 8, 10],
+                [(2, 63, 3), (1, 65, 4)],
+            ),
+            (
+                "c_pentatonic",
+                [0, 2, 4, 7, 9],
+                [(4, 69, 5), (1, 72, 1)],
+            ),
+        ]
+        for name, intervals, steps in cases:
+            with self.subTest(scale=name):
+                song, track = melodic_song(root_note=0, scale_intervals=intervals)
+                bridge = FakeNoteBridge()
+                controller, surface, logs, backend = build_controller(
+                    song=song, bridge=bridge
+                )
+                enter_steps(controller)
+                press_size(controller, MELODIC_ARMED_PRESSES["pitch"])
+                controller.handle(PadPress(index=0))
+
+                for delta, expected_pitch, expected_degree in steps:
+                    controller.handle(EncoderDelta(delta=delta))
+                    self.assertEqual(
+                        [n.pitch for n in notes_at_step(track, 0)],
+                        [expected_pitch],
+                    )
+                    self.assertEqual(controller.display_value, expected_degree)
+                    self.assertIn(
+                        (expected_pitch - 0) % 12, intervals
+                    )
+
+    def test_chords_pitch_transposes_diatonically_in_scale_across_scales(self):
+        cases = [
+            ("c_major", 0, [0, 2, 4, 5, 7, 9, 11], (60, 64, 67), (62, 65, 69)),
+            ("d_major", 2, [0, 2, 4, 5, 7, 9, 11], (62, 66, 69), (64, 67, 71)),
+            ("c_minor", 0, [0, 2, 3, 5, 7, 8, 10], (60, 63, 67), (62, 65, 68)),
+            ("c_pentatonic", 0, [0, 2, 4, 7, 9], (60, 64, 69), (62, 67, 72)),
+        ]
+        for name, root_note, intervals, initial, expected in cases:
+            with self.subTest(scale=name):
+                song, track = melodic_song(
+                    root_note=root_note, scale_intervals=intervals
+                )
+                seed_notes(
+                    track,
+                    [
+                        {
+                            "pitch": 61,
+                            "start_time": 0.25,
+                            "duration": 0.25,
+                            "velocity": 60,
+                        }
+                    ],
+                )
+                bridge = FakeNoteBridge()
+                controller, surface, logs, backend = build_controller(
+                    song=song, bridge=bridge
+                )
+                controller.handle(ButtonPress(name="TYPE"))
+                self.assertEqual(
+                    controller.active_selection.notes, initial
+                )
+                enter_steps(controller)
+                press_size(controller, MELODIC_ARMED_PRESSES["pitch"])
+                controller.handle(PadPress(index=0))
+                controller.handle(EncoderDelta(delta=1))
+
+                stepped = notes_at_step(track, 0)
+                pitches = tuple(n.pitch for n in stepped)
+                self.assertEqual(pitches, expected)
+                self.assertEqual(list(pitches), sorted(set(pitches)))
+                for pitch in pitches:
+                    self.assertIn((pitch - root_note) % 12, intervals)
+                self.assertEqual(controller.display_value, 2)
+                self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+                other = notes_at_step(track, 1)
+                self.assertEqual(
+                    [(n.pitch, n.velocity) for n in other], [(61, 60)]
+                )
+
+    def test_chord_with_seventh_and_inversion_transposes_ascending_distinct(self):
+        song, track = melodic_song(root_note=0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonPress(name="S1"))
+        controller.handle(ButtonPress(name="S2"))
+        self.assertEqual(controller.active_selection.notes, (64, 67, 71, 72))
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["pitch"])
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=1))
+
+        pitches = tuple(n.pitch for n in notes_at_step(track, 0))
+        self.assertEqual(pitches, (65, 69, 72, 74))
+        self.assertEqual(list(pitches), sorted(set(pitches)))
+        self.assertEqual(controller.display_value, 2)
+
+    def test_pitch_clamps_to_midi_range_boundary(self):
+        song, track = melodic_song(root_note=0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        for _ in range(3):
+            controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.display_value, 6)
+        controller.handle(PadPress(index=15))
+        controller.handle(PadRelease(index=15))
+        self.assertEqual(controller.active_selection.notes, (122,))
+
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["pitch"])
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=4))
+        self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [122])
+        self.assertEqual(controller.display_value, 2)
+
+        controller.handle(EncoderDelta(delta=3))
+        self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [127])
+        self.assertEqual(controller.display_value, 5)
+
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [127])
+        self.assertEqual(controller.display_value, 5)
+
+
+class NudgeParameterTests(unittest.TestCase):
+    def test_nudge_offsets_start_across_modes_and_step_remains_on_after_release(self):
+        other_pitches = {
+            "drum": 38,
+            "melodic_notes": 61,
+            "chords": 61,
+        }
+        for mode in ("drum", "melodic_notes", "chords"):
+            with self.subTest(mode=mode):
+                song, track, chords = setup_mode(mode)
+                seed_notes(
+                    track,
+                    [
+                        {
+                            "pitch": other_pitches[mode],
+                            "start_time": 0.0,
+                            "duration": 0.25,
+                            "velocity": 80,
+                        }
+                    ],
+                )
+                bridge = FakeNoteBridge()
+                controller, surface, logs, backend = build_controller(
+                    song=song, bridge=bridge
+                )
+                prepare_picker(controller, chords)
+                enter_steps(controller)
+                press_size(
+                    controller,
+                    MELODIC_ARMED_PRESSES["nudge"]
+                    if mode != "drum"
+                    else DRUM_ARMED_PRESSES["nudge"],
+                )
+                self.assertEqual(controller.display_value, 4)
+
+                controller.handle(PadPress(index=2))
+                self.assertTrue(
+                    all(note.start_time == 0.5 for note in notes_at_step(track, 2))
+                )
+                controller.handle(EncoderDelta(delta=10))
+
+                stepped = notes_at_step(track, 2)
+                self.assertTrue(stepped)
+                for note in stepped:
+                    self.assertAlmostEqual(note.start_time, 0.525)
+                self.assertEqual(controller.display_value, 10)
+                self.assertEqual(controller.pad_colour(2), PadColour.CYAN)
+
+                controller.handle(PadRelease(index=2))
+                self.assertEqual(controller.pad_colour(2), PadColour.BRIGHT_GREEN)
+
+                controller.handle(PadPress(index=2))
+                controller.handle(PadRelease(index=2))
+                self.assertEqual(
+                    [(n.pitch, n.start_time) for n in clip_notes(track)],
+                    [(other_pitches[mode], 0.0)],
+                )
+
+    def test_nudge_clamps_0_to_99_and_leaves_other_step_unchanged(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 55,
+                }
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["nudge"])
+        self.assertEqual(controller.display_value, 4)
+
+        controller.handle(PadPress(index=1))
+        controller.handle(EncoderDelta(delta=150))
+        self.assertEqual(controller.display_value, 99)
+        self.assertAlmostEqual(notes_at_step(track, 1)[0].start_time, 0.4975)
+        self.assertEqual(
+            [(n.pitch, n.start_time, n.velocity) for n in notes_at_step(track, 0)],
+            [(60, 0.0, 55)],
+        )
+
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.display_value, 99)
+        self.assertAlmostEqual(notes_at_step(track, 1)[0].start_time, 0.4975)
+
+        controller.handle(EncoderDelta(delta=-200))
+        self.assertEqual(controller.display_value, 0)
+        self.assertEqual(notes_at_step(track, 1)[0].start_time, 0.25)
+
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.display_value, 0)
+        self.assertEqual(notes_at_step(track, 1)[0].start_time, 0.25)
+        self.assertEqual(surface.displays, [2, 3, 4, 99, 99, 0, 0])
+        self.assertEqual(
+            [(n.pitch, n.start_time, n.velocity) for n in notes_at_step(track, 0)],
+            [(60, 0.0, 55)],
+        )
+
+
+class StepEditingSafetyTests(unittest.TestCase):
+    def test_missing_step_notes_is_safe_no_op_for_every_parameter_and_mode(self):
+        cases = [
+            ("drum", drum_song, False, [36], (0, 1, 2)),
+            ("melodic_notes", lambda: melodic_song(root_note=0), False, [60], (0, 1, 2, 3)),
+            ("chords", lambda: melodic_song(root_note=0), True, [60, 64, 67], (0, 1, 2, 3)),
+        ]
+        for mode, builder, chords, pitches, press_counts in cases:
+            for presses in press_counts:
+                with self.subTest(mode=mode, size_presses=presses):
+                    song, track = builder()
+                    seed_notes(
+                        track,
+                        [
+                            {
+                                "pitch": pitch,
+                                "start_time": 0.0,
+                                "duration": 0.25,
+                                "velocity": 100,
+                            }
+                            for pitch in pitches
+                        ],
+                    )
+                    bridge = FakeNoteBridge()
+                    controller, surface, logs, backend = build_controller(
+                        song=song, bridge=bridge
+                    )
+                    prepare_picker(controller, chords)
+                    enter_steps(controller)
+                    press_size(controller, presses)
+                    display_before_toggle = controller.display_value
+
+                    # Pressing the ON step toggles it OFF, leaving no notes to edit.
+                    controller.handle(PadPress(index=0))
+                    self.assertEqual(clip_notes(track), [])
+                    display_before_turn = controller.display_value
+                    controller.handle(EncoderDelta(delta=3))
+
+                    self.assertEqual(clip_notes(track), [])
+                    self.assertEqual(
+                        controller.display_value, display_before_turn
+                    )
+                    self.assertEqual(controller.held_step_index, 0)
+                    self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+
+                    controller.handle(PadRelease(index=0))
+                    self.assertIsNone(controller.held_step_index)
+
+    def test_held_step_editing_with_missing_bridge_still_edits_clip_and_displays(self):
+        song, track = drum_song()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=None
+        )
+        enter_steps(controller)
+
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=5))
+
+        self.assertEqual(notes_at_step(track, 0)[0].velocity, 105)
+        self.assertEqual(controller.display_value, 105)
+        self.assertIn(MISSING_BRIDGE_MESSAGE, logs)
+        self.assertIn(MISSING_BRIDGE_MESSAGE, surface.status_messages)
+
+    def test_size_button_cc_translates_to_size_button_press(self):
+        self.assertEqual(
+            translate_cc(control_map.SIZE_CC, 127), ButtonPress(name="SIZE")
+        )
+
+    def test_held_step_update_failure_logs_and_keeps_notes(self):
+        song, track = drum_song()
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        controller.handle(PadPress(index=0))
+
+        def fail(updates, tolerance):
+            raise RuntimeError("update failed")
+
+        backend.update_clip_notes = fail
+        controller.handle(EncoderDelta(delta=1))
+
+        self.assertEqual(notes_at_step(track, 0)[0].velocity, 100)
+        self.assertEqual(controller.display_value, 100)
+        self.assertIn(STEP_EDIT_FAILED_MESSAGE, logs)
+        self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
+
+
+if __name__ == "__main__":
+    unittest.main()
