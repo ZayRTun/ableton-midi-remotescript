@@ -285,6 +285,32 @@ class F1MainShellTests(unittest.TestCase):
             (0xBC, control_map.BROWSE_CC, 0), self.main_c_instance.sent_midi
         )
 
+    def test_size_cc_arms_parameter_and_encoder_edits_held_step(self):
+        slot = self.drum_track.clip_slots[0]
+        slot.create_clip(4.0)
+        main, bridge = self._create_with_bridge()
+
+        find_control(main, control_map.BROWSE_CC).receive_value(127)
+        pad_1 = find_control(main, 20)
+        pad_1.receive_value(127)
+        find_control(main, control_map.SIZE_CC).receive_value(127)
+        find_control(main, control_map.ENCODER_TURN_CC).receive_value(2)
+
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in slot.clip.notes
+            ],
+            [(36, 0.0, 0.75, 100)],
+        )
+        display_messages = [
+            value
+            for status, cc, value in self.main_c_instance.sent_midi
+            if status == (0xB0 | control_map.MIDI_CHANNEL)
+            and cc == control_map.DISPLAY_CC
+        ]
+        self.assertEqual(display_messages[-2:], [2, 3])
+
     def test_selected_scene_change_refreshes_steps_grid(self):
         slot_a = self.drum_track.clip_slots[0]
         slot_a.create_clip(4.0)

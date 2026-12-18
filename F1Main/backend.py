@@ -35,6 +35,24 @@ class ClipNote:
 
 
 @dataclass(frozen=True)
+class ClipNoteUpdate:
+    """Identify an existing clip note and the fields to rewrite.
+
+    ``note_id`` matches by stable identity when present; otherwise the note is
+    matched by ``original_pitch`` and ``original_start_time`` within tolerance.
+    Fields left as ``None`` keep their current values.
+    """
+
+    note_id: int | None
+    original_pitch: int
+    original_start_time: float
+    pitch: int | None = None
+    start_time: float | None = None
+    duration: float | None = None
+    velocity: int | None = None
+
+
+@dataclass(frozen=True)
 class SelectedClipState:
     kind: ClipKind
     length: float = 0.0
@@ -114,6 +132,10 @@ class LiveBackend(Protocol):
         self, pitch: int, start_time: float, tolerance: float
     ) -> bool: ...
 
+    def update_clip_notes(
+        self, updates: Sequence[ClipNoteUpdate], tolerance: float
+    ) -> bool: ...
+
 
 def _is_drum_rack_device(device) -> bool:
     return bool(
@@ -149,6 +171,72 @@ def _note_id(note):
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _note_target_values(raw, update: ClipNoteUpdate):
+    pitch = (
+        update.pitch
+        if update.pitch is not None
+        else _note_attribute(raw, "pitch", 0)
+    )
+    start_time = (
+        update.start_time
+        if update.start_time is not None
+        else _note_attribute(raw, "start_time", 0.0)
+    )
+    duration = (
+        update.duration
+        if update.duration is not None
+        else _note_attribute(raw, "duration", 0.0)
+    )
+    velocity = (
+        update.velocity
+        if update.velocity is not None
+        else _note_attribute(raw, "velocity", 100)
+    )
+    return int(pitch), float(start_time), float(duration), int(velocity)
+
+
+def _match_raw_note(
+    raw_notes, update: ClipNoteUpdate, tolerance: float, consumed
+):
+    if update.note_id is not None:
+        for index, raw in enumerate(raw_notes):
+            if index in consumed:
+                continue
+            if _note_id(raw) == update.note_id:
+                return index
+    for index, raw in enumerate(raw_notes):
+        if index in consumed:
+            continue
+        pitch = _note_attribute(raw, "pitch")
+        start_time = _note_attribute(raw, "start_time")
+        if pitch is None or start_time is None:
+            continue
+        if (
+            int(pitch) == int(update.original_pitch)
+            and abs(float(start_time) - float(update.original_start_time))
+            <= tolerance + 1e-9
+        ):
+            return index
+    return None
+
+
+def _modified_raw_note(raw, update: ClipNoteUpdate) -> dict:
+    pitch, start_time, duration, velocity = _note_target_values(raw, update)
+    return {
+        "note_id": _note_id(raw),
+        "pitch": pitch,
+        "start_time": start_time,
+        "duration": duration,
+        "velocity": velocity,
+        "mute": bool(_note_attribute(raw, "mute", False)),
+        "probability": float(_note_attribute(raw, "probability", 1.0)),
+        "velocity_deviation": float(
+            _note_attribute(raw, "velocity_deviation", 0.0)
+        ),
+        "release_velocity": float(_note_attribute(raw, "release_velocity", 64.0)),
+    }
 
 
 def _clip_length(clip) -> float:
@@ -345,7 +433,9 @@ class LomLiveBackend:
             return None
         return getattr(slot, "clip", None)
 
-    def _read_notes_from_clip(self, clip, from_time: float, time_span: float):
+    def _read_raw_notes_from_clip(
+        self, clip, from_time: float, time_span: float
+    ):
         get_notes = getattr(clip, "get_notes_extended", None)
         if get_notes is None:
             return None
@@ -363,8 +453,17 @@ class LomLiveBackend:
                 )
             except Exception:
                 return None
+        try:
+            return list(raw_notes or ())
+        except Exception:
+            return None
+
+    def _read_notes_from_clip(self, clip, from_time: float, time_span: float):
+        raw_notes = self._read_raw_notes_from_clip(clip, from_time, time_span)
+        if raw_notes is None:
+            return None
         notes = []
-        for raw in raw_notes or ():
+        for raw in raw_notes:
             pitch = _note_attribute(raw, "pitch")
             start_time = _note_attribute(raw, "start_time")
             if pitch is None or start_time is None:
@@ -490,6 +589,79 @@ class LomLiveBackend:
         except Exception:
             return False
         return False
+
+    def update_clip_notes(
+        self, updates: Sequence[ClipNoteUpdate], tolerance: float
+    ) -> bool:
+        clip = self._selected_clip()
+        if clip is None or not _clip_is_midi(clip):
+            return False
+        updates = list(updates)
+        if not updates:
+            return True
+        tolerance = max(float(tolerance), 0.0)
+        earliest = min(update.original_start_time for update in updates)
+        latest = max(update.original_start_time for update in updates)
+        lo = max(0.0, earliest - tolerance)
+        span = max(latest + tolerance - lo, 0.0) + 1e-9
+        raw_notes = self._read_raw_notes_from_clip(clip, lo, span)
+        if raw_notes is None:
+            return False
+        matched = []
+        consumed = set()
+        for update in updates:
+            index = _match_raw_note(raw_notes, update, tolerance, consumed)
+            if index is None:
+                return False
+            consumed.add(index)
+            matched.append((raw_notes[index], update))
+        modifications = [
+            _modified_raw_note(raw, update) for raw, update in matched
+        ]
+        apply = getattr(clip, "apply_note_modifications", None)
+        has_ids = all(_note_id(raw) is not None for raw, _ in matched)
+        if apply is not None and has_ids:
+            try:
+                apply(modifications)
+                return True
+            except Exception:
+                pass
+        return self._fallback_update_notes(clip, matched, tolerance)
+
+    def _fallback_update_notes(self, clip, matched, tolerance: float) -> bool:
+        old_ids = [_note_id(raw) for raw, _ in matched]
+        remove_by_id = getattr(clip, "remove_notes_by_id", None)
+        try:
+            if remove_by_id is not None and all(
+                note_id is not None for note_id in old_ids
+            ):
+                remove_by_id(old_ids)
+            else:
+                for raw, _ in matched:
+                    pitch = _note_attribute(raw, "pitch")
+                    start = _note_attribute(raw, "start_time")
+                    if pitch is None or start is None:
+                        return False
+                    if not self.remove_clip_notes(
+                        int(pitch), float(start), tolerance
+                    ):
+                        return False
+        except Exception:
+            return False
+        new_notes = []
+        for raw, update in matched:
+            pitch, start_time, duration, velocity = _note_target_values(
+                raw, update
+            )
+            new_notes.append(
+                ClipNote(
+                    pitch=pitch,
+                    start_time=start_time,
+                    duration=duration,
+                    velocity=velocity,
+                )
+            )
+        return self.add_clip_notes(new_notes)
 
     def clip_pitches(self) -> frozenset[int]:
         clip = self._selected_clip()

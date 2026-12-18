@@ -39,6 +39,18 @@ class FakeNote:
         return self.id
 
 
+def _note_spec_value(spec, name, default=None):
+    if isinstance(spec, dict):
+        value = spec.get(name)
+        if value is None and name == "note_id":
+            value = spec.get("id")
+    else:
+        value = getattr(spec, name, None)
+        if value is None and name == "note_id":
+            value = getattr(spec, "id", None)
+    return default if value is None else value
+
+
 class FakeClip:
     def __init__(self, length=4.0):
         self.length = float(length)
@@ -54,25 +66,27 @@ class FakeClip:
             self.notes.append(self._note_from_spec(spec))
         self.notes.sort(key=lambda note: (note.start_time, note.pitch))
 
-    def _note_from_spec(self, spec):
-        if isinstance(spec, dict):
-            getter = spec.get
-        else:
-            def getter(name, default=None):
-                return getattr(spec, name, default)
-
+    def _note_from_spec(self, spec, note_id=None):
+        assigned_id = self._next_note_id if note_id is None else int(note_id)
         note = FakeNote(
-            pitch=int(getter("pitch")),
-            start_time=float(getter("start_time")),
-            duration=float(getter("duration")),
-            velocity=int(getter("velocity", 100)),
-            mute=bool(getter("mute", False)),
-            probability=float(getter("probability", 1.0)),
-            velocity_deviation=float(getter("velocity_deviation", 0.0)),
-            release_velocity=float(getter("release_velocity", 64.0)),
-            id=self._next_note_id,
+            pitch=int(_note_spec_value(spec, "pitch")),
+            start_time=float(_note_spec_value(spec, "start_time")),
+            duration=float(_note_spec_value(spec, "duration")),
+            velocity=int(_note_spec_value(spec, "velocity", 100)),
+            mute=bool(_note_spec_value(spec, "mute", False)),
+            probability=float(_note_spec_value(spec, "probability", 1.0)),
+            velocity_deviation=float(
+                _note_spec_value(spec, "velocity_deviation", 0.0)
+            ),
+            release_velocity=float(
+                _note_spec_value(spec, "release_velocity", 64.0)
+            ),
+            id=assigned_id,
         )
-        self._next_note_id += 1
+        if note_id is None:
+            self._next_note_id += 1
+        else:
+            self._next_note_id = max(self._next_note_id, assigned_id + 1)
         return note
 
     def get_notes_extended(
@@ -117,13 +131,50 @@ class FakeClip:
         self.notes = [note for note in self.notes if note.id not in wanted]
 
     def apply_note_modifications(self, notes):
-        replacements = {note.id: note for note in notes}
+        replacements = {}
+        for spec in notes:
+            note_id = _note_spec_value(spec, "note_id")
+            if note_id is None:
+                continue
+            replacements[int(note_id)] = spec
         updated = []
         for note in self.notes:
-            replacement = replacements.pop(note.id, None)
-            updated.append(replace(replacement) if replacement is not None else note)
-        for extra in replacements.values():
-            updated.append(replace(extra))
+            spec = replacements.pop(note.id, None)
+            if spec is None:
+                updated.append(note)
+                continue
+            updated.append(
+                FakeNote(
+                    pitch=int(_note_spec_value(spec, "pitch", note.pitch)),
+                    start_time=float(
+                        _note_spec_value(spec, "start_time", note.start_time)
+                    ),
+                    duration=float(
+                        _note_spec_value(spec, "duration", note.duration)
+                    ),
+                    velocity=int(
+                        _note_spec_value(spec, "velocity", note.velocity)
+                    ),
+                    mute=bool(_note_spec_value(spec, "mute", note.mute)),
+                    probability=float(
+                        _note_spec_value(spec, "probability", note.probability)
+                    ),
+                    velocity_deviation=float(
+                        _note_spec_value(
+                            spec, "velocity_deviation", note.velocity_deviation
+                        )
+                    ),
+                    release_velocity=float(
+                        _note_spec_value(
+                            spec, "release_velocity", note.release_velocity
+                        )
+                    ),
+                    id=note.id,
+                )
+            )
+        for spec in replacements.values():
+            note_id = _note_spec_value(spec, "note_id")
+            updated.append(self._note_from_spec(spec, note_id=note_id))
         self.notes = updated
         self.notes.sort(key=lambda note: (note.start_time, note.pitch))
 
