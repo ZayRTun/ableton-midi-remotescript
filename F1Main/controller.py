@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from .backend import TrackMode
+from .backend import DRUM_PAD_FIRST_NOTE, TrackMode
 from .control_map import BUTTON_NAMES, PAD_COUNT
 from .events import (
     ButtonPress,
@@ -17,7 +17,7 @@ from .feedback import LedState, NullSurfaceOutput, PadColour
 
 PAD_VELOCITY = 100
 MELODIC_BASE_NOTE = 60
-DRUM_PAD_BASE_NOTE = 36
+DRUM_PAD_BASE_NOTE = DRUM_PAD_FIRST_NOTE
 MISSING_BRIDGE_MESSAGE = (
     "F1Main: F1Bridge control surface not found; pad audition will be silent"
 )
@@ -37,6 +37,8 @@ class SequencerController:
         self._surface = surface if surface is not None else NullSurfaceOutput()
         self._log_message = log_message if log_message is not None else (lambda message: None)
         self._track_mode = TrackMode.NONE
+        self._drum_pads = ()
+        self._drum_notes_with_steps = frozenset()
         self._active_selection = None
         self._display_value = None
         self._status_message = None
@@ -105,23 +107,40 @@ class SequencerController:
 
     def _refresh_state(self) -> None:
         self._track_mode = self._backend.selected_track_mode()
+        if self._track_mode is TrackMode.DRUM:
+            self._drum_pads = tuple(self._backend.drum_pads())
+            self._drum_notes_with_steps = frozenset(
+                self._backend.drum_notes_with_steps()
+            )
+        else:
+            self._drum_pads = ()
+            self._drum_notes_with_steps = frozenset()
         self._active_selection = self._default_selection(self._track_mode)
         self._render_pads()
         self._render_button_leds()
 
+    def _drum_pad_at(self, index: int):
+        for pad in self._drum_pads:
+            if pad.index == index:
+                return pad
+        return None
+
+    def _drum_selection(self, pad) -> ActiveSelection:
+        return ActiveSelection(
+            notes=(pad.note,),
+            pad_index=pad.index,
+            display_code=pad.index + 1,
+        )
+
     def _default_selection(self, track_mode: TrackMode):
         if track_mode is TrackMode.DRUM:
-            notes = self._backend.drum_pad_notes()
-            if not notes:
+            populated = [pad for pad in self._drum_pads if pad.populated]
+            if not populated:
                 return None
-            note = min(notes)
-            pad_index = min(max(note - DRUM_PAD_BASE_NOTE, 0), PAD_COUNT - 1)
-            return ActiveSelection(
-                notes=(note,),
-                pad_index=pad_index,
-                display_code=pad_index + 1,
-            )
+            pad = min(populated, key=lambda item: item.note)
+            return self._drum_selection(pad)
         if track_mode is TrackMode.MELODIC:
+            # Placeholder melodic selection until the Melodic picker ticket.
             root = self._backend.song_root_note() % 12
             return ActiveSelection(
                 notes=(MELODIC_BASE_NOTE + root,),
@@ -130,14 +149,26 @@ class SequencerController:
             )
         return None
 
+    def _pad_colour_for(self, index: int) -> PadColour:
+        selection = self._active_selection
+        if selection is None:
+            return PadColour.OFF
+        if self._track_mode is TrackMode.DRUM:
+            pad = self._drum_pad_at(index)
+            if pad is None or not pad.populated:
+                return PadColour.OFF
+            if index == selection.pad_index:
+                return PadColour.BRIGHT_GREEN
+            if pad.note in self._drum_notes_with_steps:
+                return PadColour.DIM_GREEN
+            return PadColour.DIM_BLUE
+        if index == selection.pad_index:
+            return PadColour.BRIGHT_GREEN
+        return PadColour.DIM_BLUE
+
     def _render_pads(self) -> None:
         for index in range(PAD_COUNT):
-            if self._active_selection is None:
-                colour = PadColour.OFF
-            elif index == self._active_selection.pad_index:
-                colour = PadColour.BRIGHT_GREEN
-            else:
-                colour = PadColour.DIM_BLUE
+            colour = self._pad_colour_for(index)
             self._pad_colours[index] = colour
             self._surface.set_pad_colour(index, colour)
 
@@ -149,18 +180,26 @@ class SequencerController:
     def _on_pad_press(self, index: int) -> None:
         if not 0 <= index < PAD_COUNT:
             return
-        selection = self._active_selection
-        if selection is None:
-            return
         if index in self._held_pads:
             return
+        if self._track_mode is TrackMode.DRUM:
+            pad = self._drum_pad_at(index)
+            if pad is None or not pad.populated:
+                return
+            selection = self._drum_selection(pad)
+            self._active_selection = selection
+            self._render_pads()
+        else:
+            selection = self._active_selection
+            if selection is None:
+                return
+        self._show_display(selection.display_code)
         if self._bridge is None:
             self._report_missing_bridge(log=False)
-        else:
-            for note in selection.notes:
-                self._bridge.send_note_on(note, velocity=PAD_VELOCITY, channel=0)
-            self._held_pads[index] = selection.notes
-        self._show_display(selection.display_code)
+            return
+        for note in selection.notes:
+            self._bridge.send_note_on(note, velocity=PAD_VELOCITY, channel=0)
+        self._held_pads[index] = selection.notes
 
     def _on_pad_release(self, index: int) -> None:
         notes = self._held_pads.pop(index, None)
@@ -174,7 +213,28 @@ class SequencerController:
         return
 
     def _on_encoder_turn(self, delta: int) -> None:
-        return
+        if self._track_mode is not TrackMode.DRUM or delta == 0:
+            return
+        self._cycle_drum_pad(delta)
+
+    def _cycle_drum_pad(self, delta: int) -> None:
+        populated = [pad for pad in self._drum_pads if pad.populated]
+        if not populated:
+            return
+        positions = [pad.index for pad in populated]
+        current = (
+            self._active_selection.pad_index
+            if self._active_selection is not None
+            else None
+        )
+        if current in positions:
+            position = (positions.index(current) + delta) % len(populated)
+        else:
+            position = 0 if delta > 0 else -1
+        selection = self._drum_selection(populated[position])
+        self._active_selection = selection
+        self._render_pads()
+        self._show_display(selection.display_code)
 
     def _on_knob_value(self, index: int, value: int) -> None:
         return

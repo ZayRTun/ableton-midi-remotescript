@@ -38,7 +38,7 @@ class ControlMapTests(unittest.TestCase):
         )
         self.assertEqual(control_map.ENCODER_PUSH_CC, 41)
 
-    def test_encoder_turn_and_display_ccs_are_documented_provisional_choices(self):
+    def test_encoder_turn_and_display_ccs_match_page1_setup(self):
         self.assertEqual(control_map.ENCODER_TURN_CC, 42)
         self.assertEqual(control_map.DISPLAY_CC, 43)
 

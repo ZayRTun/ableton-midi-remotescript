@@ -4,8 +4,9 @@ All controls arrive on MIDI channel 13 in the Controller Editor template, which
 is zero-based channel 12. Every input control must be registered on that
 channel so Live forwards its MIDI messages to the script.
 
-The encoder-turn and display CCs are provisional choices for ticket #2 and are
-to be confirmed in Controller Editor.
+Encoder push CC 41, encoder turn CC 42 and display CC 43 are the Page 1
+assignments documented in docs/setup.md. The display value assignment still
+needs hardware confirmation; the 32-colour pad palette is also provisional.
 """
 
 MIDI_CHANNEL = 12  # zero-based; channel 13 one-based
@@ -32,7 +33,8 @@ S3_CC = 39
 S4_CC = 40
 ENCODER_PUSH_CC = 41
 
-# Provisional: assign in Controller Editor Page 1 (confirm later).
+# Encoder turn is relative (see midi_translation.encoder_turn_delta); display
+# CC is output-only from the script to the F1 7-segment display.
 ENCODER_TURN_CC = 42
 DISPLAY_CC = 43
 
