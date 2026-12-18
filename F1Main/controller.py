@@ -12,6 +12,7 @@ from .backend import (
     ClipNote,
     ClipNoteUpdate,
     DeviceParameter,
+    RecordQuantization,
     SelectedClipState,
     TrackMode,
 )
@@ -71,6 +72,30 @@ KNOB_INDEX_COUNT = 4
 CONTROL_COUNT = PARAMETER_BANK_SIZE
 PICKUP_CATCH_THRESHOLD_CC = 1.0
 MIDI_CC_MAX = 127
+DEFAULT_RECORD_QUANTIZATION = RecordQuantization.SIXTEENTH
+RECORD_QUANTIZATION_CYCLE = (
+    RecordQuantization.OFF,
+    RecordQuantization.QUARTER,
+    RecordQuantization.EIGHTH,
+    RecordQuantization.EIGHTH_TRIPLET,
+    RecordQuantization.SIXTEENTH,
+    RecordQuantization.SIXTEENTH_TRIPLET,
+    RecordQuantization.THIRTY_SECOND,
+)
+# Display codes flashed on QUANT press; values >= 100 show a dot on the F1.
+RECORD_QUANTIZATION_DISPLAY_CODES = {
+    RecordQuantization.OFF: 0,
+    RecordQuantization.QUARTER: 4,
+    RecordQuantization.EIGHTH: 8,
+    RecordQuantization.EIGHTH_TRIPLET: 108,
+    RecordQuantization.SIXTEENTH: 16,
+    RecordQuantization.SIXTEENTH_TRIPLET: 116,
+    RecordQuantization.THIRTY_SECOND: 32,
+}
+RECORD_UNAVAILABLE_MESSAGE = (
+    "F1Main: record requires a selected MIDI track clip slot"
+)
+RECORD_FAILED_MESSAGE = "F1Main: failed to update Live recording state"
 
 
 @dataclass(frozen=True)
@@ -114,6 +139,11 @@ class SequencerController:
         self._track_mode = TrackMode.NONE
         self._pad_mode = PadMode.SELECT
         self._picker_mode = MelodicPickerMode.NOTES
+        self._record_quantization = DEFAULT_RECORD_QUANTIZATION
+        self._recording = False
+        self._previous_record_quantization = None
+        self._record_context_track = None
+        self._record_context_slot = None
         self._chord_sevenths = False
         self._chord_inversion = 0
         self._drum_pads = ()
@@ -150,6 +180,14 @@ class SequencerController:
     @property
     def pad_mode(self) -> PadMode:
         return self._pad_mode
+
+    @property
+    def recording(self) -> bool:
+        return self._recording
+
+    @property
+    def record_quantization(self) -> RecordQuantization:
+        return self._record_quantization
 
     @property
     def picker_mode(self) -> MelodicPickerMode:
@@ -228,6 +266,7 @@ class SequencerController:
             self._refresh_state()
 
     def _refresh_state(self) -> None:
+        self._handle_record_context_change()
         self._held_step_index = None
         self._held_step_target = None
         self._track_mode = self._backend.selected_track_mode()
@@ -249,6 +288,11 @@ class SequencerController:
             self._octave = 0
             self._picker_notes = ()
         self._refresh_clip_state()
+        if self._recording and (
+            self._track_mode is TrackMode.NONE
+            or self._clip_state.kind not in (ClipKind.EMPTY, ClipKind.MIDI)
+        ):
+            self._stop_recording()
         self._active_selection = self._default_selection(self._track_mode)
         self._refresh_context()
         self._render_pads()
@@ -469,6 +513,9 @@ class SequencerController:
         self._button_leds["S1"] = (
             LedState.BRIGHT if self._chord_sevenths else LedState.OFF
         )
+        self._button_leds["CAPTURE"] = (
+            LedState.BRIGHT if self._recording else LedState.OFF
+        )
         for name in BUTTON_NAMES:
             state = self._button_leds[name]
             self._surface.set_button_led(name, state)
@@ -533,6 +580,10 @@ class SequencerController:
     def _on_button_press(self, name: str) -> None:
         if name == "BROWSE":
             self._toggle_pad_mode()
+        elif name == "CAPTURE":
+            self._toggle_recording()
+        elif name == "QUANT":
+            self._cycle_record_quantization()
         elif name == "TYPE":
             self._toggle_picker_mode()
         elif name == "S3":
@@ -612,6 +663,8 @@ class SequencerController:
         self._held_step_index = None
         self._held_step_target = None
         if self._pad_mode is PadMode.SELECT:
+            if self._recording:
+                self._stop_recording()
             self._pad_mode = PadMode.STEPS
             self._button_leds["BROWSE"] = LedState.BRIGHT
             self._refresh_clip_state()
@@ -625,6 +678,137 @@ class SequencerController:
             self._refresh_clip_state()
         self._render_pads()
         self._render_button_leds()
+
+    def _cycle_record_quantization(self) -> None:
+        index = RECORD_QUANTIZATION_CYCLE.index(self._record_quantization)
+        self._record_quantization = RECORD_QUANTIZATION_CYCLE[
+            (index + 1) % len(RECORD_QUANTIZATION_CYCLE)
+        ]
+        self._show_display(
+            RECORD_QUANTIZATION_DISPLAY_CODES[self._record_quantization]
+        )
+        if self._recording:
+            if not self._write_song_recording_quantization(
+                self._record_quantization
+            ):
+                self._report_status(RECORD_FAILED_MESSAGE)
+
+    def _toggle_recording(self) -> None:
+        if self._pad_mode is PadMode.STEPS:
+            return
+        if self._recording:
+            self._stop_recording()
+        else:
+            self._begin_recording()
+
+    def _begin_recording(self) -> None:
+        self._refresh_clip_state()
+        if self._track_mode is TrackMode.NONE or self._clip_state.kind not in (
+            ClipKind.EMPTY,
+            ClipKind.MIDI,
+        ):
+            self._report_status(RECORD_UNAVAILABLE_MESSAGE)
+            return
+        try:
+            track = self._backend.selected_track()
+        except Exception:
+            track = None
+        try:
+            slot = self._backend.selected_clip_slot()
+        except Exception:
+            slot = None
+        if track is None or slot is None:
+            self._report_status(RECORD_UNAVAILABLE_MESSAGE)
+            return
+        try:
+            previous = self._backend.song_recording_quantization()
+        except Exception:
+            previous = None
+        if previous is None:
+            self._report_status(RECORD_FAILED_MESSAGE)
+            return
+        if not self._set_selected_track_armed():
+            self._report_status(RECORD_FAILED_MESSAGE)
+            return
+        if not self._write_song_recording_quantization(self._record_quantization):
+            self._report_status(RECORD_FAILED_MESSAGE)
+            return
+        if not self._set_session_record(True):
+            self._write_song_recording_quantization(previous)
+            self._report_status(RECORD_FAILED_MESSAGE)
+            return
+        if not self._start_slot_recording():
+            self._set_session_record(False)
+            self._write_song_recording_quantization(previous)
+            self._report_status(RECORD_FAILED_MESSAGE)
+            return
+        self._recording = True
+        self._previous_record_quantization = previous
+        self._record_context_track = track
+        self._record_context_slot = slot
+        self._refresh_clip_state()
+        self._render_button_leds()
+        if self._bridge is None:
+            self._report_missing_bridge(log=True)
+
+    def _stop_recording(self) -> None:
+        if not self._recording:
+            return
+        previous = self._previous_record_quantization
+        self._recording = False
+        self._previous_record_quantization = None
+        self._record_context_track = None
+        self._record_context_slot = None
+        session_ok = self._set_session_record(False)
+        quant_ok = self._write_song_recording_quantization(previous)
+        if not (session_ok and quant_ok):
+            self._report_status(RECORD_FAILED_MESSAGE)
+        self._render_button_leds()
+
+    def _handle_record_context_change(self) -> None:
+        if not self._recording:
+            return
+        try:
+            track = self._backend.selected_track()
+        except Exception:
+            track = None
+        try:
+            slot = self._backend.selected_clip_slot()
+        except Exception:
+            slot = None
+        if (
+            track != self._record_context_track
+            or slot != self._record_context_slot
+        ):
+            self._stop_recording()
+
+    def _set_selected_track_armed(self) -> bool:
+        try:
+            return bool(self._backend.set_selected_track_armed(True))
+        except Exception:
+            return False
+
+    def _set_session_record(self, enabled: bool) -> bool:
+        try:
+            return bool(self._backend.set_song_session_record(enabled))
+        except Exception:
+            return False
+
+    def _write_song_recording_quantization(self, quantization) -> bool:
+        if quantization is None:
+            return True
+        try:
+            return bool(
+                self._backend.set_song_recording_quantization(quantization)
+            )
+        except Exception:
+            return False
+
+    def _start_slot_recording(self) -> bool:
+        try:
+            return bool(self._backend.start_recording_into_selected_slot())
+        except Exception:
+            return False
 
     def _toggle_step(self, index: int) -> None:
         self._refresh_clip_state()
