@@ -1,0 +1,141 @@
+import unittest
+
+from F1Main.backend import TrackMode
+from tests.fakes.live import (
+    FakeDevice,
+    FakeDeviceParameter,
+    FakeDrumPad,
+    FakeLiveBackend,
+    FakeNote,
+    FakeSong,
+    FakeTrack,
+    RecordingQuantization,
+    make_drum_rack,
+)
+
+
+class FakeLiveBackendTests(unittest.TestCase):
+    def test_song_scale_root_and_transport_state(self):
+        song = FakeSong(root_note=2, scale_name="Dorian", scale_intervals=[0, 2, 3, 5, 7, 9, 10])
+
+        self.assertEqual(song.root_note, 2)
+        self.assertEqual(song.scale_name, "Dorian")
+        self.assertEqual(song.scale_intervals, [0, 2, 3, 5, 7, 9, 10])
+        self.assertFalse(song.is_playing)
+        song.start_playing()
+        self.assertTrue(song.is_playing)
+        song.stop_playing()
+        self.assertFalse(song.is_playing)
+        self.assertIsInstance(song.midi_recording_quantization, int)
+        song.midi_recording_quantization = RecordingQuantization.QUARTER
+        self.assertEqual(song.midi_recording_quantization, RecordingQuantization.QUARTER)
+
+    def test_song_undo_calls_and_undo_step_grouping(self):
+        song = FakeSong()
+        undone = []
+        song.push_undo(lambda: undone.append(True))
+
+        song.begin_undo_step()
+        song.undo()
+        song.end_undo_step()
+
+        self.assertEqual(song.undo_calls, 1)
+        self.assertEqual(undone, [True])
+        self.assertEqual(song.begin_undo_step_calls, 1)
+        self.assertEqual(song.end_undo_step_calls, 1)
+
+    def test_selected_track_and_clip_slot(self):
+        track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")], clip_slots_count=2)
+        song = FakeSong(tracks=[track])
+
+        song.select_track(track, clip_slot_index=1)
+
+        self.assertIs(song.view.selected_track, track)
+        self.assertIs(song.view.highlighted_clip_slot, track.clip_slots[1])
+        self.assertFalse(track.arm)
+        track.arm = True
+        self.assertTrue(track.arm)
+
+    def test_clip_slot_create_clip_and_add_read_remove_notes(self):
+        slot = FakeTrack(clip_slots_count=1).clip_slots[0]
+        self.assertFalse(slot.has_clip)
+        self.assertIsNone(slot.clip)
+
+        slot.create_clip(4.0)
+        self.assertTrue(slot.has_clip)
+        clip = slot.clip
+        self.assertEqual(clip.length, 4.0)
+
+        clip.add_new_notes(
+            {
+                "notes": [
+                    {"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+                    {"pitch": 38, "start_time": 0.5, "duration": 0.25, "velocity": 90},
+                ]
+            }
+        )
+        notes = clip.get_notes_extended(from_time=0.0, from_pitch=0, time_span=4.0, pitch_span=128)
+        self.assertEqual([(n.pitch, n.start_time, n.duration, n.velocity) for n in notes], [
+            (36, 0.0, 0.25, 100),
+            (38, 0.5, 0.25, 90),
+        ])
+        self.assertIsInstance(notes[0], FakeNote)
+
+        clip.apply_note_modifications(
+            [FakeNote(pitch=36, start_time=0.0, duration=0.5, velocity=110, id=notes[0].id)]
+        )
+        updated = clip.get_notes_extended(from_time=0.0, from_pitch=36, time_span=4.0, pitch_span=1)
+        self.assertEqual(updated[0].duration, 0.5)
+        self.assertEqual(updated[0].velocity, 110)
+
+        clip.remove_notes_extended(from_time=0.0, from_pitch=36, time_span=4.0, pitch_span=1)
+        remaining = clip.get_notes_extended(from_time=0.0, from_pitch=0, time_span=4.0, pitch_span=128)
+        self.assertEqual([note.pitch for note in remaining], [38])
+
+    def test_drum_rack_pads_filter_empty_pads_and_sort_notes(self):
+        device = FakeDevice(
+            name="Drum Rack",
+            drum_pads=[
+                FakeDrumPad.populated(40),
+                FakeDrumPad(note=38),
+                FakeDrumPad.populated(36),
+            ],
+        )
+        track = FakeTrack(name="Drums", devices=[device])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLiveBackend(song)
+
+        self.assertEqual(backend.selected_track_mode(), TrackMode.DRUM)
+        self.assertEqual(backend.drum_pad_notes(), (36, 40))
+
+    def test_backend_track_modes_and_root_note(self):
+        drum_track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
+        melodic_track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
+        audio_track = FakeTrack(name="Audio", has_midi_input=False)
+        empty_track = FakeTrack(name="Empty MIDI", devices=[])
+        song = FakeSong(tracks=[drum_track, melodic_track, audio_track, empty_track], root_note=5)
+        backend = FakeLiveBackend(song)
+
+        song.select_track(drum_track)
+        self.assertEqual(backend.selected_track_mode(), TrackMode.DRUM)
+        song.select_track(melodic_track)
+        self.assertEqual(backend.selected_track_mode(), TrackMode.MELODIC)
+        self.assertEqual(backend.song_root_note(), 5)
+        song.select_track(audio_track)
+        self.assertEqual(backend.selected_track_mode(), TrackMode.NONE)
+        song.select_track(empty_track)
+        self.assertEqual(backend.selected_track_mode(), TrackMode.NONE)
+
+    def test_device_parameters_are_mutable(self):
+        parameter = FakeDeviceParameter(name="Cutoff", value=0.5, min=0.0, max=1.0)
+        device = FakeDevice(name="Drift", parameters=[parameter])
+
+        parameter.value = 0.75
+
+        self.assertEqual(device.parameters[0].value, 0.75)
+        self.assertEqual(device.parameters[0].display_value, "0.75")
+
+
+if __name__ == "__main__":
+    unittest.main()

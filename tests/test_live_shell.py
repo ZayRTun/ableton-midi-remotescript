@@ -1,0 +1,172 @@
+import unittest
+
+from F1Main import control_map
+from F1Main.controller import MISSING_BRIDGE_MESSAGE
+from tests.fakes.framework import (
+    FakeCInstance,
+    install_fake_framework,
+    reset_fake_framework,
+)
+from tests.fakes.live import (
+    FakeDevice,
+    FakeSong,
+    FakeTrack,
+    make_drum_rack,
+)
+
+install_fake_framework()
+
+
+def find_control(surface, cc):
+    for control in surface.controls:
+        if control.message_identifier() == cc:
+            return control
+    raise AssertionError("No registered control for CC %d" % cc)
+
+
+class F1MainShellTests(unittest.TestCase):
+    def setUp(self):
+        reset_fake_framework()
+        import F1Bridge
+        import F1Main
+
+        self.create_main = F1Main.create_instance
+        self.create_bridge = F1Bridge.create_instance
+
+        self.drum_track = FakeTrack(
+            name="Drums", devices=[make_drum_rack((36, 37, 38, 39))]
+        )
+        self.melodic_track = FakeTrack(
+            name="Synth", devices=[FakeDevice(name="Drift")]
+        )
+        self.song = FakeSong(
+            tracks=[self.drum_track, self.melodic_track], root_note=0
+        )
+        self.song.select_track(self.drum_track)
+        self.main_c_instance = FakeCInstance(self.song)
+        self.bridge_c_instance = FakeCInstance(self.song)
+
+    def _create_with_bridge(self):
+        bridge = self.create_bridge(self.bridge_c_instance)
+        main = self.create_main(self.main_c_instance)
+        return main, bridge
+
+    def test_create_instance_returns_control_surface(self):
+        main = self.create_main(self.main_c_instance)
+        self.assertIsNotNone(main)
+        self.assertIsNotNone(main.controls)
+
+    def test_registers_every_control_on_channel_12(self):
+        main, bridge = self._create_with_bridge()
+
+        identifiers = [control.message_identifier() for control in main.controls]
+        channels = [control.message_channel() for control in main.controls]
+        self.assertEqual(set(identifiers), set(control_map.REGISTERED_CCS))
+        self.assertEqual(len(identifiers), len(control_map.REGISTERED_CCS))
+        self.assertEqual(set(channels), {12})
+
+    def test_pad_press_and_release_send_notes_through_discovered_bridge(self):
+        main, bridge = self._create_with_bridge()
+
+        self.assertTrue(
+            any(
+                getattr(surface, "is_f1_note_bridge", False)
+                for surface in main._control_surfaces()
+            )
+        )
+
+        pad_1 = find_control(main, 20)
+        pad_1.receive_value(127)
+        self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 36, 100)])
+
+        pad_1.receive_value(0)
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [(0x90, 36, 100), (0x80, 36, 0)],
+        )
+
+        # Hardware feedback for the selected pad and display is routed to main's F1 port.
+        self.assertIn((0xBC, 43, 1), self.main_c_instance.sent_midi)
+        pad_cc_messages = [
+            message for message in self.main_c_instance.sent_midi if message[1] == 20
+        ]
+        self.assertTrue(any(message[2] > 0 for message in pad_cc_messages))
+
+    def test_melodic_track_pad_press_sends_scale_root(self):
+        self.song.select_track(self.melodic_track)
+        main, bridge = self._create_with_bridge()
+
+        pad_1 = find_control(main, 20)
+        pad_1.receive_value(127)
+        pad_1.receive_value(0)
+
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [(0x90, 60, 100), (0x80, 60, 0)],
+        )
+
+    def test_selected_track_change_refreshes_pad_notes(self):
+        main, bridge = self._create_with_bridge()
+
+        self.song.select_track(self.melodic_track)
+        main._on_selected_track_changed()
+
+        pad_1 = find_control(main, 20)
+        pad_1.receive_value(127)
+        self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 60, 100)])
+
+    def test_missing_bridge_is_safe_and_logged(self):
+        main = self.create_main(self.main_c_instance)
+
+        self.assertIn(MISSING_BRIDGE_MESSAGE, self.main_c_instance.logs)
+        self.assertIn(MISSING_BRIDGE_MESSAGE, self.main_c_instance.messages)
+
+        pad_1 = find_control(main, 20)
+        pad_1.receive_value(127)
+        pad_1.receive_value(0)
+
+        self.assertEqual(self.bridge_c_instance.sent_midi, [])
+        # Main still sends its own hardware feedback.
+        self.assertIn((0xBC, 43, 1), self.main_c_instance.sent_midi)
+
+    def test_late_loaded_bridge_is_discovered_on_next_pad_event(self):
+        main = self.create_main(self.main_c_instance)
+        self.create_bridge(self.bridge_c_instance)
+
+        pad_1 = find_control(main, 20)
+        pad_1.receive_value(127)
+        pad_1.receive_value(0)
+
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [(0x90, 36, 100), (0x80, 36, 0)],
+        )
+
+    def test_disconnect_releases_held_pad_notes(self):
+        main, bridge = self._create_with_bridge()
+
+        pad_1 = find_control(main, 20)
+        pad_1.receive_value(127)
+        self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 36, 100)])
+
+        main.disconnect()
+
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [(0x90, 36, 100), (0x80, 36, 0)],
+        )
+
+    def test_other_control_ccs_are_forwarded_without_errors(self):
+        main, bridge = self._create_with_bridge()
+
+        find_control(main, control_map.BROWSE_CC).receive_value(127)
+        find_control(main, control_map.BROWSE_CC).receive_value(0)
+        find_control(main, control_map.KNOB_CCS[0]).receive_value(64)
+        find_control(main, control_map.FADER_CCS[0]).receive_value(127)
+        find_control(main, control_map.ENCODER_TURN_CC).receive_value(1)
+
+        self.assertEqual(self.bridge_c_instance.sent_midi, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
