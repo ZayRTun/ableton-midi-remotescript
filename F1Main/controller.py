@@ -1,8 +1,17 @@
 """Pure-Python F1 Sequencer controller."""
 
 from dataclasses import dataclass
+from enum import Enum
 
-from .backend import DRUM_PAD_FIRST_NOTE, TrackMode
+from .backend import (
+    BAR_BEATS,
+    STEP_BEATS,
+    DRUM_PAD_FIRST_NOTE,
+    ClipKind,
+    ClipNote,
+    SelectedClipState,
+    TrackMode,
+)
 from .control_map import BUTTON_NAMES, PAD_COUNT
 from .events import (
     ButtonPress,
@@ -18,9 +27,22 @@ from .feedback import LedState, NullSurfaceOutput, PadColour
 PAD_VELOCITY = 100
 MELODIC_BASE_NOTE = 60
 DRUM_PAD_BASE_NOTE = DRUM_PAD_FIRST_NOTE
+STEP_MATCH_TOLERANCE = 1e-3
+STEP_AUDITION_DURATION = 0.25
 MISSING_BRIDGE_MESSAGE = (
     "F1Main: F1Bridge control surface not found; pad audition will be silent"
 )
+AUDIO_CLIP_MESSAGE = (
+    "F1Main: selected clip is an audio clip; Steps mode edits are disabled"
+)
+NON_MIDI_CLIP_MESSAGE = (
+    "F1Main: selected clip is not a MIDI clip; Steps mode edits are disabled"
+)
+NO_TARGET_CLIP_MESSAGE = "F1Main: no editable MIDI clip target in Steps mode"
+CLIP_CREATE_FAILED_MESSAGE = (
+    "F1Main: failed to create a clip in the selected clip slot"
+)
+STEP_EDIT_FAILED_MESSAGE = "F1Main: failed to edit the selected clip"
 
 
 @dataclass(frozen=True)
@@ -30,6 +52,11 @@ class ActiveSelection:
     display_code: int | None
 
 
+class PadMode(Enum):
+    SELECT = "select"
+    STEPS = "steps"
+
+
 class SequencerController:
     def __init__(self, backend, bridge=None, surface=None, log_message=None):
         self._backend = backend
@@ -37,9 +64,11 @@ class SequencerController:
         self._surface = surface if surface is not None else NullSurfaceOutput()
         self._log_message = log_message if log_message is not None else (lambda message: None)
         self._track_mode = TrackMode.NONE
+        self._pad_mode = PadMode.SELECT
         self._drum_pads = ()
         self._drum_notes_with_steps = frozenset()
         self._active_selection = None
+        self._clip_state = SelectedClipState(ClipKind.NONE)
         self._display_value = None
         self._status_message = None
         self._pad_colours = [PadColour.OFF] * PAD_COUNT
@@ -52,6 +81,10 @@ class SequencerController:
     @property
     def track_mode(self) -> TrackMode:
         return self._track_mode
+
+    @property
+    def pad_mode(self) -> PadMode:
+        return self._pad_mode
 
     @property
     def active_selection(self):
@@ -116,8 +149,16 @@ class SequencerController:
             self._drum_pads = ()
             self._drum_notes_with_steps = frozenset()
         self._active_selection = self._default_selection(self._track_mode)
+        self._refresh_clip_state()
         self._render_pads()
         self._render_button_leds()
+
+    def _refresh_clip_state(self) -> None:
+        try:
+            state = self._backend.selected_clip_state()
+        except Exception:
+            state = SelectedClipState(ClipKind.NONE)
+        self._clip_state = state
 
     def _drum_pad_at(self, index: int):
         for pad in self._drum_pads:
@@ -166,9 +207,55 @@ class SequencerController:
             return PadColour.BRIGHT_GREEN
         return PadColour.DIM_BLUE
 
+    def _step_start(self, index: int) -> float:
+        return index * STEP_BEATS
+
+    def _step_is_on(self, notes, selection, step_start: float) -> bool:
+        pitches = set(selection.notes)
+        if not pitches:
+            return False
+        matched = set()
+        for note in notes:
+            if (
+                note.pitch in pitches
+                and abs(note.start_time - step_start) <= STEP_MATCH_TOLERANCE
+            ):
+                matched.add(note.pitch)
+        return pitches.issubset(matched)
+
+    def _step_has_other_notes(self, notes, selection, index: int) -> bool:
+        active_pitches = set(selection.notes)
+        step_start = self._step_start(index)
+        step_end = step_start + STEP_BEATS
+        for note in notes:
+            if note.pitch in active_pitches:
+                continue
+            if (
+                step_start - STEP_MATCH_TOLERANCE
+                <= note.start_time
+                < step_end - STEP_MATCH_TOLERANCE
+            ):
+                return True
+        return False
+
+    def _step_pad_colour(self, index: int) -> PadColour:
+        selection = self._active_selection
+        state = self._clip_state
+        if selection is None or state.kind is not ClipKind.MIDI:
+            return PadColour.OFF
+        step_start = self._step_start(index)
+        if self._step_is_on(state.notes, selection, step_start):
+            return PadColour.BRIGHT_GREEN
+        if self._step_has_other_notes(state.notes, selection, index):
+            return PadColour.DIM_BLUE_GREY
+        return PadColour.OFF
+
     def _render_pads(self) -> None:
         for index in range(PAD_COUNT):
-            colour = self._pad_colour_for(index)
+            if self._pad_mode is PadMode.STEPS:
+                colour = self._step_pad_colour(index)
+            else:
+                colour = self._pad_colour_for(index)
             self._pad_colours[index] = colour
             self._surface.set_pad_colour(index, colour)
 
@@ -179,6 +266,9 @@ class SequencerController:
 
     def _on_pad_press(self, index: int) -> None:
         if not 0 <= index < PAD_COUNT:
+            return
+        if self._pad_mode is PadMode.STEPS:
+            self._toggle_step(index)
             return
         if index in self._held_pads:
             return
@@ -209,8 +299,115 @@ class SequencerController:
             self._bridge.send_note_off(note, channel=0)
 
     def _on_button_press(self, name: str) -> None:
-        # Button behaviours belong to later tickets; safe no-op placeholder.
-        return
+        if name == "BROWSE":
+            self._toggle_pad_mode()
+
+    def _toggle_pad_mode(self) -> None:
+        if self._pad_mode is PadMode.SELECT:
+            self._pad_mode = PadMode.STEPS
+            self._button_leds["BROWSE"] = LedState.BRIGHT
+            self._refresh_clip_state()
+            if self._clip_state.kind is ClipKind.AUDIO:
+                self._report_status(AUDIO_CLIP_MESSAGE)
+            elif self._clip_state.kind is ClipKind.UNSUPPORTED:
+                self._report_status(NON_MIDI_CLIP_MESSAGE)
+        else:
+            self._pad_mode = PadMode.SELECT
+            self._button_leds["BROWSE"] = LedState.OFF
+        self._render_pads()
+        self._render_button_leds()
+
+    def _toggle_step(self, index: int) -> None:
+        self._refresh_clip_state()
+        state = self._clip_state
+        if state.kind is ClipKind.AUDIO:
+            self._report_status(AUDIO_CLIP_MESSAGE)
+            return
+        if state.kind is ClipKind.UNSUPPORTED:
+            self._report_status(NON_MIDI_CLIP_MESSAGE)
+            return
+        selection = self._active_selection
+        if selection is None or state.kind is ClipKind.NONE:
+            self._report_status(NO_TARGET_CLIP_MESSAGE)
+            return
+        step_start = self._step_start(index)
+        if state.kind is ClipKind.EMPTY:
+            if not self._create_target_clip():
+                return
+            self._refresh_clip_state()
+            state = self._clip_state
+            if state.kind is not ClipKind.MIDI:
+                self._report_status(CLIP_CREATE_FAILED_MESSAGE)
+                return
+        elif state.kind is not ClipKind.MIDI:
+            self._report_status(NO_TARGET_CLIP_MESSAGE)
+            return
+        if self._step_is_on(state.notes, selection, step_start):
+            edited = self._remove_step_notes(selection, step_start)
+            toggled_on = False
+        else:
+            edited = self._add_step_notes(selection, step_start)
+            toggled_on = True
+        self._refresh_clip_state()
+        self._render_pads()
+        if edited and toggled_on:
+            self._audition_selection(selection)
+
+    def _create_target_clip(self) -> bool:
+        try:
+            created = bool(self._backend.create_clip(BAR_BEATS))
+        except Exception:
+            created = False
+        if not created:
+            self._report_status(CLIP_CREATE_FAILED_MESSAGE)
+        return created
+
+    def _add_step_notes(self, selection, step_start: float) -> bool:
+        notes = [
+            ClipNote(
+                pitch=note,
+                start_time=step_start,
+                duration=STEP_BEATS,
+                velocity=PAD_VELOCITY,
+            )
+            for note in selection.notes
+        ]
+        try:
+            edited = bool(self._backend.add_clip_notes(notes))
+        except Exception:
+            edited = False
+        if not edited:
+            self._report_status(STEP_EDIT_FAILED_MESSAGE)
+        return edited
+
+    def _remove_step_notes(self, selection, step_start: float) -> bool:
+        edited = True
+        for pitch in selection.notes:
+            try:
+                removed = bool(
+                    self._backend.remove_clip_notes(
+                        pitch, step_start, STEP_MATCH_TOLERANCE
+                    )
+                )
+            except Exception:
+                removed = False
+            if not removed:
+                edited = False
+        if not edited:
+            self._report_status(STEP_EDIT_FAILED_MESSAGE)
+        return edited
+
+    def _audition_selection(self, selection) -> None:
+        if self._bridge is None:
+            self._report_missing_bridge(log=False)
+            return
+        for note in selection.notes:
+            self._bridge.send_note(
+                note,
+                velocity=PAD_VELOCITY,
+                channel=0,
+                duration=STEP_AUDITION_DURATION,
+            )
 
     def _on_encoder_turn(self, delta: int) -> None:
         if self._track_mode is not TrackMode.DRUM or delta == 0:
@@ -247,7 +444,10 @@ class SequencerController:
         self._surface.show_display(value)
 
     def _report_missing_bridge(self, log: bool) -> None:
-        self._status_message = MISSING_BRIDGE_MESSAGE
+        self._report_status(MISSING_BRIDGE_MESSAGE, log=log)
+
+    def _report_status(self, message: str, log: bool = True) -> None:
+        self._status_message = message
         if log:
-            self._log_message(MISSING_BRIDGE_MESSAGE)
-        self._surface.show_status(MISSING_BRIDGE_MESSAGE)
+            self._log_message(message)
+        self._surface.show_status(message)

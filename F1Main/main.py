@@ -69,6 +69,13 @@ class F1Main(ControlSurface):
 
     def _on_selected_track_changed(self):
         super(F1Main, self)._on_selected_track_changed()
+        self._refresh_from_live()
+
+    def _on_selected_scene_changed(self):
+        super(F1Main, self)._on_selected_scene_changed()
+        self._refresh_from_live()
+
+    def _refresh_from_live(self):
         if self._controller is None:
             return
         self._ensure_bridge()

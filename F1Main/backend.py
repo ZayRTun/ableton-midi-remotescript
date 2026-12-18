@@ -2,16 +2,55 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol
+from typing import Protocol, Sequence
 
 DRUM_PAD_FIRST_NOTE = 36
 DRUM_PAD_COUNT = 16
+STEP_BEATS = 0.25
+STEPS_PER_BAR = 16
+BAR_BEATS = STEP_BEATS * STEPS_PER_BAR
 
 
 class TrackMode(Enum):
     NONE = "none"
     DRUM = "drum"
     MELODIC = "melodic"
+
+
+class ClipKind(Enum):
+    NONE = "none"
+    EMPTY = "empty"
+    MIDI = "midi"
+    AUDIO = "audio"
+    UNSUPPORTED = "unsupported"
+
+
+@dataclass(frozen=True)
+class ClipNote:
+    pitch: int
+    start_time: float
+    duration: float
+    velocity: int = 100
+    note_id: int | None = None
+
+
+@dataclass(frozen=True)
+class SelectedClipState:
+    kind: ClipKind
+    length: float = 0.0
+    notes: tuple[ClipNote, ...] = ()
+
+    @property
+    def has_clip(self) -> bool:
+        return self.kind in (ClipKind.MIDI, ClipKind.AUDIO, ClipKind.UNSUPPORTED)
+
+    @property
+    def is_midi(self) -> bool:
+        return self.kind is ClipKind.MIDI
+
+    @property
+    def is_audio(self) -> bool:
+        return self.kind is ClipKind.AUDIO
 
 
 @dataclass(frozen=True)
@@ -34,6 +73,20 @@ class LiveBackend(Protocol):
 
     def song_root_note(self) -> int: ...
 
+    def selected_clip_state(self) -> SelectedClipState: ...
+
+    def read_clip_notes(
+        self, from_time: float, time_span: float
+    ) -> tuple[ClipNote, ...]: ...
+
+    def create_clip(self, beats: float) -> bool: ...
+
+    def add_clip_notes(self, notes: Sequence[ClipNote]) -> bool: ...
+
+    def remove_clip_notes(
+        self, pitch: int, start_time: float, tolerance: float
+    ) -> bool: ...
+
 
 def _is_drum_rack_device(device) -> bool:
     return bool(
@@ -49,10 +102,42 @@ def _drum_pad_is_populated(pad) -> bool:
     return len(chains) > 0
 
 
-def _note_pitch(note):
+def _note_attribute(note, name, default=None):
     if isinstance(note, dict):
-        return note.get("pitch")
-    return getattr(note, "pitch", None)
+        value = note.get(name)
+        if value is None and name == "note_id":
+            value = note.get("id")
+        return default if value is None else value
+    value = getattr(note, name, None)
+    if value is None and name == "note_id":
+        value = getattr(note, "id", None)
+    return default if value is None else value
+
+
+def _note_id(note):
+    value = _note_attribute(note, "note_id")
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _clip_length(clip) -> float:
+    try:
+        return float(getattr(clip, "length", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _clip_is_midi(clip) -> bool:
+    is_midi = getattr(clip, "is_midi_clip", None)
+    if is_midi is not None:
+        return bool(is_midi)
+    if getattr(clip, "is_audio_clip", False):
+        return False
+    return hasattr(clip, "add_new_notes") or hasattr(clip, "get_notes_extended")
 
 
 class LomLiveBackend:
@@ -111,33 +196,170 @@ class LomLiveBackend:
     def drum_pad_notes(self) -> tuple[int, ...]:
         return tuple(slot.note for slot in self.drum_pads() if slot.populated)
 
-    def _selected_clip(self):
+    def _selected_clip_slot(self):
         view = getattr(self._song, "view", None)
-        slot = getattr(view, "highlighted_clip_slot", None) if view is not None else None
+        return getattr(view, "highlighted_clip_slot", None) if view is not None else None
+
+    def _selected_clip(self):
+        slot = self._selected_clip_slot()
         if slot is None or not getattr(slot, "has_clip", False):
             return None
         return getattr(slot, "clip", None)
 
-    def drum_notes_with_steps(self) -> frozenset[int]:
-        clip = self._selected_clip()
-        if clip is None:
-            return frozenset()
+    def _read_notes_from_clip(self, clip, from_time: float, time_span: float):
         get_notes = getattr(clip, "get_notes_extended", None)
         if get_notes is None:
-            return frozenset()
-        length = float(getattr(clip, "length", 4.0) or 4.0)
+            return None
         try:
-            notes = get_notes(
-                from_time=0.0, from_pitch=0, time_span=length, pitch_span=128
+            raw_notes = get_notes(
+                from_time=float(from_time),
+                from_pitch=0,
+                time_span=float(time_span),
+                pitch_span=128,
             )
         except Exception:
+            try:
+                raw_notes = get_notes(
+                    float(from_time), 0, float(time_span), 128
+                )
+            except Exception:
+                return None
+        notes = []
+        for raw in raw_notes or ():
+            pitch = _note_attribute(raw, "pitch")
+            start_time = _note_attribute(raw, "start_time")
+            if pitch is None or start_time is None:
+                continue
+            duration = _note_attribute(raw, "duration", 0.0)
+            velocity = _note_attribute(raw, "velocity", 100)
+            notes.append(
+                ClipNote(
+                    pitch=int(pitch),
+                    start_time=float(start_time),
+                    duration=float(duration),
+                    velocity=int(velocity),
+                    note_id=_note_id(raw),
+                )
+            )
+        return tuple(notes)
+
+    def read_clip_notes(
+        self, from_time: float, time_span: float
+    ) -> tuple[ClipNote, ...]:
+        clip = self._selected_clip()
+        if clip is None or not _clip_is_midi(clip):
+            return ()
+        notes = self._read_notes_from_clip(clip, from_time, time_span)
+        return notes if notes is not None else ()
+
+    def selected_clip_state(self) -> SelectedClipState:
+        slot = self._selected_clip_slot()
+        if slot is None:
+            return SelectedClipState(ClipKind.NONE)
+        if not getattr(slot, "has_clip", False):
+            return SelectedClipState(ClipKind.EMPTY)
+        clip = getattr(slot, "clip", None)
+        if clip is None:
+            return SelectedClipState(ClipKind.NONE)
+        length = _clip_length(clip)
+        if getattr(clip, "is_audio_clip", False):
+            return SelectedClipState(ClipKind.AUDIO, length=length)
+        if _clip_is_midi(clip):
+            notes = self.read_clip_notes(0.0, BAR_BEATS)
+            return SelectedClipState(ClipKind.MIDI, length=length, notes=notes)
+        return SelectedClipState(ClipKind.UNSUPPORTED, length=length)
+
+    def create_clip(self, beats: float) -> bool:
+        slot = self._selected_clip_slot()
+        if slot is None:
+            return False
+        try:
+            if not getattr(slot, "has_clip", False):
+                slot.create_clip(float(beats))
+            clip = getattr(slot, "clip", None)
+        except Exception:
+            return False
+        if clip is None:
+            return False
+        return _clip_is_midi(clip)
+
+    def add_clip_notes(self, notes: Sequence[ClipNote]) -> bool:
+        clip = self._selected_clip()
+        if clip is None or not _clip_is_midi(clip):
+            return False
+        add_new_notes = getattr(clip, "add_new_notes", None)
+        if add_new_notes is None:
+            return False
+        specs = [
+            {
+                "pitch": int(note.pitch),
+                "start_time": float(note.start_time),
+                "duration": float(note.duration),
+                "velocity": int(note.velocity),
+                "mute": False,
+                "probability": 1.0,
+                "velocity_deviation": 0.0,
+                "release_velocity": 64.0,
+            }
+            for note in notes
+        ]
+        if not specs:
+            return True
+        try:
+            add_new_notes({"notes": specs})
+        except Exception:
+            return False
+        return True
+
+    def remove_clip_notes(
+        self, pitch: int, start_time: float, tolerance: float
+    ) -> bool:
+        clip = self._selected_clip()
+        if clip is None or not _clip_is_midi(clip):
+            return False
+        target = float(start_time)
+        tolerance = max(float(tolerance), 0.0)
+        lo = max(0.0, target - tolerance)
+        hi = target + tolerance
+        span = max(hi - lo, 0.0) + 1e-9
+        notes = self._read_notes_from_clip(clip, lo, span)
+        if notes is None:
+            return False
+        matching = [
+            note
+            for note in notes
+            if note.pitch == int(pitch)
+            and abs(note.start_time - target) <= tolerance + 1e-9
+        ]
+        if not matching:
+            return True
+        note_ids = [note.note_id for note in matching if note.note_id is not None]
+        remove_by_id = getattr(clip, "remove_notes_by_id", None)
+        try:
+            if remove_by_id is not None and len(note_ids) == len(matching):
+                remove_by_id(note_ids)
+                return True
+            remove_extended = getattr(clip, "remove_notes_extended", None)
+            if remove_extended is not None:
+                remove_extended(
+                    from_time=lo,
+                    from_pitch=int(pitch),
+                    time_span=span,
+                    pitch_span=1,
+                )
+                return True
+        except Exception:
+            return False
+        return False
+
+    def drum_notes_with_steps(self) -> frozenset[int]:
+        clip = self._selected_clip()
+        if clip is None or not _clip_is_midi(clip):
             return frozenset()
-        pitches = set()
-        for note in notes or ():
-            pitch = _note_pitch(note)
-            if pitch is not None:
-                pitches.add(int(pitch))
-        return frozenset(pitches)
+        length = _clip_length(clip) or BAR_BEATS
+        return frozenset(
+            note.pitch for note in self.read_clip_notes(0.0, length)
+        )
 
     def song_root_note(self) -> int:
         return int(getattr(self._song, "root_note", 0))

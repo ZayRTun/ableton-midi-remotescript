@@ -95,6 +95,9 @@ class FakeControlSurface:
     def _on_selected_track_changed(self):
         pass
 
+    def _on_selected_scene_changed(self):
+        pass
+
     def disconnect(self):
         if self in _STATE["surfaces"]:
             _STATE["surfaces"].remove(self)

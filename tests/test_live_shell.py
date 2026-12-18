@@ -2,6 +2,7 @@ import unittest
 
 from F1Main import control_map
 from F1Main.controller import MISSING_BRIDGE_MESSAGE
+from F1Main.feedback import PAD_COLOUR_MIDI_VALUES, PadColour
 from tests.fakes.framework import (
     FakeCInstance,
     install_fake_framework,
@@ -34,7 +35,9 @@ class F1MainShellTests(unittest.TestCase):
         self.create_bridge = F1Bridge.create_instance
 
         self.drum_track = FakeTrack(
-            name="Drums", devices=[make_drum_rack((36, 37, 38, 39))]
+            name="Drums",
+            devices=[make_drum_rack((36, 37, 38, 39))],
+            clip_slots_count=2,
         )
         self.melodic_track = FakeTrack(
             name="Synth", devices=[FakeDevice(name="Drift")]
@@ -197,13 +200,79 @@ class F1MainShellTests(unittest.TestCase):
     def test_other_control_ccs_are_forwarded_without_errors(self):
         main, bridge = self._create_with_bridge()
 
-        find_control(main, control_map.BROWSE_CC).receive_value(127)
-        find_control(main, control_map.BROWSE_CC).receive_value(0)
         find_control(main, control_map.KNOB_CCS[0]).receive_value(64)
         find_control(main, control_map.FADER_CCS[0]).receive_value(127)
         find_control(main, control_map.ENCODER_TURN_CC).receive_value(1)
 
         self.assertEqual(self.bridge_c_instance.sent_midi, [])
+
+    def test_browse_toggles_steps_mode_led_and_edits_clip_through_bridge(self):
+        main, bridge = self._create_with_bridge()
+
+        browse = find_control(main, control_map.BROWSE_CC)
+        browse.receive_value(127)
+        browse.receive_value(0)
+        self.assertIn((0xBC, control_map.BROWSE_CC, 127), self.main_c_instance.sent_midi)
+
+        find_control(main, 20).receive_value(127)
+        find_control(main, 20).receive_value(0)
+
+        slot = self.drum_track.clip_slots[0]
+        self.assertTrue(slot.has_clip)
+        self.assertEqual(slot.clip.length, 4.0)
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in slot.clip.notes],
+            [(36, 0.0)],
+        )
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi, [(0x90, 36, 100)]
+        )
+        self.assertEqual(len(bridge._tasks.tasks), 1)
+        bridge._tasks.run_all()
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [(0x90, 36, 100), (0x80, 36, 0)],
+        )
+        self.assertIn(
+            (0xBC, 20, PAD_COLOUR_MIDI_VALUES[PadColour.BRIGHT_GREEN]),
+            self.main_c_instance.sent_midi,
+        )
+
+        self.main_c_instance.sent_midi.clear()
+        browse.receive_value(127)
+        self.assertIn(
+            (0xBC, control_map.BROWSE_CC, 0), self.main_c_instance.sent_midi
+        )
+
+    def test_selected_scene_change_refreshes_steps_grid(self):
+        slot_a = self.drum_track.clip_slots[0]
+        slot_a.create_clip(4.0)
+        slot_a.clip.add_new_notes(
+            {"notes": [{"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}]}
+        )
+        slot_b = self.drum_track.clip_slots[1]
+        slot_b.create_clip(4.0)
+        slot_b.clip.add_new_notes(
+            {"notes": [{"pitch": 36, "start_time": 0.25, "duration": 0.25, "velocity": 100}]}
+        )
+        main, bridge = self._create_with_bridge()
+        find_control(main, control_map.BROWSE_CC).receive_value(127)
+
+        self.song.select_track(self.drum_track, clip_slot_index=1)
+        self.main_c_instance.sent_midi.clear()
+        main._on_selected_scene_changed()
+
+        pad_messages = {
+            cc: value
+            for status, cc, value in self.main_c_instance.sent_midi
+            if status == (0xB0 | control_map.MIDI_CHANNEL)
+            and cc in control_map.PAD_CCS
+        }
+        self.assertEqual(pad_messages[20], PAD_COLOUR_MIDI_VALUES[PadColour.OFF])
+        self.assertEqual(
+            pad_messages[21],
+            PAD_COLOUR_MIDI_VALUES[PadColour.BRIGHT_GREEN],
+        )
 
 
 if __name__ == "__main__":
