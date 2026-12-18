@@ -776,6 +776,43 @@ class RecordPadAuditionTests(unittest.TestCase):
         self.assertTrue(controller.recording)
         self.assertTrue(song.session_record)
 
+    def test_chord_with_seventh_and_inversion_while_recording_sends_all_tones(self):
+        song, track = _melodic_song()
+        controller, surface, logs, backend, bridge = build_recording_controller(song)
+        controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonPress(name="S1"))
+        controller.handle(ButtonPress(name="S2"))
+        self.assertEqual(controller.active_selection.notes, (64, 67, 71, 72))
+        controller.handle(ButtonPress(name="CAPTURE"))
+        bridge.events.clear()
+
+        controller.handle(PadPress(index=0))
+        self.assertEqual(
+            bridge.events,
+            [
+                ("on", 64, 100, 0),
+                ("on", 67, 100, 0),
+                ("on", 71, 100, 0),
+                ("on", 72, 100, 0),
+            ],
+        )
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(
+            bridge.events,
+            [
+                ("on", 64, 100, 0),
+                ("on", 67, 100, 0),
+                ("on", 71, 100, 0),
+                ("on", 72, 100, 0),
+                ("off", 64, 0),
+                ("off", 67, 0),
+                ("off", 71, 0),
+                ("off", 72, 0),
+            ],
+        )
+        self.assertTrue(controller.recording)
+        self.assertTrue(song.session_record)
+
 
 class ControlWiringTests(unittest.TestCase):
     def test_capture_and_quant_ccs_translate_to_button_presses(self):
@@ -896,6 +933,33 @@ class ShellRecordWiringTests(unittest.TestCase):
             (0xBC, control_map.CAPTURE_CC, 0),
             self.main_c_instance.sent_midi,
         )
+
+    def test_clip_slot_change_hook_stops_recording_and_restores_quantization(self):
+        self.song.midi_recording_quantization = RecordingQuantization.EIGHTH
+        main, bridge = self._create()
+        capture = _find_shell_control(main, control_map.CAPTURE_CC)
+        capture.receive_value(127)
+        self.assertTrue(self.song.session_record)
+        self.assertEqual(
+            self.song.midi_recording_quantization,
+            RecordingQuantization.SIXTEENTH,
+        )
+
+        self.song.select_track(self.track, clip_slot_index=1)
+        self.main_c_instance.sent_midi.clear()
+        main._on_selected_scene_changed()
+
+        self.assertFalse(self.song.session_record)
+        self.assertEqual(
+            self.song.midi_recording_quantization,
+            RecordingQuantization.EIGHTH,
+        )
+        self.assertIn(
+            (0xBC, control_map.CAPTURE_CC, 0),
+            self.main_c_instance.sent_midi,
+        )
+        self.assertFalse(self.track.clip_slots[1].has_clip)
+        self.assertEqual(self.track.clip_slots[1].fire_calls, [])
 
 
 if __name__ == "__main__":
