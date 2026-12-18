@@ -17,6 +17,120 @@ class TrackMode(Enum):
     MELODIC = "melodic"
 
 
+class RecordQuantization(Enum):
+    """Neutral identity for Live's ``Song.midi_recording_quantization`` values.
+
+    The nine members mirror the documented values of
+    ``Live.Song.RecordingQuantization``. ``LomLiveBackend`` maps them to the
+    Live enum at runtime; the exact Live member spellings are pending
+    verification in Live 12.1.11.
+    """
+
+    OFF = "off"
+    QUARTER = "1/4"
+    EIGHTH = "1/8"
+    EIGHTH_TRIPLET = "1/8T"
+    EIGHTH_PLUS_EIGHTH_TRIPLET = "1/8+1/8T"
+    SIXTEENTH = "1/16"
+    SIXTEENTH_TRIPLET = "1/16T"
+    SIXTEENTH_PLUS_SIXTEENTH_TRIPLET = "1/16+1/16T"
+    THIRTY_SECOND = "1/32"
+
+
+# Documented order of Live.Song.RecordingQuantization values. Used as a
+# defensive fallback when the runtime enum member names do not match aliases.
+RECORD_QUANTIZATION_ORDER = (
+    RecordQuantization.OFF,
+    RecordQuantization.QUARTER,
+    RecordQuantization.EIGHTH,
+    RecordQuantization.EIGHTH_TRIPLET,
+    RecordQuantization.EIGHTH_PLUS_EIGHTH_TRIPLET,
+    RecordQuantization.SIXTEENTH,
+    RecordQuantization.SIXTEENTH_TRIPLET,
+    RecordQuantization.SIXTEENTH_PLUS_SIXTEENTH_TRIPLET,
+    RecordQuantization.THIRTY_SECOND,
+)
+
+# Candidate attribute/member names for Live.Song.RecordingQuantization.
+# Pending verification in Live 12.1.11; resolution tries these aliases, then
+# normalized enum member names, then the documented enum order.
+LIVE_RECORDING_QUANTIZATION_ALIASES = {
+    RecordQuantization.OFF: (
+        "q_no_quantization",
+        "no_quantization",
+        "off",
+        "none",
+        "q_off",
+    ),
+    RecordQuantization.QUARTER: (
+        "q_quarter",
+        "quarter",
+        "q_1_4",
+        "1_4",
+        "q_4",
+    ),
+    RecordQuantization.EIGHTH: (
+        "q_eighth",
+        "eighth",
+        "q_8th",
+        "8th",
+        "q_1_8",
+        "1_8",
+        "q_8",
+    ),
+    RecordQuantization.EIGHTH_TRIPLET: (
+        "q_eighth_triplet",
+        "eighth_triplet",
+        "q_8th_triplet",
+        "8th_triplet",
+        "q_1_8_t",
+        "1_8_t",
+        "q_8t",
+    ),
+    RecordQuantization.EIGHTH_PLUS_EIGHTH_TRIPLET: (
+        "q_eighth_plus_eighth_triplet",
+        "eighth_plus_eighth_triplet",
+        "q_8th_plus_8th_triplet",
+        "q_1_8_plus_1_8_t",
+        "q_8_plus_8t",
+    ),
+    RecordQuantization.SIXTEENTH: (
+        "q_sixteenth",
+        "sixteenth",
+        "q_16th",
+        "16th",
+        "q_1_16",
+        "1_16",
+        "q_16",
+    ),
+    RecordQuantization.SIXTEENTH_TRIPLET: (
+        "q_sixteenth_triplet",
+        "sixteenth_triplet",
+        "q_16th_triplet",
+        "16th_triplet",
+        "q_1_16_t",
+        "1_16_t",
+        "q_16t",
+    ),
+    RecordQuantization.SIXTEENTH_PLUS_SIXTEENTH_TRIPLET: (
+        "q_sixteenth_plus_sixteenth_triplet",
+        "sixteenth_plus_sixteenth_triplet",
+        "q_16th_plus_16th_triplet",
+        "q_1_16_plus_1_16_t",
+        "q_16_plus_16t",
+    ),
+    RecordQuantization.THIRTY_SECOND: (
+        "q_thirty_second",
+        "thirty_second",
+        "q_32nd",
+        "32nd",
+        "q_1_32",
+        "1_32",
+        "q_32",
+    ),
+}
+
+
 class ClipKind(Enum):
     NONE = "none"
     EMPTY = "empty"
@@ -100,6 +214,22 @@ class LiveBackend(Protocol):
 
     def song_scale_intervals(self) -> tuple[int, ...]: ...
 
+    def selected_clip_slot(self): ...
+
+    def selected_track_armed(self) -> bool: ...
+
+    def set_selected_track_armed(self, armed: bool) -> bool: ...
+
+    def song_session_record(self) -> bool: ...
+
+    def set_song_session_record(self, enabled: bool) -> bool: ...
+
+    def song_recording_quantization(self): ...
+
+    def set_song_recording_quantization(self, quantization) -> bool: ...
+
+    def start_recording_into_selected_slot(self) -> bool: ...
+
     def selected_clip_state(self) -> SelectedClipState: ...
 
     def read_clip_notes(
@@ -113,6 +243,95 @@ class LiveBackend(Protocol):
     def remove_clip_notes(
         self, pitch: int, start_time: float, tolerance: float
     ) -> bool: ...
+
+
+def _normalized_quantization_name(value) -> str:
+    return "".join(ch for ch in str(value).lower() if ch.isalnum())
+
+
+def _recording_quantization_aliases(quantization) -> frozenset[str]:
+    raw = [quantization.name, quantization.value]
+    raw.extend(LIVE_RECORDING_QUANTIZATION_ALIASES.get(quantization, ()))
+    return frozenset(
+        normalized
+        for normalized in (
+            _normalized_quantization_name(item) for item in raw
+        )
+        if normalized
+    )
+
+
+def _recording_quantization_members(namespace) -> tuple:
+    if namespace is None:
+        return ()
+    members = getattr(namespace, "__members__", None)
+    if members:
+        try:
+            return tuple(members.values())
+        except Exception:
+            return ()
+    try:
+        return tuple(namespace)
+    except TypeError:
+        return ()
+
+
+def resolve_recording_quantization_member(quantization, namespace):
+    """Resolve a neutral quantization to a ``Live.Song`` enum member."""
+    if not isinstance(quantization, RecordQuantization) or namespace is None:
+        return None
+    candidate_names = (
+        quantization.name,
+        *LIVE_RECORDING_QUANTIZATION_ALIASES.get(quantization, ()),
+    )
+    for name in candidate_names:
+        try:
+            member = getattr(namespace, name, None)
+        except Exception:
+            member = None
+        if member is not None:
+            return member
+    members = _recording_quantization_members(namespace)
+    aliases = _recording_quantization_aliases(quantization)
+    for member in members:
+        if _normalized_quantization_name(getattr(member, "name", "")) in aliases:
+            return member
+    index = RECORD_QUANTIZATION_ORDER.index(quantization)
+    if index < len(members):
+        return members[index]
+    return None
+
+
+def recording_quantization_from_member(member, namespace=None):
+    """Map a Live recording quantization member back to the neutral enum."""
+    if member is None:
+        return None
+    if isinstance(member, RecordQuantization):
+        return member
+    name = getattr(member, "name", None)
+    if isinstance(name, str):
+        normalized = _normalized_quantization_name(name)
+        for quantization in RECORD_QUANTIZATION_ORDER:
+            if normalized in _recording_quantization_aliases(quantization):
+                return quantization
+    if isinstance(member, str):
+        normalized = _normalized_quantization_name(member)
+        for quantization in RECORD_QUANTIZATION_ORDER:
+            if normalized in _recording_quantization_aliases(quantization):
+                return quantization
+    if namespace is not None:
+        for quantization in RECORD_QUANTIZATION_ORDER:
+            resolved = resolve_recording_quantization_member(quantization, namespace)
+            if resolved is not None and (resolved is member or resolved == member):
+                return quantization
+    if isinstance(member, Enum):
+        members = _recording_quantization_members(type(member))
+        if len(members) == len(RECORD_QUANTIZATION_ORDER) and member in members:
+            return RECORD_QUANTIZATION_ORDER[members.index(member)]
+    if isinstance(member, int) and not isinstance(member, bool):
+        if 0 <= member < len(RECORD_QUANTIZATION_ORDER):
+            return RECORD_QUANTIZATION_ORDER[member]
+    return None
 
 
 def _is_drum_rack_device(device) -> bool:
@@ -390,6 +609,116 @@ class LomLiveBackend:
             return ()
         notes = self._read_notes_from_clip(clip, from_time, time_span)
         return notes if notes is not None else ()
+
+    def selected_clip_slot(self):
+        return self._selected_clip_slot()
+
+    def selected_track_armed(self) -> bool:
+        track = self._selected_track()
+        if track is None:
+            return False
+        try:
+            return bool(getattr(track, "arm", False))
+        except Exception:
+            return False
+
+    def set_selected_track_armed(self, armed: bool) -> bool:
+        track = self._selected_track()
+        if track is None:
+            return False
+        try:
+            track.arm = bool(armed)
+        except Exception:
+            return False
+        return True
+
+    def song_session_record(self) -> bool:
+        try:
+            return bool(getattr(self._song, "session_record", False))
+        except Exception:
+            return False
+
+    def set_song_session_record(self, enabled: bool) -> bool:
+        try:
+            self._song.session_record = bool(enabled)
+        except Exception:
+            return False
+        return True
+
+    def _recording_quantization_namespace(self):
+        try:
+            import Live
+        except Exception:
+            Live = None
+        if Live is not None:
+            song_module = getattr(Live, "Song", None)
+            namespace = getattr(song_module, "RecordingQuantization", None)
+            if namespace is None:
+                namespace = getattr(Live, "RecordingQuantization", None)
+            if namespace is not None:
+                return namespace
+        current = getattr(self._song, "midi_recording_quantization", None)
+        if isinstance(current, Enum):
+            return type(current)
+        return None
+
+    def song_recording_quantization(self):
+        try:
+            raw = getattr(self._song, "midi_recording_quantization", None)
+        except Exception:
+            return None
+        return recording_quantization_from_member(
+            raw, self._recording_quantization_namespace()
+        )
+
+    def set_song_recording_quantization(self, quantization) -> bool:
+        if not isinstance(quantization, RecordQuantization):
+            try:
+                quantization = RecordQuantization(quantization)
+            except Exception:
+                return False
+        namespace = self._recording_quantization_namespace()
+        member = resolve_recording_quantization_member(quantization, namespace)
+        if member is None:
+            return False
+        try:
+            self._song.midi_recording_quantization = member
+        except Exception:
+            return False
+        return True
+
+    def start_recording_into_selected_slot(self) -> bool:
+        """Start session recording into the highlighted clip slot.
+
+        Empty slot: ``slot.fire(record_length=4.0)`` asks Live to create and
+        record a one-bar clip (with the track armed and Song.session_record
+        enabled). Existing MIDI clip: ``slot.fire()`` with session_record
+        enabled records new notes into the playing clip (overdub). Falls back
+        to ``slot.fire()`` if the keyword is unsupported; verify in Live
+        12.1.11.
+        """
+        slot = self._selected_clip_slot()
+        if slot is None:
+            return False
+        if getattr(slot, "has_clip", False):
+            clip = getattr(slot, "clip", None)
+            if clip is not None and not _clip_is_midi(clip):
+                return False
+            try:
+                slot.fire()
+            except Exception:
+                return False
+            return True
+        try:
+            slot.fire(record_length=BAR_BEATS)
+        except TypeError:
+            try:
+                slot.fire()
+            except Exception:
+                return False
+        except Exception:
+            return False
+        return True
 
     def selected_clip_state(self) -> SelectedClipState:
         slot = self._selected_clip_slot()

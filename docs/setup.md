@@ -372,3 +372,113 @@ controls latched.
 
 Manual verification in Live of device parameters, banks, and pickup behaviour
 with the F1 hardware is still pending.
+
+## 7. Record/overdub and record quantization
+
+**CAPTURE** (CC 14) toggles record in **Select** mode only. The CAPTURE LED is
+bright while recording and off otherwise.
+
+### Behaviour
+
+- **Record ON**: the selected track is armed (`Track.arm = True`), the current
+  Live recording quantization is read and stored, the active F1 QUANT choice is
+  applied to `Song.midi_recording_quantization`, `Song.session_record` is
+  enabled, and recording starts in the highlighted clip slot:
+  - empty slot: `ClipSlot.fire(record_length=4.0)` (one bar) with the armed
+    track and Session Record enabled, so Live creates a 1-bar clip and records
+    into it;
+  - existing MIDI clip: `ClipSlot.fire()` with Session Record enabled, which
+    records new notes into the playing clip (overdub);
+  - an audio/unsupported clip, an audio or empty MIDI track, or no selected
+    clip slot is a safe no-op with a status/log message.
+- **Record OFF**: `Song.session_record` is disabled, the previous Live
+  `Song.midi_recording_quantization` is restored, and the clip/transport are
+  left as is (no stop and no clip deletion); the armed state is left as is.
+  The F1's chosen quantization persists across record on/off.
+- **Steps mode**: CAPTURE is ignored. Entering Steps while recording turns
+  Record off and restores quantization. Leaving Select, changing the selected
+  track, or changing the selected clip slot turns Record off and restores
+  quantization safely.
+- **Pads while recording**: Select-mode pad presses still send Note On
+  (velocity 100) through `F1Bridge`, and pad releases send Note Off, so notes
+  and chords are recorded with held durations. If `F1Bridge` is missing,
+  recording still toggles but produces no sound; a bridge-not-found message is
+  logged and shown.
+- **QUANT** (CC 13) cycles the seven-value record quantization list in order:
+
+  | Choice | Display code | Notes |
+  |---|---|---|
+  | Off | `0` | |
+  | 1/4 | `4` | |
+  | 1/8 | `8` | |
+  | 1/8T | `108` | `8•` (dot = triplet) |
+  | 1/16 | `16` | default |
+  | 1/16T | `116` | `16•` |
+  | 1/32 | `32` | |
+
+  The display flashes the new choice's code on each QUANT press. While
+  recording, the selected choice is applied immediately to Live's
+  `midi_recording_quantization`; it does not change Live's quantization while
+  stopped. `1/8+1/8T` and `1/16+1/16T` are intentionally not in the cycle, but
+  a previous Live value of either is still restored on record off.
+
+### LOM calls and what to verify in Live 12.1.11
+
+Chosen calls are implemented in `LomLiveBackend` (`F1Main/backend.py`):
+
+- selected track arm: `Song.view.selected_track.arm = True`;
+- quantization: read `Song.midi_recording_quantization`, write
+  `Song.midi_recording_quantization = Live.Song.RecordingQuantization.<member>`;
+  the controller uses a neutral `RecordQuantization` enum and
+  `LomLiveBackend` resolves the Live member defensively against the documented
+  nine-value order `Off`, `1/4`, `1/8`, `1/8T`, `1/8+1/8T`, `1/16`, `1/16T`,
+  `1/16+1/16T`, `1/32`. Candidate member names are listed in
+  `LIVE_RECORDING_QUANTIZATION_ALIASES` (for example `q_no_quantization`,
+  `q_quarter`, `q_eighth`, …); **verify the actual enum member names in Live
+  12.1.11 and update the aliases if they differ**;
+- session recording: `Song.session_record = True/False`;
+- start recording: `Song.view.highlighted_clip_slot.fire(record_length=4.0)`
+  for an empty slot (falls back to `slot.fire()` if the keyword is rejected)
+  and `slot.fire()` for an existing clip.
+
+Verify in Live 12.1.11:
+
+1. That `fire(record_length=4.0)` on an empty slot with the track armed and
+   `Song.session_record = True` creates a 1-bar clip and records into it. If
+   Live instead needs an explicit `slot.create_clip(4.0)` before firing, add
+   that fallback in `LomLiveBackend.start_recording_into_selected_slot`.
+2. That firing an existing clip slot with `session_record = True` enters
+   overdub rather than replacing the clip; if Live needs a different call
+   (for example the Push `session_recording_component` path), adjust
+   `start_recording_into_selected_slot` accordingly.
+3. That the runtime `Live.Song.RecordingQuantization` member names match the
+   aliases (or document the real names) and that setting/restoring the enum
+   changes Live's record quantization as expected.
+
+### Manual verification
+
+1. Select a MIDI track with an instrument and an empty clip slot. Note Live's
+   current record quantization. Press **CAPTURE**: the track arms, Session
+   Record lights, a 1-bar clip appears in the slot, the CAPTURE LED is bright,
+   and Live's record quantization becomes `1/16`.
+2. Play and hold pads in Select mode (drum, note, or chord): the notes sound,
+   release sends Note Off, and Live records them into the clip with held
+   durations. Press **CAPTURE** again: Session Record turns off, the clip and
+   transport remain, the CAPTURE LED turns off, and Live's previous
+   quantization is restored.
+3. Select a slot with an existing MIDI clip and press **CAPTURE** again:
+   notes overdub into the existing clip without replacing it; turning Record
+   off restores the quantization again.
+4. Press **QUANT** repeatedly and confirm the display flashes `116`, `32`,
+   `0`, `4`, `8`, `108`, `16` from the default `1/16`. While recording, confirm
+   Live's quantization follows the selected choice; after Record off, confirm
+   Live's previous value returns while the F1's choice persists on the next
+   Record ON.
+5. Press **BROWSE** to enter Steps mode and press **CAPTURE**: nothing
+   happens. Start recording in Select, then press **BROWSE** or change the
+   selected track or clip slot: Record turns off, Session Record turns off,
+   and quantization is restored safely, leaving the clip intact.
+6. Select an audio track, an empty MIDI track, or no clip slot and press
+   **CAPTURE**: no crash, a status/log message appears, and record stays off.
+   Disable the `F1Bridge` row and press **CAPTURE**: recording toggles but no
+   notes sound; the missing-bridge message is logged and shown.

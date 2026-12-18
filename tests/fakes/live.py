@@ -134,9 +134,11 @@ class FakeClip:
 class FakeClipSlot:
     def __init__(self):
         self._clip = None
+        self._track = None
         self.is_playing = False
         self.is_recording = False
         self.is_triggered = False
+        self.fire_calls = []
 
     @property
     def has_clip(self):
@@ -155,10 +157,26 @@ class FakeClipSlot:
         self._clip = None
 
     def fire(self, *args, **kwargs):
+        self.fire_calls.append((args, dict(kwargs)))
         self.is_playing = True
+        self.is_triggered = True
+        record_length = kwargs.get("record_length")
+        if record_length is None and args:
+            record_length = args[0]
+        song = getattr(self._track, "_song", None) if self._track is not None else None
+        recording = bool(
+            song is not None
+            and getattr(song, "session_record", False)
+            and getattr(self._track, "arm", False)
+        )
+        if recording:
+            self.is_recording = True
+            if self._clip is None and record_length is not None:
+                self.create_clip(float(record_length))
 
     def stop(self):
         self.is_playing = False
+        self.is_triggered = False
         self.is_recording = False
 
 
@@ -253,7 +271,12 @@ class FakeTrack:
         self.mute = False
         self.solo = False
         self.devices = list(devices or ())
-        self.clip_slots = [FakeClipSlot() for _ in range(clip_slots_count)]
+        self._song = None
+        self.clip_slots = []
+        for _ in range(clip_slots_count):
+            slot = FakeClipSlot()
+            slot._track = self
+            self.clip_slots.append(slot)
         self.view = FakeTrackView()
 
 
@@ -288,9 +311,11 @@ class FakeSong:
             "scale_intervals": [],
         }
         self.tracks = list(tracks or ())
+        for track in self.tracks:
+            self._attach_track(track)
         self.view = FakeSongView()
         self.is_playing = False
-        self.session_record = False
+        self._session_record = False
         self.midi_recording_quantization = RecordingQuantization.SIXTEENTH
         self.current_song_time = 0.0
         self.undo_calls = 0
@@ -350,7 +375,34 @@ class FakeSong:
         if callback in self._scale_listeners["scale_intervals"]:
             self._scale_listeners["scale_intervals"].remove(callback)
 
+    def _attach_track(self, track):
+        try:
+            track._song = self
+        except Exception:
+            pass
+
+    @property
+    def session_record(self):
+        return self._session_record
+
+    @session_record.setter
+    def session_record(self, value):
+        self._session_record = bool(value)
+        if self._session_record:
+            return
+        tracks = list(self.tracks)
+        selected = getattr(self.view, "selected_track", None)
+        if selected is not None and selected not in tracks:
+            tracks.append(selected)
+        for track in tracks:
+            for slot in getattr(track, "clip_slots", ()) or ():
+                try:
+                    slot.is_recording = False
+                except Exception:
+                    pass
+
     def select_track(self, track, clip_slot_index=0):
+        self._attach_track(track)
         self.view.selected_track = track
         if track is not None and track.clip_slots:
             self.view.highlighted_clip_slot = track.clip_slots[clip_slot_index]
@@ -382,6 +434,7 @@ class FakeSong:
 
     def create_midi_track(self, index):
         track = FakeTrack(name="MIDI %d" % (index + 1))
+        self._attach_track(track)
         self.tracks.insert(index, track)
         return track
 
