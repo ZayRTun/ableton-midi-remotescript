@@ -102,6 +102,7 @@ class SequencerController:
         self._pad_colours = [PadColour.OFF] * PAD_COUNT
         self._button_leds = {name: LedState.OFF for name in BUTTON_NAMES}
         self._held_pads = {}
+        self._held_step_index = None
         self._context_track = None
         self._context_device = None
         self._context_parameters = ()
@@ -141,6 +142,10 @@ class SequencerController:
         return self._status_message
 
     @property
+    def held_step_index(self):
+        return self._held_step_index
+
+    @property
     def bank_number(self) -> int:
         if self._bank_count() <= 0:
             return 0
@@ -164,6 +169,7 @@ class SequencerController:
     def release_all(self) -> None:
         held = self._held_pads
         self._held_pads = {}
+        self._held_step_index = None
         if self._bridge is None:
             return
         for notes in held.values():
@@ -187,6 +193,7 @@ class SequencerController:
             self._refresh_state()
 
     def _refresh_state(self) -> None:
+        self._held_step_index = None
         self._track_mode = self._backend.selected_track_mode()
         if self._track_mode is TrackMode.DRUM:
             self._drum_pads = tuple(self._backend.drum_pads())
@@ -382,6 +389,8 @@ class SequencerController:
         return False
 
     def _step_pad_colour(self, index: int) -> PadColour:
+        if index == self._held_step_index:
+            return PadColour.CYAN
         selection = self._active_selection
         state = self._clip_state
         if selection is None or state.kind is not ClipKind.MIDI:
@@ -423,7 +432,9 @@ class SequencerController:
         if not 0 <= index < PAD_COUNT:
             return
         if self._pad_mode is PadMode.STEPS:
+            self._held_step_index = index
             self._toggle_step(index)
+            self._render_pads()
             return
         if index in self._held_pads:
             return
@@ -454,6 +465,11 @@ class SequencerController:
         self._held_pads[index] = selection.notes
 
     def _on_pad_release(self, index: int) -> None:
+        if self._pad_mode is PadMode.STEPS:
+            if self._held_step_index == index:
+                self._held_step_index = None
+                self._render_pads()
+            return
         notes = self._held_pads.pop(index, None)
         if notes is None or self._bridge is None:
             return
@@ -473,6 +489,10 @@ class SequencerController:
             self._toggle_chord_seventh()
         elif name == "S2":
             self._cycle_chord_inversion()
+        elif name == "ENCODER_PUSH":
+            selection = self._active_selection
+            if selection is not None:
+                self._audition_selection(selection)
 
     def _in_chords_submode(self) -> bool:
         return (
@@ -525,6 +545,7 @@ class SequencerController:
         self._render_button_leds()
 
     def _toggle_pad_mode(self) -> None:
+        self._held_step_index = None
         if self._pad_mode is PadMode.SELECT:
             self._pad_mode = PadMode.STEPS
             self._button_leds["BROWSE"] = LedState.BRIGHT
@@ -645,11 +666,50 @@ class SequencerController:
     def _on_encoder_turn(self, delta: int) -> None:
         if delta == 0:
             return
+        if self._pad_mode is PadMode.STEPS:
+            if self._held_step_index is not None:
+                return
+            self._cycle_steps_selection(delta)
+            return
         if self._track_mode is TrackMode.DRUM:
             self._cycle_drum_pad(delta)
             return
-        if self._track_mode is TrackMode.MELODIC and self._pad_mode is PadMode.SELECT:
+        if self._track_mode is TrackMode.MELODIC:
             self._shift_octave(delta)
+
+    def _cycle_steps_selection(self, delta: int) -> None:
+        if self._track_mode is TrackMode.DRUM:
+            self._cycle_drum_pad(delta)
+            return
+        if self._track_mode is TrackMode.MELODIC:
+            self._cycle_melodic_selection(delta)
+
+    def _cycle_melodic_selection(self, delta: int) -> None:
+        if self._picker_mode is MelodicPickerMode.CHORDS:
+            count = self._chord_pad_count()
+        else:
+            count = len(self._picker_notes)
+        index = self._cycled_pad_index(count, delta)
+        if index is None:
+            return
+        selection = self._selection_at(index)
+        if selection is None:
+            return
+        self._active_selection = selection
+        self._render_pads()
+        self._show_display(selection.display_code)
+
+    def _cycled_pad_index(self, count: int, delta: int):
+        if count <= 0:
+            return None
+        current = (
+            self._active_selection.pad_index
+            if self._active_selection is not None
+            else None
+        )
+        if current is not None and 0 <= current < count:
+            return (current + delta) % count
+        return 0 if delta > 0 else count - 1
 
     def _shift_octave(self, delta: int) -> None:
         if self._scale is None:

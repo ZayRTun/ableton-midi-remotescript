@@ -368,9 +368,15 @@ class ChordModifierPresenceAndStepsTests(unittest.TestCase):
                 ("short", 72, 100, 0, STEP_AUDITION_DURATION),
             ],
         )
+        self.assertEqual(controller.held_step_index, 0)
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(controller.held_step_index, None)
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
 
         controller.handle(PadPress(index=0))  # OFF: silent removal
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+        controller.handle(PadRelease(index=0))
 
         self.assertEqual(slot.clip.notes, [])
         self.assertEqual(len(bridge.events), 4)
@@ -431,6 +437,8 @@ class ChordModifierPresenceAndStepsTests(unittest.TestCase):
             [(n.pitch, n.start_time) for n in clip.notes],
             [(60, 0.0), (64, 0.0), (67, 0.0), (71, 0.0), (72, 0.0)],
         )
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+        controller.handle(PadRelease(index=0))
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
 
         events_before_off = len(bridge.events)
@@ -440,6 +448,8 @@ class ChordModifierPresenceAndStepsTests(unittest.TestCase):
             [(60, 0.0)],
         )
         self.assertEqual(len(bridge.events), events_before_off)
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+        controller.handle(PadRelease(index=0))
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
 
 

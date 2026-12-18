@@ -90,12 +90,14 @@ class StepsModeTests(unittest.TestCase):
             bridge.events,
             [("short", 36, 100, 0, STEP_AUDITION_DURATION)],
         )
-        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
-        self.assertEqual(surface.pad_colours[0], PadColour.BRIGHT_GREEN)
+        self.assertEqual(surface.pad_colours[0], PadColour.CYAN)
 
-        # Releasing a steps pad does not send a held Note Off.
+        # Releasing a steps pad clears the held state without a Note Off.
         controller.handle(PadRelease(index=0))
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(surface.pad_colours[0], PadColour.BRIGHT_GREEN)
         self.assertEqual(
             bridge.events,
             [("short", 36, 100, 0, STEP_AUDITION_DURATION)],
@@ -103,6 +105,7 @@ class StepsModeTests(unittest.TestCase):
 
         # Pressing the ON step removes it silently and keeps the clip.
         controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
         self.assertEqual(slot.clip.notes, [])
         self.assertEqual(slot.clip.length, 4.0)
         self.assertEqual(
@@ -127,6 +130,7 @@ class StepsModeTests(unittest.TestCase):
             ],
             [(36, 3.75, 0.25, 100)],
         )
+        controller.handle(PadRelease(index=15))
         self.assertEqual(controller.pad_colour(15), PadColour.BRIGHT_GREEN)
 
         controller.handle(PadPress(index=4))
@@ -137,6 +141,7 @@ class StepsModeTests(unittest.TestCase):
             ],
             [(36, 1.0, 0.25, 100), (36, 3.75, 0.25, 100)],
         )
+        controller.handle(PadRelease(index=4))
         self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
         self.assertEqual(
             bridge.events,
@@ -171,6 +176,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(3), PadColour.BRIGHT_GREEN)
 
         controller.handle(PadPress(index=2))
+        controller.handle(PadRelease(index=2))
 
         remaining = [(n.pitch, n.start_time) for n in slot.clip.notes]
         self.assertEqual(
@@ -315,6 +321,7 @@ class StepsModeTests(unittest.TestCase):
         controller.handle(ButtonPress(name="BROWSE"))
 
         controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
 
         self.assertEqual(
             [(n.pitch, n.start_time) for n in slot.clip.notes],
@@ -369,6 +376,7 @@ class StepsModeTests(unittest.TestCase):
         controller.handle(ButtonPress(name="BROWSE"))
 
         controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
 
         self.assertFalse(slot.has_clip)
         self.assertEqual(bridge.events, [])
@@ -393,6 +401,7 @@ class StepsModeTests(unittest.TestCase):
         controller.handle(ButtonPress(name="BROWSE"))
 
         controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
 
         self.assertEqual(slot.clip.notes, [])
         self.assertEqual(bridge.events, [])
@@ -408,6 +417,7 @@ class StepsModeTests(unittest.TestCase):
         controller.handle(ButtonPress(name="BROWSE"))
 
         controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
 
         slot = track.clip_slots[0]
         self.assertTrue(slot.has_clip)
@@ -419,6 +429,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertIn(MISSING_BRIDGE_MESSAGE, logs)
 
         controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
         self.assertEqual(slot.clip.notes, [])
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
@@ -1313,14 +1324,16 @@ class MelodicPickerTests(unittest.TestCase):
         self.assertEqual(
             bridge.events, [("short", 64, 100, 0, STEP_AUDITION_DURATION)]
         )
-        self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.CYAN)
 
         controller.handle(PadRelease(index=1))
+        self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
         self.assertEqual(
             bridge.events, [("short", 64, 100, 0, STEP_AUDITION_DURATION)]
         )
 
         controller.handle(PadPress(index=1))  # OFF: silent removal
+        controller.handle(PadRelease(index=1))
         self.assertEqual(slot.clip.notes, [])
         self.assertEqual(
             bridge.events, [("short", 64, 100, 0, STEP_AUDITION_DURATION)]
@@ -1738,13 +1751,15 @@ class ChordsPickerTests(unittest.TestCase):
                 ("short", 67, 100, 0, STEP_AUDITION_DURATION),
             ],
         )
-        self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.CYAN)
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
         controller.handle(PadRelease(index=1))
+        self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
         self.assertEqual(len(bridge.events), 3)
 
         controller.handle(PadPress(index=1))  # OFF: silent removal of chord tones
+        controller.handle(PadRelease(index=1))
         self.assertEqual(slot.clip.notes, [])
         self.assertEqual(len(bridge.events), 3)
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
@@ -1817,21 +1832,399 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
 
         controller.handle(PadPress(index=0))
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+        controller.handle(PadRelease(index=0))
         self.assertEqual(slot.clip.notes, [])
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
-    def test_melodic_steps_encoder_turn_is_no_op_for_chords(self):
+
+class EncoderNavigationTests(unittest.TestCase):
+    def _drum_song(self, populated=(36, 38, 51)):
+        track = FakeTrack(
+            name="Drums",
+            devices=[make_drum_rack(populated)],
+            clip_slots_count=2,
+        )
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        return song, track
+
+    def test_steps_drum_encoder_cycles_populated_pads_wrapping(self):
+        song, track = self._drum_song()
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        for expected_notes, expected_display in [
+            ((38,), 3),
+            ((51,), 16),
+            ((36,), 1),
+        ]:
+            controller.handle(EncoderDelta(delta=1))
+            self.assertEqual(controller.active_selection.notes, expected_notes)
+            self.assertEqual(controller.display_value, expected_display)
+            self.assertEqual(controller.pad_mode, PadMode.STEPS)
+
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.active_selection.notes, (51,))
+        self.assertEqual(controller.display_value, 16)
+        self.assertEqual(surface.displays, [3, 16, 1, 16])
+        self.assertEqual(bridge.events, [])
+
+    def test_steps_melodic_notes_encoder_cycles_picker_indices_with_wrap(self):
         song, track = _melodic_song(root_note=0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        self.assertEqual(controller.active_selection.notes, (60,))
+        self.assertEqual(controller.active_selection.pad_index, 0)
+
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.notes, (62,))
+        self.assertEqual(controller.active_selection.pad_index, 1)
+        self.assertEqual(controller.active_selection.display_code, 2)
+        self.assertEqual(controller.display_value, 2)
+        self.assertEqual(controller.pad_mode, PadMode.STEPS)
+        self.assertEqual(controller.button_led("BROWSE"), LedState.BRIGHT)
+
+        for _ in range(6):
+            controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.notes, (72,))
+        self.assertEqual(controller.active_selection.pad_index, 7)
+        self.assertEqual(controller.display_value, 1)
+
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.active_selection.notes, (71,))
+        self.assertEqual(controller.active_selection.pad_index, 6)
+        self.assertEqual(controller.display_value, 7)
+
+        controller.handle(EncoderDelta(delta=-7))
+        self.assertEqual(controller.active_selection.notes, (86,))
+        self.assertEqual(controller.active_selection.pad_index, 15)
+        self.assertEqual(controller.display_value, 2)
+
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.notes, (60,))
+        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(
+            surface.displays, [2, 3, 4, 5, 6, 7, 1, 7, 2, 1]
+        )
+        self.assertEqual(bridge.events, [])
+
+    def test_steps_chords_encoder_cycles_chord_degrees_with_wrap(self):
+        song, track = _melodic_song(root_note=0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        self.assertEqual(controller.active_selection.notes, (60, 64, 67))
+        self.assertEqual(controller.active_selection.pad_index, 0)
+
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.notes, (62, 65, 69))
+        self.assertEqual(controller.active_selection.pad_index, 1)
+        self.assertEqual(controller.display_value, 2)
+        self.assertEqual(controller.pad_mode, PadMode.STEPS)
+
+        controller.handle(EncoderDelta(delta=5))
+        self.assertEqual(controller.active_selection.pad_index, 6)
+        self.assertEqual(controller.active_selection.notes, (71, 74, 77))
+        self.assertEqual(controller.display_value, 7)
+
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.notes, (60, 64, 67))
+        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.display_value, 1)
+
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.active_selection.pad_index, 6)
+        self.assertEqual(controller.display_value, 7)
+        self.assertEqual(surface.displays, [2, 7, 1, 7])
+        self.assertEqual(bridge.events, [])
+
+    def test_steps_chords_encoder_wraps_within_available_degrees_for_short_scales(
+        self,
+    ):
+        song, track = _melodic_song(
+            root_note=0, scale_intervals=[0, 2, 4, 7, 9]
+        )
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
 
-        controller.handle(EncoderDelta(delta=1))
-        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.active_selection.notes, (60, 64, 69))
 
-        self.assertEqual(controller.active_selection.notes, (60, 64, 67))
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.active_selection.pad_index, 4)
+        self.assertEqual(controller.active_selection.notes, (69, 74, 79))
+        self.assertEqual(controller.display_value, 5)
+
+        controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.pad_index, 0)
-        self.assertEqual(controller.display_value, None)
+        self.assertEqual(controller.active_selection.notes, (60, 64, 69))
+        self.assertEqual(controller.display_value, 1)
+
+        controller.handle(EncoderDelta(delta=6))
+        self.assertEqual(controller.active_selection.pad_index, 1)
+        self.assertEqual(controller.active_selection.notes, (62, 67, 72))
+        self.assertEqual(controller.display_value, 2)
+        self.assertEqual(surface.displays, [5, 1, 2])
+
+    def test_steps_held_step_shows_cyan_and_blocks_encoder_cycling(self):
+        song, track = self._drum_song(populated=(36, 38))
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        slot.clip.add_new_notes(
+            {
+                "notes": [
+                    {
+                        "pitch": 36,
+                        "start_time": 0.0,
+                        "duration": 0.25,
+                        "velocity": 100,
+                    }
+                ]
+            }
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertIsNone(controller.held_step_index)
+
+        controller.handle(PadPress(index=0))
+
+        self.assertEqual(controller.held_step_index, 0)
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+        self.assertEqual(surface.pad_colours[0], PadColour.CYAN)
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.notes, (36,))
+        self.assertIsNone(controller.display_value)
+        self.assertEqual(controller.held_step_index, 0)
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+
+        controller.handle(PadRelease(index=0))
+
+        self.assertIsNone(controller.held_step_index)
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.notes, (38,))
+        self.assertEqual(controller.display_value, 3)
+
+    def test_steps_held_off_step_shows_cyan_until_release_then_on_green(self):
+        song, track = self._drum_song(populated=(36, 38))
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+
+        controller.handle(PadPress(index=4))
+        self.assertEqual(controller.held_step_index, 4)
+        self.assertEqual(controller.pad_colour(4), PadColour.CYAN)
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+
+        controller.handle(PadRelease(index=4))
+        self.assertIsNone(controller.held_step_index)
+        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
+
+    def test_melodic_steps_held_step_blocks_encoder_cycling(self):
+        for picker_mode in ("notes", "chords"):
+            with self.subTest(picker_mode=picker_mode):
+                song, track = _melodic_song(root_note=0)
+                bridge = FakeNoteBridge()
+                controller, surface, logs, backend = build_controller(
+                    song=song, bridge=bridge
+                )
+                if picker_mode == "chords":
+                    controller.handle(ButtonPress(name="TYPE"))
+                controller.handle(ButtonPress(name="BROWSE"))
+                initial_notes = controller.active_selection.notes
+
+                controller.handle(PadPress(index=1))
+                self.assertEqual(controller.held_step_index, 1)
+                controller.handle(EncoderDelta(delta=1))
+                self.assertEqual(
+                    controller.active_selection.notes, initial_notes
+                )
+                self.assertEqual(controller.active_selection.pad_index, 0)
+                self.assertIsNone(controller.display_value)
+
+                controller.handle(PadRelease(index=1))
+                controller.handle(EncoderDelta(delta=1))
+                self.assertEqual(controller.active_selection.pad_index, 1)
+                self.assertEqual(controller.display_value, 2)
+
+    def test_held_step_clears_on_mode_clip_and_track_changes(self):
+        song, track = self._drum_song(populated=(36, 38))
+        other = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
+        song.tracks.append(other)
+        controller, surface, logs, backend = build_controller(song=song)
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(PadPress(index=0))
+        self.assertEqual(controller.held_step_index, 0)
+
+        controller.handle(ButtonPress(name="BROWSE"))
+        self.assertIsNone(controller.held_step_index)
+
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(PadPress(index=1))
+        self.assertEqual(controller.held_step_index, 1)
+        song.select_track(track, clip_slot_index=1)
+        controller.handle(Refresh())
+        self.assertIsNone(controller.held_step_index)
+        self.assertEqual(controller.pad_colour(1), PadColour.OFF)
+
+        controller.handle(PadPress(index=2))
+        self.assertEqual(controller.held_step_index, 2)
+        song.select_track(other)
+        controller.handle(Refresh())
+        self.assertIsNone(controller.held_step_index)
+
+    def test_select_encoder_behaviour_remains_intact_after_steps_cycling(self):
+        song, track = _melodic_song(root_note=0)
+        controller, surface, logs, backend = build_controller(song=song)
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.notes, (62,))
+
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.pad_mode, PadMode.SELECT)
+        self.assertEqual(controller.display_value, 4)
+        self.assertEqual(controller.active_selection.notes, (74,))
+        self.assertEqual(controller.active_selection.pad_index, 1)
+        self.assertEqual(controller.active_selection.display_code, 2)
+
+
+class EncoderPushAuditionTests(unittest.TestCase):
+    def _drum_song(self, populated=(36, 38)):
+        track = FakeTrack(
+            name="Drums",
+            devices=[make_drum_rack(populated)],
+        )
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        return song, track
+
+    def test_encoder_push_auditions_active_drum_voice_in_select_and_steps(self):
+        song, track = self._drum_song()
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+
+        controller.handle(ButtonPress(name="ENCODER_PUSH"))
+        self.assertEqual(
+            bridge.events,
+            [("short", 36, 100, 0, STEP_AUDITION_DURATION)],
+        )
+
+        controller.handle(EncoderDelta(delta=1))
+        bridge.events.clear()
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(ButtonPress(name="ENCODER_PUSH"))
+        self.assertEqual(
+            bridge.events,
+            [("short", 38, 100, 0, STEP_AUDITION_DURATION)],
+        )
+        self.assertEqual(controller.pad_mode, PadMode.STEPS)
+
+    def test_encoder_push_auditions_active_melodic_note_in_select_and_steps(self):
+        song, track = _melodic_song(root_note=0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+
+        controller.handle(ButtonPress(name="ENCODER_PUSH"))
+        self.assertEqual(
+            bridge.events,
+            [("short", 60, 100, 0, STEP_AUDITION_DURATION)],
+        )
+
+        bridge.events.clear()
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(EncoderDelta(delta=1))
+        controller.handle(ButtonPress(name="ENCODER_PUSH"))
+        self.assertEqual(
+            bridge.events,
+            [("short", 62, 100, 0, STEP_AUDITION_DURATION)],
+        )
+        self.assertEqual(controller.display_value, 2)
+
+    def test_encoder_push_auditions_all_chord_tones_in_select_and_steps(self):
+        song, track = _melodic_song(root_note=0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(ButtonPress(name="TYPE"))
+
+        controller.handle(ButtonPress(name="ENCODER_PUSH"))
+        self.assertEqual(
+            bridge.events,
+            [
+                ("short", 60, 100, 0, STEP_AUDITION_DURATION),
+                ("short", 64, 100, 0, STEP_AUDITION_DURATION),
+                ("short", 67, 100, 0, STEP_AUDITION_DURATION),
+            ],
+        )
+
+        bridge.events.clear()
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(EncoderDelta(delta=1))
+        controller.handle(ButtonPress(name="ENCODER_PUSH"))
+        self.assertEqual(
+            bridge.events,
+            [
+                ("short", 62, 100, 0, STEP_AUDITION_DURATION),
+                ("short", 65, 100, 0, STEP_AUDITION_DURATION),
+                ("short", 69, 100, 0, STEP_AUDITION_DURATION),
+            ],
+        )
+        self.assertEqual(controller.active_selection.notes, (62, 65, 69))
+
+    def test_encoder_push_without_bridge_is_safe_in_select_and_steps(self):
+        song, track = self._drum_song()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=None
+        )
+        controller.handle(ButtonPress(name="ENCODER_PUSH"))
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(ButtonPress(name="ENCODER_PUSH"))
+
+        self.assertEqual(controller.active_selection.notes, (36,))
+        self.assertEqual(controller.pad_mode, PadMode.STEPS)
+        self.assertIn(MISSING_BRIDGE_MESSAGE, logs)
+        self.assertIn(MISSING_BRIDGE_MESSAGE, surface.status_messages)
+
+    def test_encoder_push_with_no_active_selection_is_safe_no_op(self):
+        track = FakeTrack(name="Drums", devices=[make_drum_rack(())])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        self.assertIsNone(controller.active_selection)
+
+        controller.handle(ButtonPress(name="ENCODER_PUSH"))
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(ButtonPress(name="ENCODER_PUSH"))
+
+        self.assertEqual(bridge.events, [])
+        self.assertIsNone(controller.display_value)
 
 
 if __name__ == "__main__":
