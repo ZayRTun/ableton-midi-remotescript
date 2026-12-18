@@ -1,4 +1,7 @@
+import sys
+import types
 import unittest
+from unittest import mock
 
 from F1Main.backend import ClipKind, ClipNote, ClipNoteUpdate, TrackMode
 from tests.fakes.live import (
@@ -681,6 +684,114 @@ class FakeLomBackendTests(unittest.TestCase):
 
         self.assertEqual(device.parameters[0].value, 0.75)
         self.assertEqual(device.parameters[0].display_value, "0.75")
+
+
+class LiveAdapterNoteApiTests(unittest.TestCase):
+    def test_add_clip_notes_uses_live_midi_note_specification_objects(self):
+        track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLomBackend(song)
+        self.assertTrue(backend.create_clip(4.0))
+        clip = track.clip_slots[0].clip
+        calls = []
+        clip.add_new_notes = lambda payload: calls.append(payload)
+
+        class ExampleSpecification:
+            def __init__(self, pitch, start_time, duration, velocity, mute):
+                self.pitch = pitch
+                self.start_time = start_time
+                self.duration = duration
+                self.velocity = velocity
+                self.mute = mute
+
+        fake_live = types.SimpleNamespace(
+            Clip=types.SimpleNamespace(
+                MidiNoteSpecification=ExampleSpecification
+            )
+        )
+        with mock.patch.dict(sys.modules, {"Live": fake_live}):
+            self.assertTrue(
+                backend.add_clip_notes(
+                    [ClipNote(pitch=36, start_time=0.5, duration=0.25, velocity=100)]
+                )
+            )
+
+        self.assertEqual(len(calls), 1)
+        payload = calls[0]
+        self.assertIsInstance(payload, tuple)
+        self.assertEqual(len(payload), 1)
+        self.assertIsInstance(payload[0], ExampleSpecification)
+        self.assertEqual(
+            (
+                payload[0].pitch,
+                payload[0].start_time,
+                payload[0].duration,
+                payload[0].velocity,
+                payload[0].mute,
+            ),
+            (36, 0.5, 0.25, 100, False),
+        )
+
+    def test_update_clip_notes_mutates_note_objects_for_apply_note_modifications(self):
+        class ExampleNote:
+            def __init__(
+                self,
+                note_id,
+                pitch,
+                start_time,
+                duration,
+                velocity,
+                mute=False,
+                probability=1.0,
+                velocity_deviation=0.0,
+                release_velocity=64.0,
+            ):
+                self.note_id = note_id
+                self.pitch = pitch
+                self.start_time = start_time
+                self.duration = duration
+                self.velocity = velocity
+                self.mute = mute
+                self.probability = probability
+                self.velocity_deviation = velocity_deviation
+                self.release_velocity = release_velocity
+
+        track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        clip = slot.clip
+        note = ExampleNote(7, 60, 0.0, 0.25, 100)
+        applied = []
+        clip.get_notes_extended = lambda **kwargs: [note]
+        clip.apply_note_modifications = lambda notes: applied.extend(notes)
+        backend = FakeLomBackend(song)
+
+        self.assertTrue(
+            backend.update_clip_notes(
+                [
+                    ClipNoteUpdate(
+                        note_id=7,
+                        original_pitch=60,
+                        original_start_time=0.0,
+                        pitch=62,
+                        start_time=0.125,
+                        duration=0.5,
+                        velocity=50,
+                    )
+                ],
+                1e-3,
+            )
+        )
+
+        self.assertEqual(applied, [note])
+        self.assertIs(applied[0], note)
+        self.assertEqual(
+            (note.pitch, note.start_time, note.duration, note.velocity),
+            (62, 0.125, 0.5, 50),
+        )
 
 
 if __name__ == "__main__":

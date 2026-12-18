@@ -405,21 +405,40 @@ def _match_raw_note(
     return None
 
 
-def _modified_raw_note(raw, update: ClipNoteUpdate) -> dict:
+def _modified_raw_note(raw, update: ClipNoteUpdate):
     pitch, start_time, duration, velocity = _note_target_values(raw, update)
-    return {
-        "note_id": _note_id(raw),
-        "pitch": pitch,
-        "start_time": start_time,
-        "duration": duration,
-        "velocity": velocity,
-        "mute": bool(_note_attribute(raw, "mute", False)),
-        "probability": float(_note_attribute(raw, "probability", 1.0)),
-        "velocity_deviation": float(
-            _note_attribute(raw, "velocity_deviation", 0.0)
-        ),
-        "release_velocity": float(_note_attribute(raw, "release_velocity", 64.0)),
-    }
+    if isinstance(raw, dict):
+        modified = dict(raw)
+        modified["note_id"] = _note_id(raw)
+        modified["pitch"] = pitch
+        modified["start_time"] = start_time
+        modified["duration"] = duration
+        modified["velocity"] = velocity
+        return modified
+    # Live 12 get_notes_extended returns Live.Clip.MidiNote objects. Modify the
+    # detached objects in place and pass them back to apply_note_modifications.
+    try:
+        raw.pitch = int(pitch)
+        raw.start_time = float(start_time)
+        raw.duration = float(duration)
+        raw.velocity = float(velocity)
+        return raw
+    except Exception:
+        return {
+            "note_id": _note_id(raw),
+            "pitch": pitch,
+            "start_time": start_time,
+            "duration": duration,
+            "velocity": velocity,
+            "mute": bool(_note_attribute(raw, "mute", False)),
+            "probability": float(_note_attribute(raw, "probability", 1.0)),
+            "velocity_deviation": float(
+                _note_attribute(raw, "velocity_deviation", 0.0)
+            ),
+            "release_velocity": float(
+                _note_attribute(raw, "release_velocity", 64.0)
+            ),
+        }
 
 
 def _clip_length(clip) -> float:
@@ -891,6 +910,15 @@ class LomLiveBackend:
             return False
         return _clip_is_midi(clip)
 
+    def _midi_note_specification_class(self):
+        try:
+            import Live
+        except Exception:
+            return None
+        clip_module = getattr(Live, "Clip", None)
+        spec_class = getattr(clip_module, "MidiNoteSpecification", None)
+        return spec_class if callable(spec_class) else None
+
     def add_clip_notes(self, notes: Sequence[ClipNote]) -> bool:
         clip = self._selected_clip()
         if clip is None or not _clip_is_midi(clip):
@@ -898,6 +926,26 @@ class LomLiveBackend:
         add_new_notes = getattr(clip, "add_new_notes", None)
         if add_new_notes is None:
             return False
+        notes = list(notes)
+        if not notes:
+            return True
+        spec_class = self._midi_note_specification_class()
+        if spec_class is not None:
+            try:
+                specification_objects = tuple(
+                    spec_class(
+                        pitch=int(note.pitch),
+                        start_time=float(note.start_time),
+                        duration=float(note.duration),
+                        velocity=int(note.velocity),
+                        mute=False,
+                    )
+                    for note in notes
+                )
+                add_new_notes(specification_objects)
+                return True
+            except Exception:
+                pass
         specs = [
             {
                 "pitch": int(note.pitch),
@@ -911,13 +959,13 @@ class LomLiveBackend:
             }
             for note in notes
         ]
-        if not specs:
-            return True
-        try:
-            add_new_notes({"notes": specs})
-        except Exception:
-            return False
-        return True
+        for payload in (tuple(specs), {"notes": specs}):
+            try:
+                add_new_notes(payload)
+                return True
+            except Exception:
+                continue
+        return False
 
     def remove_clip_notes(
         self, pitch: int, start_time: float, tolerance: float
