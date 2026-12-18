@@ -248,6 +248,14 @@ class LiveBackend(Protocol):
 
     def start_recording_into_selected_slot(self) -> bool: ...
 
+    def song_is_playing(self) -> bool: ...
+
+    def song_current_time(self) -> float: ...
+
+    def selected_clip_is_playing(self) -> bool: ...
+
+    def selected_clip_playing_position(self) -> float: ...
+
     def selected_clip_state(self) -> SelectedClipState: ...
 
     def read_clip_notes(
@@ -479,6 +487,16 @@ def _float_attribute(source, name, default):
         return float(getattr(source, name, default))
     except Exception:
         return float(default)
+
+
+def _finite_float(value, default: float) -> float:
+    try:
+        number = float(value)
+    except Exception:
+        return float(default)
+    if number != number or number in (float("inf"), float("-inf")):
+        return float(default)
+    return number
 
 
 def _drum_pads_by_note(device) -> dict:
@@ -818,6 +836,51 @@ class LomLiveBackend:
         except Exception:
             return False
         return True
+
+    def song_is_playing(self) -> bool:
+        try:
+            return bool(getattr(self._song, "is_playing", False))
+        except Exception:
+            return False
+
+    def song_current_time(self) -> float:
+        try:
+            raw = getattr(self._song, "current_song_time", 0.0)
+        except Exception:
+            raw = 0.0
+        return _finite_float(raw, 0.0)
+
+    def selected_clip_is_playing(self) -> bool:
+        slot = self._selected_clip_slot()
+        if slot is None or not getattr(slot, "has_clip", False):
+            return False
+        clip = getattr(slot, "clip", None)
+        for source in (slot, clip):
+            if source is None:
+                continue
+            try:
+                value = getattr(source, "is_playing", None)
+            except Exception:
+                value = None
+            if value is not None:
+                return bool(value)
+        return self.song_is_playing()
+
+    def selected_clip_playing_position(self) -> float:
+        slot = self._selected_clip_slot()
+        clip = None
+        if slot is not None and getattr(slot, "has_clip", False):
+            clip = getattr(slot, "clip", None)
+        if clip is not None:
+            try:
+                raw = getattr(clip, "playing_position", None)
+            except Exception:
+                raw = None
+            if raw is not None:
+                position = _finite_float(raw, -1.0)
+                if position >= 0.0:
+                    return position
+        return self.song_current_time()
 
     def selected_clip_state(self) -> SelectedClipState:
         slot = self._selected_clip_slot()
