@@ -10,6 +10,7 @@ pitches) and moves in scale degrees.
 
 from dataclasses import dataclass, replace
 from enum import Enum
+from typing import Callable
 
 from .backend import STEP_BEATS, ClipNote, TrackMode
 
@@ -119,48 +120,6 @@ class HeldStepEdit:
     changed: bool
 
 
-def _edit_velocity(target: HeldStepTarget, delta: int) -> HeldStepEdit:
-    current = target.notes[0].velocity
-    value = clamp_velocity(current + delta)
-    notes = tuple(replace(note, velocity=value) for note in target.notes)
-    return HeldStepEdit(
-        notes=notes,
-        root_pitch=target.root_pitch,
-        value=value,
-        previous_value=current,
-        changed=value != current,
-    )
-
-
-def _edit_gate(target: HeldStepTarget, delta: int) -> HeldStepEdit:
-    current = gate_steps_from_duration(target.notes[0].duration)
-    steps = clamp_gate_steps(current + delta)
-    duration = gate_duration(steps)
-    notes = tuple(replace(note, duration=duration) for note in target.notes)
-    return HeldStepEdit(
-        notes=notes,
-        root_pitch=target.root_pitch,
-        value=steps,
-        previous_value=current,
-        changed=steps != current,
-    )
-
-
-def _edit_nudge(target: HeldStepTarget, delta: int) -> HeldStepEdit:
-    step_start = target.step_index * STEP_BEATS
-    current = nudge_from_start(target.notes[0].start_time, step_start)
-    nudge = clamp_nudge(current + delta)
-    start_time = nudge_start_time(step_start, nudge)
-    notes = tuple(replace(note, start_time=start_time) for note in target.notes)
-    return HeldStepEdit(
-        notes=notes,
-        root_pitch=target.root_pitch,
-        value=nudge,
-        previous_value=current,
-        changed=nudge != current,
-    )
-
-
 def _edit_pitch(target: HeldStepTarget, delta: int, scale) -> HeldStepEdit | None:
     if scale is None or target.root_pitch is None:
         return None
@@ -193,11 +152,71 @@ def _edit_pitch(target: HeldStepTarget, delta: int, scale) -> HeldStepEdit | Non
     )
 
 
-HELD_STEP_EDITORS = {
-    StepParameter.VELOCITY: _edit_velocity,
-    StepParameter.GATE: _edit_gate,
-    StepParameter.NUDGE: _edit_nudge,
+def _read_velocity(target: HeldStepTarget) -> int:
+    return target.notes[0].velocity
+
+
+def _write_velocity(
+    target: HeldStepTarget, value: int
+) -> tuple[ClipNote, ...]:
+    return tuple(replace(note, velocity=value) for note in target.notes)
+
+
+def _read_gate(target: HeldStepTarget) -> int:
+    return gate_steps_from_duration(target.notes[0].duration)
+
+
+def _write_gate(target: HeldStepTarget, steps: int) -> tuple[ClipNote, ...]:
+    duration = gate_duration(steps)
+    return tuple(replace(note, duration=duration) for note in target.notes)
+
+
+def _read_nudge(target: HeldStepTarget) -> int:
+    step_start = target.step_index * STEP_BEATS
+    return nudge_from_start(target.notes[0].start_time, step_start)
+
+
+def _write_nudge(target: HeldStepTarget, nudge: int) -> tuple[ClipNote, ...]:
+    step_start = target.step_index * STEP_BEATS
+    start_time = nudge_start_time(step_start, nudge)
+    return tuple(replace(note, start_time=start_time) for note in target.notes)
+
+
+@dataclass(frozen=True)
+class _NumericEditSpec:
+    """Read current value, clamp shifted value, and write it onto notes."""
+
+    read: Callable[[HeldStepTarget], int]
+    clamp: Callable[[int], int]
+    write: Callable[[HeldStepTarget, int], tuple[ClipNote, ...]]
+
+
+NUMERIC_STEP_EDITORS = {
+    StepParameter.VELOCITY: _NumericEditSpec(
+        _read_velocity, clamp_velocity, _write_velocity
+    ),
+    StepParameter.GATE: _NumericEditSpec(
+        _read_gate, clamp_gate_steps, _write_gate
+    ),
+    StepParameter.NUDGE: _NumericEditSpec(
+        _read_nudge, clamp_nudge, _write_nudge
+    ),
 }
+
+
+def _edit_numeric(
+    target: HeldStepTarget, delta: int, spec: _NumericEditSpec
+) -> HeldStepEdit:
+    current = spec.read(target)
+    value = spec.clamp(current + delta)
+    notes = spec.write(target, value)
+    return HeldStepEdit(
+        notes=notes,
+        root_pitch=target.root_pitch,
+        value=value,
+        previous_value=current,
+        changed=value != current,
+    )
 
 
 def edit_held_step(
@@ -211,7 +230,7 @@ def edit_held_step(
     """
     if parameter is StepParameter.PITCH:
         return _edit_pitch(target, delta, scale)
-    editor = HELD_STEP_EDITORS.get(parameter)
-    if editor is None:
+    spec = NUMERIC_STEP_EDITORS.get(parameter)
+    if spec is None:
         return None
-    return editor(target, delta)
+    return _edit_numeric(target, delta, spec)

@@ -26,7 +26,7 @@ from F1Main.feedback import LedState
 from F1Main.midi_translation import translate_cc
 from tests.fakes.live import (
     FakeDevice,
-    FakeLiveBackend,
+    FakeLomBackend,
     FakeSong,
     FakeTrack,
     RecordingQuantization,
@@ -38,6 +38,11 @@ from tests.fakes.framework import (
     reset_fake_framework,
 )
 from tests.fakes.surface import FakeNoteBridge, FakeSurfaceOutput
+from tests.fixtures import (
+    build_controller,
+    drum_song,
+    melodic_song,
+)
 
 install_fake_framework()
 
@@ -55,7 +60,7 @@ class RecordingBackendTests(unittest.TestCase):
 
     def test_selected_clip_slot_and_arm_session_record_quantization_round_trip(self):
         song, track = self._drum_song(clip_slots_count=2)
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
 
         self.assertIs(backend.selected_clip_slot(), track.clip_slots[0])
         self.assertFalse(backend.selected_track_armed())
@@ -104,7 +109,7 @@ class RecordingBackendTests(unittest.TestCase):
 
     def test_start_recording_creates_one_bar_clip_for_empty_slot(self):
         song, track = self._drum_song()
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
         slot = track.clip_slots[0]
         self.assertTrue(backend.set_selected_track_armed(True))
         self.assertTrue(backend.set_song_session_record(True))
@@ -131,7 +136,7 @@ class RecordingBackendTests(unittest.TestCase):
                 ]
             }
         )
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
         self.assertTrue(backend.set_selected_track_armed(True))
         self.assertTrue(backend.set_song_session_record(True))
 
@@ -147,7 +152,7 @@ class RecordingBackendTests(unittest.TestCase):
 
     def test_start_recording_without_selected_slot_or_recording_state_is_safe(self):
         song, track = self._drum_song()
-        backend = FakeLiveBackend(song)
+        backend = FakeLomBackend(song)
         slot = track.clip_slots[0]
 
         # Firing without arm/session record does not create or record a clip.
@@ -270,38 +275,20 @@ def build_recording_controller(song=None, bridge="default"):
         song = FakeSong()
     if bridge == "default":
         bridge = FakeNoteBridge()
-    surface = FakeSurfaceOutput()
-    logs = []
-    backend = FakeLiveBackend(song)
-    controller = SequencerController(
-        backend=backend,
-        bridge=bridge,
-        surface=surface,
-        log_message=logs.append,
+    controller, surface, logs, backend = build_controller(
+        song=song, bridge=bridge
     )
     return controller, surface, logs, backend, bridge
 
 
 def _drum_song(populated=(36, 37), clip_slots_count=2):
-    track = FakeTrack(
-        name="Drums",
-        devices=[make_drum_rack(populated)],
-        clip_slots_count=clip_slots_count,
+    return drum_song(
+        populated=populated, clip_slots_count=clip_slots_count
     )
-    song = FakeSong(tracks=[track])
-    song.select_track(track)
-    return song, track
 
 
 def _melodic_song(clip_slots_count=1):
-    track = FakeTrack(
-        name="Synth",
-        devices=[FakeDevice(name="Drift")],
-        clip_slots_count=clip_slots_count,
-    )
-    song = FakeSong(tracks=[track])
-    song.select_track(track)
-    return song, track
+    return melodic_song(clip_slots_count=clip_slots_count)
 
 
 def _audio_song():
@@ -638,7 +625,7 @@ class RecordToggleTests(unittest.TestCase):
         self.assertEqual(slot.fire_calls, [])
 
     def test_record_start_failure_rolls_back_session_record_and_quantization(self):
-        class _FailingStartBackend(FakeLiveBackend):
+        class _FailingStartBackend(FakeLomBackend):
             def start_recording_into_selected_slot(self):
                 return False
 
@@ -665,7 +652,7 @@ class RecordToggleTests(unittest.TestCase):
         self.assertIn(RECORD_FAILED_MESSAGE, surface.status_messages)
 
     def test_session_record_enable_failure_rolls_back_quantization(self):
-        class _FailingSessionBackend(FakeLiveBackend):
+        class _FailingSessionBackend(FakeLomBackend):
             def set_song_session_record(self, enabled):
                 if enabled:
                     return False

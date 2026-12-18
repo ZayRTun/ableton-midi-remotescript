@@ -11,7 +11,6 @@ from F1Main.controller import (
     STEP_EDIT_FAILED_MESSAGE,
     MelodicPickerMode,
     PadMode,
-    SequencerController,
 )
 from F1Main.events import (
     ButtonPress,
@@ -25,43 +24,29 @@ from F1Main.events import (
 from F1Main.feedback import LedState, PadColour
 from tests.fakes.live import (
     FakeDevice,
-    FakeLiveBackend,
     FakeSong,
     FakeTrack,
     make_drum_rack,
 )
-from tests.fakes.surface import FakeNoteBridge, FakeSurfaceOutput
+from tests.fakes.surface import FakeNoteBridge
+from tests.fixtures import build_controller, drum_song, melodic_song
 
 
-def build_controller(song=None, bridge=None):
-    if song is None:
-        song = FakeSong()
-    backend = FakeLiveBackend(song)
-    surface = FakeSurfaceOutput()
-    logs = []
-    controller = SequencerController(
-        backend=backend,
-        bridge=bridge,
-        surface=surface,
-        log_message=logs.append,
-    )
-    return controller, surface, logs, backend
+def _press_each_pad(controller, bridge, surface):
+    notes = []
+    degrees = []
+    for index in range(16):
+        bridge.events.clear()
+        controller.handle(PadPress(index=index))
+        notes.append(bridge.events[0][1])
+        degrees.append(controller.display_value)
+        controller.handle(PadRelease(index=index))
+    return notes, degrees
 
 
 class StepsModeTests(unittest.TestCase):
-    def _drum_song(self, populated=(36, 37), clip_slots_count=1):
-        drum_rack = make_drum_rack(populated)
-        track = FakeTrack(
-            name="Drums",
-            devices=[drum_rack],
-            clip_slots_count=clip_slots_count,
-        )
-        song = FakeSong(tracks=[track])
-        song.select_track(track)
-        return song, track
-
     def test_empty_slot_first_on_step_creates_one_bar_clip_and_auditions(self):
-        song, track = self._drum_song()
+        song, track = drum_song()
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -115,7 +100,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
     def test_releasing_select_pad_after_switching_to_steps_sends_note_off(self):
-        song, track = self._drum_song()
+        song, track = drum_song()
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -133,7 +118,7 @@ class StepsModeTests(unittest.TestCase):
         )
 
     def test_steps_map_pads_to_sixteenth_positions(self):
-        song, track = self._drum_song()
+        song, track = drum_song()
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -170,7 +155,7 @@ class StepsModeTests(unittest.TestCase):
         )
 
     def test_steps_mode_step_matching_uses_pitch_and_start_time_epsilon(self):
-        song, track = self._drum_song(populated=(36, 38))
+        song, track = drum_song(populated=(36, 38))
         slot = track.clip_slots[0]
         slot.create_clip(8.0)
         slot.clip.add_new_notes(
@@ -207,7 +192,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(bridge.events, [])
 
     def test_steps_mode_colours_distinguish_active_other_and_empty_steps(self):
-        song, track = self._drum_song(populated=(36, 38))
+        song, track = drum_song(populated=(36, 38))
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         slot.clip.add_new_notes(
@@ -231,7 +216,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(surface.pad_colours[1], PadColour.DIM_BLUE_GREY)
 
     def test_steps_mode_off_step_adds_note_to_existing_clip_keeping_length(self):
-        song, track = self._drum_song(populated=(36, 38))
+        song, track = drum_song(populated=(36, 38))
         slot = track.clip_slots[0]
         slot.create_clip(8.0)
         slot.clip.add_new_notes(
@@ -276,7 +261,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(len(bridge.events), 1)
 
     def test_steps_mode_audio_clip_is_safe_and_reported(self):
-        song, track = self._drum_song()
+        song, track = drum_song()
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         slot.clip.is_audio_clip = True
@@ -302,7 +287,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(controller.status_message, AUDIO_CLIP_MESSAGE)
 
     def test_steps_mode_unsupported_clip_is_safe_and_reported(self):
-        song, track = self._drum_song()
+        song, track = drum_song()
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         slot.clip.is_audio_clip = False
@@ -321,7 +306,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(bridge.events, [])
 
     def test_steps_mode_remove_note_failure_is_logged_and_keeps_note(self):
-        song, track = self._drum_song()
+        song, track = drum_song()
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         slot.clip.add_new_notes(
@@ -380,7 +365,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(bridge.events, [])
 
     def test_steps_mode_create_clip_failure_is_logged_and_silent(self):
-        song, track = self._drum_song()
+        song, track = drum_song()
         slot = track.clip_slots[0]
 
         def boom(length):
@@ -404,7 +389,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
     def test_steps_mode_add_note_failure_is_logged_and_silent(self):
-        song, track = self._drum_song()
+        song, track = drum_song()
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
 
@@ -428,7 +413,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
     def test_steps_mode_missing_bridge_still_edits_clip(self):
-        song, track = self._drum_song()
+        song, track = drum_song()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=None
         )
@@ -452,7 +437,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
     def test_steps_mode_encoder_cycles_voice_and_rerenders_steps(self):
-        song, track = self._drum_song(populated=(36, 38))
+        song, track = drum_song(populated=(36, 38))
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         slot.clip.add_new_notes(
@@ -478,7 +463,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
 
     def test_steps_mode_refreshes_when_selected_clip_slot_changes(self):
-        song, track = self._drum_song(clip_slots_count=3)
+        song, track = drum_song(clip_slots_count=3)
         slot_a = track.clip_slots[0]
         slot_a.create_clip(4.0)
         slot_a.clip.add_new_notes(
@@ -511,7 +496,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(bridge.events, [])
 
     def test_browse_back_to_select_restores_select_picker_colours(self):
-        song, track = self._drum_song(populated=(36, 38))
+        song, track = drum_song(populated=(36, 38))
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         slot.clip.add_new_notes(
@@ -671,6 +656,25 @@ class PadAuditionTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE)
         self.assertEqual(surface.pad_colours[2], PadColour.BRIGHT_GREEN)
         controller.handle(PadRelease(index=2))
+
+    def test_drum_presence_hint_scans_full_clip_beyond_first_bar(self):
+        drum_rack = make_drum_rack((36, 38))
+        track = FakeTrack(name="Drums", devices=[drum_rack])
+        slot = track.clip_slots[0]
+        slot.create_clip(8.0)
+        slot.clip.add_new_notes(
+            {
+                "notes": [
+                    {"pitch": 38, "start_time": 4.5, "duration": 0.25, "velocity": 100},
+                ]
+            }
+        )
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        controller, surface, logs, backend = build_controller(song=song)
+
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(2), PadColour.DIM_GREEN)
 
     def test_empty_drum_rack_pad_does_not_select_or_audition(self):
         drum_rack = make_drum_rack((36, 40), empty_notes=(38,))
@@ -1093,33 +1097,6 @@ class BrowseModeTests(unittest.TestCase):
         self.assertEqual(bridge.events, [])
 
 
-def _melodic_song(root_note=0, scale_intervals=None, clip_slots_count=1):
-    track = FakeTrack(
-        name="Synth",
-        devices=[FakeDevice(name="Drift")],
-        clip_slots_count=clip_slots_count,
-    )
-    song = FakeSong(
-        tracks=[track],
-        root_note=root_note,
-        scale_intervals=scale_intervals,
-    )
-    song.select_track(track)
-    return song, track
-
-
-def _press_each_pad(controller, bridge, surface):
-    notes = []
-    degrees = []
-    for index in range(16):
-        bridge.events.clear()
-        controller.handle(PadPress(index=index))
-        notes.append(bridge.events[0][1])
-        degrees.append(controller.display_value)
-        controller.handle(PadRelease(index=index))
-    return notes, degrees
-
-
 class MelodicPickerTests(unittest.TestCase):
     MAJOR_16_FROM_C3 = [
         60, 62, 64, 65, 67, 69, 71, 72,
@@ -1127,7 +1104,7 @@ class MelodicPickerTests(unittest.TestCase):
     ]
 
     def test_melodic_notes_picker_maps_sixteen_major_scale_notes_in_pad_order(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
 
@@ -1141,7 +1118,7 @@ class MelodicPickerTests(unittest.TestCase):
         )
 
     def test_melodic_picker_handles_pentatonic_and_minor_scales(self):
-        pentatonic, _ = _melodic_song(
+        pentatonic, _ = melodic_song(
             root_note=0, scale_intervals=[0, 2, 4, 7, 9]
         )
         bridge = FakeNoteBridge()
@@ -1163,7 +1140,7 @@ class MelodicPickerTests(unittest.TestCase):
             [1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 1],
         )
 
-        a_minor, _ = _melodic_song(
+        a_minor, _ = melodic_song(
             root_note=9,
             scale_intervals=[0, 2, 3, 5, 7, 8, 10],
         )
@@ -1183,7 +1160,7 @@ class MelodicPickerTests(unittest.TestCase):
 
     def test_invalid_or_empty_scale_intervals_fall_back_to_major(self):
         for bad_intervals in ([], [0, 2, "x"], [0, 2, 99]):
-            song, track = _melodic_song(
+            song, track = melodic_song(
                 root_note=0, scale_intervals=bad_intervals
             )
             bridge = FakeNoteBridge()
@@ -1194,7 +1171,7 @@ class MelodicPickerTests(unittest.TestCase):
             self.assertEqual(notes, self.MAJOR_16_FROM_C3)
 
     def test_refresh_picks_up_changed_song_root_and_scale(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
 
@@ -1232,7 +1209,7 @@ class MelodicPickerTests(unittest.TestCase):
         self.assertEqual(notes, self.MAJOR_16_FROM_C3)
 
     def test_pad_press_selects_note_and_auditions_held_through_bridge(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
 
@@ -1251,7 +1228,7 @@ class MelodicPickerTests(unittest.TestCase):
         )
 
     def test_melodic_select_colours_show_active_presence_and_dim_states(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         slot.clip.add_new_notes(
@@ -1277,7 +1254,7 @@ class MelodicPickerTests(unittest.TestCase):
         controller.handle(PadRelease(index=3))
 
     def test_melodic_pad_press_without_bridge_still_selects_and_shows_degree(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         controller, surface, logs, backend = build_controller(song=song, bridge=None)
 
         controller.handle(PadPress(index=4))  # G, degree 5
@@ -1289,7 +1266,7 @@ class MelodicPickerTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
 
     def test_encoder_shifts_starting_octave_and_clamps_safely(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
 
@@ -1334,7 +1311,7 @@ class MelodicPickerTests(unittest.TestCase):
         controller.handle(PadRelease(index=15))
 
     def test_octave_clamp_depends_on_root_note_midi_range(self):
-        song, track = _melodic_song(root_note=11)  # B3 = MIDI 71
+        song, track = melodic_song(root_note=11)  # B3 = MIDI 71
         controller, surface, logs, backend = build_controller(song=song)
 
         self.assertEqual(controller.active_selection.notes, (71,))
@@ -1347,7 +1324,7 @@ class MelodicPickerTests(unittest.TestCase):
         controller.handle(PadRelease(index=15))
 
     def test_melodic_steps_toggle_active_scale_note_with_short_audition(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
 
@@ -1389,7 +1366,7 @@ class MelodicPickerTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
 
     def test_melodic_steps_presence_hint_refreshes_when_returning_to_select(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
 
@@ -1410,7 +1387,7 @@ class MelodicPickerTests(unittest.TestCase):
 
 class ChordsPickerTests(unittest.TestCase):
     def test_type_toggles_melodic_notes_and_chords_with_led_and_default_triad(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -1459,7 +1436,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
 
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
@@ -1473,7 +1450,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.button_led("TYPE"), LedState.BRIGHT)
 
     def test_chord_picker_presents_diatonic_triads_by_degree_in_pad_order(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -1541,7 +1518,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(bridge.events, [])
 
     def test_chord_picker_follows_live_root_and_scale(self):
-        song, track = _melodic_song(root_note=2)  # D major
+        song, track = melodic_song(root_note=2)  # D major
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -1574,7 +1551,7 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(PadRelease(index=1))
 
     def test_chord_picker_wraps_safely_for_non_seven_note_scales(self):
-        song, track = _melodic_song(
+        song, track = melodic_song(
             root_note=0, scale_intervals=[0, 2, 4, 7, 9]
         )
         bridge = FakeNoteBridge()
@@ -1608,7 +1585,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(bridge.events, [])
         self.assertEqual(controller.display_value, 5)
 
-        three_note_song, _ = _melodic_song(
+        three_note_song, _ = melodic_song(
             root_note=0, scale_intervals=[0, 4, 7]
         )
         controller, surface, logs, backend = build_controller(
@@ -1632,7 +1609,7 @@ class ChordsPickerTests(unittest.TestCase):
         )
 
     def test_chord_pad_press_selects_and_auditions_all_tones_together(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -1666,7 +1643,7 @@ class ChordsPickerTests(unittest.TestCase):
         )
 
     def test_chord_pad_press_without_bridge_still_selects_and_shows_degree(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         controller, surface, logs, backend = build_controller(
             song=song, bridge=None
         )
@@ -1682,7 +1659,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertIn(MISSING_BRIDGE_MESSAGE, logs)
 
     def test_chord_pad_colours_show_presence_hint_for_complete_chords_only(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         slot.clip.add_new_notes(
@@ -1722,7 +1699,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(surface.pad_colours[0], PadColour.DIM_GREEN)
 
     def test_chord_presence_hint_updates_after_adding_chord_step(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -1746,7 +1723,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(2), PadColour.DIM_BLUE)
 
     def test_chord_presence_hint_scans_full_clip_beyond_first_bar(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         slot = track.clip_slots[0]
         slot.create_clip(8.0)
         slot.clip.add_new_notes(
@@ -1771,7 +1748,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(2), PadColour.DIM_BLUE)
 
     def test_encoder_shifts_octave_in_chords_and_keeps_selected_degree(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="TYPE"))
 
@@ -1792,7 +1769,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.display_code, 3)
 
     def test_chord_steps_on_adds_all_triad_tones_as_unit_and_auditions_chord(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -1838,7 +1815,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
 
     def test_chord_steps_off_removes_only_chord_tones_at_that_step(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         slot.clip.add_new_notes(
@@ -1874,7 +1851,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
 
     def test_steps_chord_partial_step_shows_dim_blue_grey_not_off(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         slot.clip.add_new_notes(
@@ -1905,7 +1882,7 @@ class ChordsPickerTests(unittest.TestCase):
         )
 
     def test_chord_step_completes_partial_chord_without_duplicating_tone(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         slot.clip.add_new_notes(
@@ -1943,18 +1920,8 @@ class ChordsPickerTests(unittest.TestCase):
 
 
 class EncoderNavigationTests(unittest.TestCase):
-    def _drum_song(self, populated=(36, 38, 51)):
-        track = FakeTrack(
-            name="Drums",
-            devices=[make_drum_rack(populated)],
-            clip_slots_count=2,
-        )
-        song = FakeSong(tracks=[track])
-        song.select_track(track)
-        return song, track
-
     def test_steps_drum_encoder_cycles_all_sixteen_pads_wrapping(self):
-        song, track = self._drum_song()
+        song, track = drum_song(populated=(36, 38, 51))
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -1985,7 +1952,7 @@ class EncoderNavigationTests(unittest.TestCase):
         self.assertEqual(bridge.events, [])
 
     def test_steps_melodic_notes_encoder_cycles_picker_indices_with_wrap(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -2028,7 +1995,7 @@ class EncoderNavigationTests(unittest.TestCase):
         self.assertEqual(bridge.events, [])
 
     def test_steps_chords_encoder_cycles_chord_degrees_with_wrap(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -2064,7 +2031,7 @@ class EncoderNavigationTests(unittest.TestCase):
     def test_steps_chords_encoder_wraps_within_available_degrees_for_short_scales(
         self,
     ):
-        song, track = _melodic_song(
+        song, track = melodic_song(
             root_note=0, scale_intervals=[0, 2, 4, 7, 9]
         )
         controller, surface, logs, backend = build_controller(song=song)
@@ -2090,7 +2057,7 @@ class EncoderNavigationTests(unittest.TestCase):
         self.assertEqual(surface.displays, [5, 1, 2])
 
     def test_steps_held_step_shows_cyan_and_blocks_encoder_cycling(self):
-        song, track = self._drum_song(populated=(36, 38))
+        song, track = drum_song(populated=(36, 38))
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         slot.clip.add_new_notes(
@@ -2137,7 +2104,7 @@ class EncoderNavigationTests(unittest.TestCase):
         self.assertEqual(controller.display_value, 2)
 
     def test_steps_held_off_step_shows_cyan_until_release_then_on_green(self):
-        song, track = self._drum_song(populated=(36, 38))
+        song, track = drum_song(populated=(36, 38))
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -2156,7 +2123,7 @@ class EncoderNavigationTests(unittest.TestCase):
     def test_melodic_steps_held_step_edits_velocity_instead_of_cycling(self):
         for picker_mode in ("notes", "chords"):
             with self.subTest(picker_mode=picker_mode):
-                song, track = _melodic_song(root_note=0)
+                song, track = melodic_song(root_note=0)
                 bridge = FakeNoteBridge()
                 controller, surface, logs, backend = build_controller(
                     song=song, bridge=bridge
@@ -2187,7 +2154,7 @@ class EncoderNavigationTests(unittest.TestCase):
                 self.assertEqual(controller.display_value, 2)
 
     def test_held_step_clears_on_mode_clip_and_track_changes(self):
-        song, track = self._drum_song(populated=(36, 38))
+        song, track = drum_song(populated=(36, 38), clip_slots_count=2)
         other = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
         song.tracks.append(other)
         controller, surface, logs, backend = build_controller(song=song)
@@ -2213,7 +2180,7 @@ class EncoderNavigationTests(unittest.TestCase):
         self.assertIsNone(controller.held_step_index)
 
     def test_select_encoder_behaviour_remains_intact_after_steps_cycling(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(EncoderDelta(delta=1))
@@ -2229,17 +2196,8 @@ class EncoderNavigationTests(unittest.TestCase):
 
 
 class EncoderPushAuditionTests(unittest.TestCase):
-    def _drum_song(self, populated=(36, 38)):
-        track = FakeTrack(
-            name="Drums",
-            devices=[make_drum_rack(populated)],
-        )
-        song = FakeSong(tracks=[track])
-        song.select_track(track)
-        return song, track
-
     def test_encoder_push_auditions_active_drum_voice_in_select_and_steps(self):
-        song, track = self._drum_song()
+        song, track = drum_song()
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -2262,7 +2220,7 @@ class EncoderPushAuditionTests(unittest.TestCase):
         self.assertEqual(controller.pad_mode, PadMode.STEPS)
 
     def test_encoder_push_auditions_active_melodic_note_in_select_and_steps(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -2285,7 +2243,7 @@ class EncoderPushAuditionTests(unittest.TestCase):
         self.assertEqual(controller.display_value, 2)
 
     def test_encoder_push_auditions_all_chord_tones_in_select_and_steps(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -2317,7 +2275,7 @@ class EncoderPushAuditionTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.notes, (62, 65, 69))
 
     def test_encoder_push_without_bridge_is_safe_in_select_and_steps(self):
-        song, track = self._drum_song()
+        song, track = drum_song()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=None
         )

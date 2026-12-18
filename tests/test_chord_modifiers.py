@@ -5,7 +5,6 @@ from F1Main.controller import (
     STEP_AUDITION_DURATION,
     MelodicPickerMode,
     PadMode,
-    SequencerController,
 )
 from F1Main.events import ButtonPress, EncoderDelta, PadPress, PadRelease
 from F1Main.feedback import LedState, PadColour
@@ -16,40 +15,14 @@ from tests.fakes.framework import (
 )
 from tests.fakes.live import (
     FakeDevice,
-    FakeLiveBackend,
     FakeSong,
     FakeTrack,
     make_drum_rack,
 )
-from tests.fakes.surface import FakeNoteBridge, FakeSurfaceOutput
+from tests.fakes.surface import FakeNoteBridge
+from tests.fixtures import build_controller, melodic_song
 
 install_fake_framework()
-
-
-def build_controller(song=None, bridge=None):
-    if song is None:
-        song = FakeSong()
-    backend = FakeLiveBackend(song)
-    surface = FakeSurfaceOutput()
-    logs = []
-    controller = SequencerController(
-        backend=backend,
-        bridge=bridge,
-        surface=surface,
-        log_message=logs.append,
-    )
-    return controller, surface, logs, backend
-
-
-def _melodic_song(root_note=0, scale_intervals=None):
-    track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
-    song = FakeSong(
-        tracks=[track],
-        root_note=root_note,
-        scale_intervals=scale_intervals,
-    )
-    song.select_track(track)
-    return song, track
 
 
 def _press(controller, name):
@@ -58,7 +31,7 @@ def _press(controller, name):
 
 class ChordSeventhTests(unittest.TestCase):
     def test_s1_toggles_seventh_on_off_updating_chord_audition_and_led(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -113,7 +86,7 @@ class ChordSeventhTests(unittest.TestCase):
 
 class ChordInversionTests(unittest.TestCase):
     def test_s2_cycles_triads_root_first_second_and_shows_number(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -140,7 +113,7 @@ class ChordInversionTests(unittest.TestCase):
         self.assertEqual(surface.displays[-1], 0)
 
     def test_inversion_applies_to_selected_degree_and_auditions_voicing(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -248,7 +221,7 @@ class ChordInversionTests(unittest.TestCase):
             expected,
         ) in cases:
             with self.subTest(scale=label):
-                song, _ = _melodic_song(
+                song, _ = melodic_song(
                     root_note=root_note, scale_intervals=list(intervals)
                 )
                 controller, surface, logs, backend = build_controller(song=song)
@@ -286,7 +259,7 @@ if __name__ == "__main__":
 
 class ChordModifierPresenceAndStepsTests(unittest.TestCase):
     def test_presence_hint_reflects_current_seventh_and_inversion_voicing(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         slot.clip.add_new_notes(
@@ -328,7 +301,7 @@ class ChordModifierPresenceAndStepsTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
 
     def test_steps_placed_with_seventh_and_inversion_match_and_remove_as_voicing(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -383,7 +356,7 @@ class ChordModifierPresenceAndStepsTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
     def test_switching_voicing_updates_selection_and_never_rewrites_clip_notes(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -477,7 +450,7 @@ class ChordModifierNoOpTests(unittest.TestCase):
         self.assertEqual(bridge.events, [])
 
     def test_s1_s2_are_noops_in_melodic_notes_submode(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -501,7 +474,7 @@ class ChordModifierNoOpTests(unittest.TestCase):
         self.assertEqual(bridge.events, [])
 
     def test_s1_s2_are_noops_in_steps_mode_even_with_chords_selected(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -528,7 +501,7 @@ class ChordModifierNoOpTests(unittest.TestCase):
         self.assertEqual(controller.display_value, 1)
 
     def test_s2_in_steps_mode_does_not_advance_inversion_with_seventh_enabled(self):
-        song, track = _melodic_song(root_note=0)
+        song, track = melodic_song(root_note=0)
         controller, surface, logs, backend = build_controller(song=song)
         _press(controller, "TYPE")
         _press(controller, "S1")
@@ -552,7 +525,7 @@ class ChordModifierNoOpTests(unittest.TestCase):
 
 class ChordVoicingEdgeTests(unittest.TestCase):
     def test_inversion_and_seventh_clamp_safely_at_maximum_octave(self):
-        song, track = _melodic_song(
+        song, track = melodic_song(
             root_note=0, scale_intervals=list(range(12))
         )
         controller, surface, logs, backend = build_controller(song=song)
@@ -592,7 +565,7 @@ class ChordVoicingEdgeTests(unittest.TestCase):
         )
 
     def test_short_scale_inversions_stay_ascending_and_duplicate_free(self):
-        song, track = _melodic_song(
+        song, track = melodic_song(
             root_note=0, scale_intervals=[0, 2, 4, 6]
         )
         controller, surface, logs, backend = build_controller(song=song)

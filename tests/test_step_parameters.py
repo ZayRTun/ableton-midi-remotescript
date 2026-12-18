@@ -5,50 +5,18 @@ from F1Main.backend import STEP_BEATS, TrackMode
 from F1Main.controller import (
     MISSING_BRIDGE_MESSAGE,
     STEP_EDIT_FAILED_MESSAGE,
-    SequencerController,
 )
 from F1Main.events import ButtonPress, EncoderDelta, PadPress, PadRelease
 from F1Main.feedback import PadColour
 from F1Main.midi_translation import translate_cc
 from tests.fakes.live import (
     FakeDevice,
-    FakeLiveBackend,
     FakeSong,
     FakeTrack,
     make_drum_rack,
 )
-from tests.fakes.surface import FakeNoteBridge, FakeSurfaceOutput
-
-
-def build_controller(song=None, bridge=None):
-    if song is None:
-        song = FakeSong()
-    backend = FakeLiveBackend(song)
-    surface = FakeSurfaceOutput()
-    logs = []
-    controller = SequencerController(
-        backend=backend,
-        bridge=bridge,
-        surface=surface,
-        log_message=logs.append,
-    )
-    return controller, surface, logs, backend
-
-
-def drum_song(populated=(36, 38)):
-    track = FakeTrack(name="Drums", devices=[make_drum_rack(populated)])
-    song = FakeSong(tracks=[track])
-    song.select_track(track)
-    return song, track
-
-
-def melodic_song(root_note=0, scale_intervals=None):
-    track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
-    song = FakeSong(
-        tracks=[track], root_note=root_note, scale_intervals=scale_intervals
-    )
-    song.select_track(track)
-    return song, track
+from tests.fakes.surface import FakeNoteBridge
+from tests.fixtures import build_controller, drum_song, melodic_song
 
 
 def enter_steps(controller):
