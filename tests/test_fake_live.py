@@ -127,6 +127,56 @@ class FakeLiveBackendTests(unittest.TestCase):
         song.select_track(empty_track)
         self.assertEqual(backend.selected_track_mode(), TrackMode.NONE)
 
+    def test_make_drum_rack_models_sixteen_visible_pads(self):
+        rack = make_drum_rack((36, 40), empty_notes=(38,))
+
+        self.assertEqual(len(rack.drum_pads), 16)
+        self.assertEqual([pad.note for pad in rack.drum_pads], list(range(36, 52)))
+        self.assertEqual(
+            [pad.note for pad in rack.drum_pads if pad.chains],
+            [36, 40],
+        )
+
+    def test_drum_pads_expose_sixteen_slots_ordered_from_note_36(self):
+        rack = make_drum_rack((37, 51), empty_notes=(38,))
+        track = FakeTrack(name="Drums", devices=[rack])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLiveBackend(song)
+
+        pads = backend.drum_pads()
+
+        self.assertEqual(len(pads), 16)
+        self.assertEqual([pad.index for pad in pads], list(range(16)))
+        self.assertEqual([pad.note for pad in pads], list(range(36, 52)))
+        self.assertEqual([pad.note for pad in pads if pad.populated], [37, 51])
+        self.assertEqual(backend.drum_pad_notes(), (37, 51))
+
+    def test_drum_notes_with_steps_reads_selected_clip_slot(self):
+        rack = make_drum_rack((36, 40), empty_notes=(38,))
+        track = FakeTrack(name="Drums", devices=[rack], clip_slots_count=2)
+        song = FakeSong(tracks=[track])
+        song.select_track(track, clip_slot_index=0)
+        backend = FakeLiveBackend(song)
+
+        self.assertEqual(backend.drum_notes_with_steps(), frozenset())
+
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        slot.clip.add_new_notes(
+            {
+                "notes": [
+                    {"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+                    {"pitch": 38, "start_time": 1.0, "duration": 0.25, "velocity": 100},
+                    {"pitch": 38, "start_time": 1.5, "duration": 0.25, "velocity": 100},
+                ]
+            }
+        )
+        self.assertEqual(backend.drum_notes_with_steps(), frozenset({36, 38}))
+
+        song.select_track(track, clip_slot_index=1)
+        self.assertEqual(backend.drum_notes_with_steps(), frozenset())
+
     def test_device_parameters_are_mutable(self):
         parameter = FakeDeviceParameter(name="Cutoff", value=0.5, min=0.0, max=1.0)
         device = FakeDevice(name="Drift", parameters=[parameter])

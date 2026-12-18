@@ -156,6 +156,44 @@ class F1MainShellTests(unittest.TestCase):
             [(0x90, 36, 100), (0x80, 36, 0)],
         )
 
+    def test_selected_track_change_enters_drum_mode_and_encoder_cycles_pad(self):
+        self.song.select_track(self.melodic_track)
+        main, bridge = self._create_with_bridge()
+
+        self.song.select_track(self.drum_track)
+        main._on_selected_track_changed()
+
+        pad_3 = find_control(main, 22)
+        pad_3.receive_value(127)
+        self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 38, 100)])
+        self.assertIn((0xBC, 43, 3), self.main_c_instance.sent_midi)
+
+        pad_3.receive_value(0)
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [(0x90, 38, 100), (0x80, 38, 0)],
+        )
+
+        encoder_turn = find_control(main, control_map.ENCODER_TURN_CC)
+        encoder_turn.receive_value(1)
+        self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 38, 100), (0x80, 38, 0)])
+        display_messages = [
+            value
+            for status, cc, value in self.main_c_instance.sent_midi
+            if status == (0xB0 | control_map.MIDI_CHANNEL)
+            and cc == control_map.DISPLAY_CC
+        ]
+        self.assertEqual(display_messages, [3, 4])
+
+        self.song.select_track(FakeTrack(name="Audio", has_midi_input=False))
+        main._on_selected_track_changed()
+        self.bridge_c_instance.sent_midi.clear()
+        pad_1 = find_control(main, 20)
+        pad_1.receive_value(127)
+        pad_1.receive_value(0)
+        encoder_turn.receive_value(1)
+        self.assertEqual(self.bridge_c_instance.sent_midi, [])
+
     def test_other_control_ccs_are_forwarded_without_errors(self):
         main, bridge = self._create_with_bridge()
 

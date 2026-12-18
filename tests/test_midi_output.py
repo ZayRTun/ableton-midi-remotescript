@@ -1,6 +1,6 @@
 import unittest
 
-from F1Main.feedback import LedState, PadColour
+from F1Main.feedback import PAD_COLOUR_MIDI_VALUES, LedState, PadColour
 from F1Main.midi_output import F1MidiOutput
 
 
@@ -61,6 +61,32 @@ class MidiOutputTests(unittest.TestCase):
         self.output.show_display(0)
 
         self.assertEqual(self.sent, [(0xBC, 43, 16), (0xBC, 43, 0)])
+
+    def test_pad_colour_table_maps_every_semantic_state_to_indexed_value(self):
+        expected = {
+            PadColour.OFF: 0x00,
+            PadColour.DIM_BLUE: 0x21,
+            PadColour.DIM_GREEN: 0x22,
+            PadColour.DIM_BLUE_GREY: 0x23,
+            PadColour.BRIGHT_GREEN: 0x42,
+            PadColour.BRIGHT_WHITE: 0x43,
+            PadColour.BRIGHT_YELLOW: 0x44,
+            PadColour.CYAN: 0x45,
+        }
+
+        self.assertEqual(PAD_COLOUR_MIDI_VALUES, expected)
+        self.assertEqual(set(PAD_COLOUR_MIDI_VALUES), set(PadColour))
+        values = list(PAD_COLOUR_MIDI_VALUES.values())
+        self.assertEqual(len(values), len(set(values)))
+        for value in values:
+            self.assertGreaterEqual(value, 0)
+            self.assertLessEqual(value, 127)
+
+    def test_each_semantic_pad_colour_sends_its_mapped_value(self):
+        for colour, value in PAD_COLOUR_MIDI_VALUES.items():
+            self.sent.clear()
+            self.output.set_pad_colour(0, colour)
+            self.assertEqual(self.sent, [(0xBC, 20, value)])
 
     def test_status_messages_are_forwarded(self):
         self.output.show_status("hello")

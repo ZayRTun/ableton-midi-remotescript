@@ -209,9 +209,15 @@ class FakeDevice:
 
 
 def make_drum_rack(populated_notes, empty_notes=()):
-    pads = [FakeDrumPad.populated(note) for note in populated_notes]
-    pads.extend(FakeDrumPad(note=note) for note in empty_notes)
-    pads.sort(key=lambda pad: pad.note)
+    populated = {int(note) for note in populated_notes}
+    explicit_notes = populated | {int(note) for note in empty_notes}
+    visible_notes = explicit_notes | set(range(36, 52))
+    pads = [
+        FakeDrumPad.populated(note)
+        if note in populated
+        else FakeDrumPad(note=note)
+        for note in sorted(visible_notes)
+    ]
     return FakeDevice(
         name="Drum Rack",
         drum_pads=pads,
