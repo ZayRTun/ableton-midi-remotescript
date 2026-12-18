@@ -1,4 +1,4 @@
-# Setup: F1 Sequencer Remote Scripts (tickets #2–#5)
+# Setup: F1 Sequencer Remote Scripts (tickets #2–#6)
 
 This covers the minimum setup to load `F1Main` and `F1Bridge` in Ableton Live
 12 Lite (macOS), verify the pad → controller → bridge → IAC → Live track
@@ -173,6 +173,38 @@ When the selected MIDI track contains an instrument other than a Drum Rack,
   where those LOM listeners exist) and on any track/scene refresh hook
   otherwise.
 
+### Melodic Chords picker behaviour
+
+In Melodic Select mode, press **TYPE** to toggle the picker between Notes and
+Chords. The TYPE LED is bright in Chords and off in Notes. TYPE is a no-op in
+Drum mode and in Steps mode.
+
+- Chords are built from Live's global scale: the triad for degree d uses scale
+  degrees d, d+2 and d+4, wrapping modulo the scale length across octaves. The
+  current Select octave sets the root octave, and Live root/scale changes
+  update the chords.
+- Pads 1–7 present the diatonic triads by degree I–vii for a 7-note scale.
+  Scales with N < 7 notes present N degree pads (displayed `1`–`N`) with the
+  remaining pads off; scales with N > 7 show degrees 1–7. Wrapped triads
+  always contain three distinct pitches.
+- The default active selection in Chords sub-mode is the degree 1 triad.
+  Pressing a chord pad selects the whole triad, shows its degree `1`–`7` (or
+  `1`–`N`) on the display, and auditions all chord tones together through the
+  bridge: Note On (velocity 100) for every tone on press, Note Off for every
+  tone on release. A missing bridge is safe: selection and display still work.
+- Pad colours in Select mode: active chord bright green; degree pads whose
+  complete triad appears at any of the first 16 steps get the dim green
+  presence hint; other degree pads are dim blue; pads beyond the available
+  degrees are off.
+- Turning the encoder in Chords Select shifts the starting octave and shows the
+  current octave number, keeping the selected degree.
+- In Steps mode the active chord toggles as one unit: turning a step ON adds
+  all triad tones at that step with shared start time, duration 0.25 beat and
+  velocity 100 (completing an existing partial chord without duplicating its
+  tone) and auditions the chord briefly; turning the step OFF removes only
+  that chord's tones at that step, silently, leaving other notes untouched.
+  A step is ON only when all triad tones exist at the step start.
+
 ### Drum Steps behaviour
 
 Press **BROWSE** to latch between Select mode and Steps mode. The BROWSE LED is
@@ -253,5 +285,14 @@ encoder while in Steps mode).
     new octave number and the layout shifts, clamping near MIDI 0/127. Press
     BROWSE and toggle melodic notes at 1/16 steps, then return to Select to
     confirm presence hints.
+
+12. On a non-Drum-Rack MIDI track in Select mode, press TYPE: the TYPE LED
+    should light and pads 1–7 should present the diatonic triads of Live's
+    scale with pad 1 bright green (default degree 1 triad). Press a chord pad:
+    all tones should sound together and release together, and the display
+    should show the chord degree. Change Live's root/scale (including a
+    pentatonic scale) and confirm the chords follow and non-degree pads stay
+    off. Press BROWSE to Steps and toggle a step: all chord tones should be
+    added/removed together; return to Select and confirm presence hints.
 
 Manual verification in Live with the F1 hardware is still pending.

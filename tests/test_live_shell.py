@@ -314,6 +314,38 @@ class F1MainShellTests(unittest.TestCase):
             pad_messages[21],
             PAD_COLOUR_MIDI_VALUES[PadColour.BRIGHT_GREEN],
         )
+    def test_type_toggles_chords_and_auditions_triad_through_bridge(self):
+        self.song.select_track(self.melodic_track)
+        main, bridge = self._create_with_bridge()
+
+        type_button = find_control(main, control_map.TYPE_CC)
+        type_button.receive_value(127)
+        type_button.receive_value(0)
+        self.assertIn(
+            (0xBC, control_map.TYPE_CC, 127), self.main_c_instance.sent_midi
+        )
+
+        pad_1 = find_control(main, 20)
+        pad_1.receive_value(127)
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [(0x90, 60, 100), (0x90, 64, 100), (0x90, 67, 100)],
+        )
+        pad_1.receive_value(0)
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [
+                (0x90, 60, 100),
+                (0x90, 64, 100),
+                (0x90, 67, 100),
+                (0x80, 60, 0),
+                (0x80, 64, 0),
+                (0x80, 67, 0),
+            ],
+        )
+        self.assertIn(
+            (0xBC, control_map.DISPLAY_CC, 1), self.main_c_instance.sent_midi
+        )
 
 
 if __name__ == "__main__":
