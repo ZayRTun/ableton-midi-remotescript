@@ -1,0 +1,323 @@
+"""In-memory fake Live Object Model objects for headless tests.
+
+The fake mirrors the small subset of LOM that the F1 sequencer uses. Extend it
+in the same LOM-shaped style as later tickets need more of the API.
+"""
+
+from dataclasses import dataclass, field, replace
+from enum import IntEnum
+
+from F1Main.backend import LomLiveBackend
+
+
+class RecordingQuantization(IntEnum):
+    OFF = 0
+    QUARTER = 1
+    EIGHTH = 2
+    EIGHTH_TRIPLET = 3
+    EIGHTH_PLUS_EIGHTH_TRIPLET = 4
+    SIXTEENTH = 5
+    SIXTEENTH_TRIPLET = 6
+    SIXTEENTH_PLUS_SIXTEENTH_TRIPLET = 7
+    THIRTY_SECOND = 8
+
+
+@dataclass
+class FakeNote:
+    pitch: int
+    start_time: float
+    duration: float
+    velocity: int = 100
+    mute: bool = False
+    probability: float = 1.0
+    velocity_deviation: float = 0.0
+    release_velocity: float = 64.0
+    id: int = 0
+
+
+class FakeClip:
+    def __init__(self, length=4.0):
+        self.length = float(length)
+        self.notes = []
+        self._next_note_id = 1
+
+    def add_new_notes(self, notes):
+        if isinstance(notes, dict):
+            notes = notes.get("notes", ())
+        for spec in notes:
+            self.notes.append(self._note_from_spec(spec))
+        self.notes.sort(key=lambda note: (note.start_time, note.pitch))
+
+    def _note_from_spec(self, spec):
+        if isinstance(spec, dict):
+            getter = spec.get
+        else:
+            def getter(name, default=None):
+                return getattr(spec, name, default)
+
+        note = FakeNote(
+            pitch=int(getter("pitch")),
+            start_time=float(getter("start_time")),
+            duration=float(getter("duration")),
+            velocity=int(getter("velocity", 100)),
+            mute=bool(getter("mute", False)),
+            probability=float(getter("probability", 1.0)),
+            velocity_deviation=float(getter("velocity_deviation", 0.0)),
+            release_velocity=float(getter("release_velocity", 64.0)),
+            id=self._next_note_id,
+        )
+        self._next_note_id += 1
+        return note
+
+    def get_notes_extended(
+        self, from_time=0.0, from_pitch=0, time_span=None, pitch_span=128
+    ):
+        if time_span is None:
+            time_span = self.length
+        end_time = from_time + time_span
+        end_pitch = from_pitch + pitch_span
+        return [
+            replace(note)
+            for note in self.notes
+            if from_time <= note.start_time < end_time
+            and from_pitch <= note.pitch < end_pitch
+        ]
+
+    def get_all_notes_extended(self):
+        return [replace(note) for note in self.notes]
+
+    def get_notes_by_id(self, note_ids):
+        wanted = set(note_ids)
+        return [replace(note) for note in self.notes if note.id in wanted]
+
+    def remove_notes_extended(
+        self, from_time=0.0, from_pitch=0, time_span=None, pitch_span=128
+    ):
+        if time_span is None:
+            time_span = self.length
+        end_time = from_time + time_span
+        end_pitch = from_pitch + pitch_span
+        self.notes = [
+            note
+            for note in self.notes
+            if not (
+                from_time <= note.start_time < end_time
+                and from_pitch <= note.pitch < end_pitch
+            )
+        ]
+
+    def remove_notes_by_id(self, note_ids):
+        wanted = set(note_ids)
+        self.notes = [note for note in self.notes if note.id not in wanted]
+
+    def apply_note_modifications(self, notes):
+        replacements = {note.id: note for note in notes}
+        updated = []
+        for note in self.notes:
+            replacement = replacements.pop(note.id, None)
+            updated.append(replace(replacement) if replacement is not None else note)
+        for extra in replacements.values():
+            updated.append(replace(extra))
+        self.notes = updated
+        self.notes.sort(key=lambda note: (note.start_time, note.pitch))
+
+    def deselect_all_notes(self):
+        pass
+
+
+class FakeClipSlot:
+    def __init__(self):
+        self._clip = None
+        self.is_playing = False
+        self.is_recording = False
+        self.is_triggered = False
+
+    @property
+    def has_clip(self):
+        return self._clip is not None
+
+    @property
+    def clip(self):
+        return self._clip
+
+    def create_clip(self, length):
+        if self._clip is not None:
+            raise RuntimeError("Clip slot already contains a clip")
+        self._clip = FakeClip(length)
+
+    def delete_clip(self):
+        self._clip = None
+
+    def fire(self, *args, **kwargs):
+        self.is_playing = True
+
+    def stop(self):
+        self.is_playing = False
+        self.is_recording = False
+
+
+@dataclass
+class FakeChain:
+    devices: list = field(default_factory=list)
+
+
+@dataclass
+class FakeDrumPad:
+    note: int
+    name: str = ""
+    chains: list = field(default_factory=list)
+    mute: bool = False
+    solo: bool = False
+
+    @classmethod
+    def populated(cls, note, name=""):
+        return cls(note=note, name=name or "Pad %d" % note, chains=[FakeChain()])
+
+
+@dataclass
+class FakeDeviceParameter:
+    name: str
+    value: float
+    min: float = 0.0
+    max: float = 1.0
+    is_quantized: bool = False
+    value_items: list = field(default_factory=list)
+
+    @property
+    def display_value(self):
+        return str(self.value)
+
+
+class FakeDevice:
+    def __init__(
+        self,
+        name="Device",
+        parameters=None,
+        drum_pads=None,
+        has_drum_pads=False,
+        can_have_drum_pads=None,
+    ):
+        self.name = name
+        self.parameters = list(parameters or ())
+        self.drum_pads = list(drum_pads or ())
+        if can_have_drum_pads is None:
+            can_have_drum_pads = bool(has_drum_pads or self.drum_pads)
+        self.can_have_drum_pads = bool(can_have_drum_pads)
+        self.has_drum_pads = bool(has_drum_pads or self.drum_pads)
+        self.visible_drum_pads = list(self.drum_pads)
+        self.chains = []
+
+
+def make_drum_rack(populated_notes, empty_notes=()):
+    pads = [FakeDrumPad.populated(note) for note in populated_notes]
+    pads.extend(FakeDrumPad(note=note) for note in empty_notes)
+    pads.sort(key=lambda pad: pad.note)
+    return FakeDevice(
+        name="Drum Rack",
+        drum_pads=pads,
+        has_drum_pads=True,
+        can_have_drum_pads=True,
+    )
+
+
+class FakeTrackView:
+    def __init__(self):
+        self.selected_device = None
+
+
+class FakeTrack:
+    def __init__(
+        self,
+        name="Track",
+        has_midi_input=True,
+        devices=None,
+        clip_slots_count=1,
+    ):
+        self.name = name
+        self.has_midi_input = bool(has_midi_input)
+        self.has_audio_input = not self.has_midi_input
+        self.arm = False
+        self.auto_arm = False
+        self.mute = False
+        self.solo = False
+        self.devices = list(devices or ())
+        self.clip_slots = [FakeClipSlot() for _ in range(clip_slots_count)]
+        self.view = FakeTrackView()
+
+
+class FakeSongView:
+    def __init__(self):
+        self.selected_track = None
+        self.highlighted_clip_slot = None
+        self.selected_scene = None
+        self.detail_clip = None
+
+
+class FakeSong:
+    DEFAULT_SCALE_INTERVALS = (0, 2, 4, 5, 7, 9, 11)
+
+    def __init__(
+        self,
+        tracks=None,
+        root_note=0,
+        scale_name="Major",
+        scale_intervals=None,
+    ):
+        self.root_note = root_note
+        self.scale_name = scale_name
+        self.scale_intervals = list(
+            scale_intervals
+            if scale_intervals is not None
+            else self.DEFAULT_SCALE_INTERVALS
+        )
+        self.tracks = list(tracks or ())
+        self.view = FakeSongView()
+        self.is_playing = False
+        self.session_record = False
+        self.midi_recording_quantization = RecordingQuantization.SIXTEENTH
+        self.current_song_time = 0.0
+        self.undo_calls = 0
+        self.begin_undo_step_calls = 0
+        self.end_undo_step_calls = 0
+        self._undo_actions = []
+
+    def select_track(self, track, clip_slot_index=0):
+        self.view.selected_track = track
+        if track is not None and track.clip_slots:
+            self.view.highlighted_clip_slot = track.clip_slots[clip_slot_index]
+        else:
+            self.view.highlighted_clip_slot = None
+
+    def start_playing(self):
+        self.is_playing = True
+
+    def stop_playing(self):
+        self.is_playing = False
+
+    def continue_playing(self):
+        self.is_playing = True
+
+    def undo(self):
+        self.undo_calls += 1
+        if self._undo_actions:
+            self._undo_actions.pop()()
+
+    def push_undo(self, action):
+        self._undo_actions.append(action)
+
+    def begin_undo_step(self):
+        self.begin_undo_step_calls += 1
+
+    def end_undo_step(self):
+        self.end_undo_step_calls += 1
+
+    def create_midi_track(self, index):
+        track = FakeTrack(name="MIDI %d" % (index + 1))
+        self.tracks.insert(index, track)
+        return track
+
+
+class FakeLiveBackend(LomLiveBackend):
+    def __init__(self, song=None):
+        self.song = song if song is not None else FakeSong()
+        super().__init__(self.song)

@@ -1,0 +1,71 @@
+import unittest
+
+from F1Main.feedback import LedState, PadColour
+from F1Main.midi_output import F1MidiOutput
+
+
+class MidiOutputTests(unittest.TestCase):
+    def setUp(self):
+        self.sent = []
+        self.statuses = []
+        self.output = F1MidiOutput(
+            send_midi=lambda message: self.sent.append(tuple(message)),
+            show_status=self.statuses.append,
+        )
+
+    def test_pad_colour_sends_cc_on_channel_12_with_pad_cc(self):
+        self.output.set_pad_colour(0, PadColour.BRIGHT_GREEN)
+        self.output.set_pad_colour(15, PadColour.DIM_BLUE)
+
+        self.assertEqual(len(self.sent), 2)
+        status, cc, value = self.sent[0]
+        self.assertEqual(status, 0xB0 | 12)
+        self.assertEqual(cc, 20)
+        self.assertGreater(value, 0)
+        self.assertLessEqual(value, 127)
+        self.assertEqual(self.sent[1][0:2], (0xBC, 35))
+        self.assertLessEqual(self.sent[1][2], 127)
+
+    def test_pad_colours_map_to_distinct_off_and_bright_values(self):
+        self.output.set_pad_colour(0, PadColour.OFF)
+        self.output.set_pad_colour(0, PadColour.DIM_BLUE)
+        self.output.set_pad_colour(0, PadColour.BRIGHT_GREEN)
+
+        values = [message[2] for message in self.sent]
+        self.assertEqual(values[0], 0)
+        self.assertNotEqual(values[1], values[0])
+        self.assertNotEqual(values[2], values[1])
+
+    def test_pad_colour_out_of_range_is_ignored(self):
+        self.output.set_pad_colour(-1, PadColour.BRIGHT_GREEN)
+        self.output.set_pad_colour(16, PadColour.BRIGHT_GREEN)
+        self.assertEqual(self.sent, [])
+
+    def test_button_led_sends_cc_on_channel_12_with_button_cc(self):
+        self.output.set_button_led("BROWSE", LedState.BRIGHT)
+        self.output.set_button_led("BROWSE", LedState.OFF)
+
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.sent[0][0:2], (0xBC, 18))
+        self.assertGreater(self.sent[0][2], 0)
+        self.assertEqual(self.sent[1][0:2], (0xBC, 18))
+        self.assertEqual(self.sent[1][2], 0)
+
+    def test_unknown_button_led_is_ignored(self):
+        self.output.set_button_led("NOPE", LedState.BRIGHT)
+        self.assertEqual(self.sent, [])
+
+    def test_display_sends_cc_43_and_ignores_none(self):
+        self.output.show_display(16)
+        self.output.show_display(None)
+        self.output.show_display(0)
+
+        self.assertEqual(self.sent, [(0xBC, 43, 16), (0xBC, 43, 0)])
+
+    def test_status_messages_are_forwarded(self):
+        self.output.show_status("hello")
+        self.assertEqual(self.statuses, ["hello"])
+
+
+if __name__ == "__main__":
+    unittest.main()

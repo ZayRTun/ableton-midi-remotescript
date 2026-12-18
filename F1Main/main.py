@@ -1,0 +1,81 @@
+"""Thin Live `_Framework` shell for the F1 Sequencer page.
+
+It registers every control in the F1 Controller Editor template on MIDI
+channel 12 (zero-based), translates forwarded CC messages into controller
+semantic events, and routes controller feedback to the F1 output port.
+"""
+
+from __future__ import absolute_import, print_function, unicode_literals
+
+from _Framework.ButtonElement import ButtonElement
+from _Framework.ControlSurface import ControlSurface
+from _Framework.InputControlElement import MIDI_CC_TYPE
+
+from .backend import LomLiveBackend
+from .control_map import MIDI_CHANNEL, REGISTERED_CCS
+from .controller import SequencerController
+from .events import Refresh
+from .midi_output import F1MidiOutput
+from .midi_translation import translate_cc
+
+
+class F1Main(ControlSurface):
+    __module__ = __name__
+    __doc__ = "F1 Sequencer page Remote Script (main control surface)"
+
+    def __init__(self, c_instance):
+        super(F1Main, self).__init__(c_instance)
+        self._output = F1MidiOutput(self._send_midi, self.show_message)
+        self._controller = None
+        with self.component_guard():
+            self._register_controls()
+        self._controller = SequencerController(
+            backend=LomLiveBackend(self.song()),
+            bridge=self._find_bridge(),
+            surface=self._output,
+            log_message=self.log_message,
+        )
+        self.request_rebuild_midi_map()
+        self.log_message("F1Main loaded controls=%d" % len(self.controls))
+        self.show_message("F1Main loaded")
+
+    def _register_controls(self):
+        for cc in REGISTERED_CCS:
+            control = ButtonElement(True, MIDI_CC_TYPE, MIDI_CHANNEL, cc)
+            control.name = "f1_cc_%d" % cc
+            control.add_value_listener(self._on_control_value, identify_sender=True)
+
+    def _on_control_value(self, value, sender=None):
+        if self._controller is None or sender is None:
+            return
+        event = translate_cc(sender.message_identifier(), value)
+        if event is None:
+            return
+        self._ensure_bridge()
+        self._controller.handle(event)
+
+    def _find_bridge(self):
+        for control_surface in self._control_surfaces():
+            if getattr(control_surface, "is_f1_note_bridge", False):
+                return control_surface
+        return None
+
+    def _ensure_bridge(self):
+        if self._controller is None or self._controller.bridge_available:
+            return
+        bridge = self._find_bridge()
+        if bridge is not None:
+            self._controller.set_bridge(bridge)
+
+    def _on_selected_track_changed(self):
+        super(F1Main, self)._on_selected_track_changed()
+        if self._controller is None:
+            return
+        self._ensure_bridge()
+        self._controller.handle(Refresh())
+
+    def disconnect(self):
+        if self._controller is not None:
+            self._controller.release_all()
+            self._controller = None
+        super(F1Main, self).disconnect()
