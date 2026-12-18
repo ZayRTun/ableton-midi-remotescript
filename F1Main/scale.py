@@ -9,6 +9,7 @@ every generated picker note stays within MIDI 0..127.
 from dataclasses import dataclass
 
 MAJOR_SCALE_INTERVALS = (0, 2, 4, 5, 7, 9, 11)
+CHORD_TRIAD_OFFSETS = (0, 2, 4)
 PICKER_NOTE_COUNT = 16
 BASE_OCTAVE = 3
 MIN_OCTAVE = 0
@@ -64,6 +65,29 @@ class Scale:
 
     def degree_for_index(self, index: int) -> int:
         return index % len(self.intervals) + 1
+
+    def chord_notes(
+        self, degree_index: int, octave: int, degree_offsets=CHORD_TRIAD_OFFSETS
+    ) -> tuple[int, ...]:
+        """Return chord notes for a 0-based scale degree across octaves.
+
+        ``degree_offsets`` count scale degrees above the chord root (0, 2, 4
+        for a diatonic triad) and wrap modulo the scale length. Absolute
+        degree k maps to base + 12 * (k // N) + intervals[k % N], which is
+        strictly increasing in k, so wrapped chords never repeat a pitch.
+        """
+        base = _root_midi_at_octave(self.root_note, octave)
+        length = len(self.intervals)
+        start = degree_index % length
+        notes = []
+        for offset in degree_offsets:
+            absolute = start + offset
+            notes.append(
+                base
+                + 12 * (absolute // length)
+                + self.intervals[absolute % length]
+            )
+        return tuple(notes)
 
     def octave_bounds(self) -> tuple[int, int]:
         base_root = _root_midi_at_octave(self.root_note, BASE_OCTAVE)

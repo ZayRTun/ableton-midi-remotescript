@@ -6,6 +6,7 @@ from enum import Enum
 from .backend import (
     BAR_BEATS,
     STEP_BEATS,
+    STEPS_PER_BAR,
     DRUM_PAD_FIRST_NOTE,
     ClipKind,
     ClipNote,
@@ -32,6 +33,7 @@ from .scale import (
 
 PAD_VELOCITY = 100
 DRUM_PAD_BASE_NOTE = DRUM_PAD_FIRST_NOTE
+CHORD_PAD_COUNT = 7
 STEP_MATCH_TOLERANCE = 1e-3
 STEP_AUDITION_DURATION = 0.25
 MISSING_BRIDGE_MESSAGE = (
@@ -62,6 +64,11 @@ class PadMode(Enum):
     STEPS = "steps"
 
 
+class MelodicPickerMode(Enum):
+    NOTES = "notes"
+    CHORDS = "chords"
+
+
 class SequencerController:
     def __init__(self, backend, bridge=None, surface=None, log_message=None):
         self._backend = backend
@@ -70,6 +77,7 @@ class SequencerController:
         self._log_message = log_message if log_message is not None else (lambda message: None)
         self._track_mode = TrackMode.NONE
         self._pad_mode = PadMode.SELECT
+        self._picker_mode = MelodicPickerMode.NOTES
         self._drum_pads = ()
         self._clip_pitches = frozenset()
         self._scale = None
@@ -95,6 +103,10 @@ class SequencerController:
     @property
     def pad_mode(self) -> PadMode:
         return self._pad_mode
+
+    @property
+    def picker_mode(self) -> MelodicPickerMode:
+        return self._picker_mode
 
     @property
     def active_selection(self):
@@ -227,6 +239,25 @@ class SequencerController:
             display_code=self._scale.degree_for_index(index),
         )
 
+    def _chord_pad_count(self) -> int:
+        if self._scale is None:
+            return 0
+        return min(self._scale.degree_count, CHORD_PAD_COUNT)
+
+    def _chord_selection(self, index: int):
+        if self._scale is None or not 0 <= index < self._chord_pad_count():
+            return None
+        return ActiveSelection(
+            notes=self._scale.chord_notes(index, self._octave),
+            pad_index=index,
+            display_code=index + 1,
+        )
+
+    def _selection_at(self, index: int):
+        if self._picker_mode is MelodicPickerMode.CHORDS:
+            return self._chord_selection(index)
+        return self._melodic_selection(index)
+
     def _default_selection(self, track_mode: TrackMode):
         if track_mode is TrackMode.DRUM:
             populated = [pad for pad in self._drum_pads if pad.populated]
@@ -235,11 +266,13 @@ class SequencerController:
             pad = min(populated, key=lambda item: item.note)
             return self._drum_selection(pad)
         if track_mode is TrackMode.MELODIC:
-            return self._melodic_selection(0)
+            return self._selection_at(0)
         return None
 
     def _pad_colour_for(self, index: int) -> PadColour:
         if self._track_mode is TrackMode.MELODIC:
+            if self._picker_mode is MelodicPickerMode.CHORDS:
+                return self._chord_pad_colour(index)
             return self._melodic_pad_colour(index)
         selection = self._active_selection
         if selection is None:
@@ -263,6 +296,25 @@ class SequencerController:
         if selection is not None and index == selection.pad_index:
             return PadColour.BRIGHT_GREEN
         if note in self._clip_pitches:
+            return PadColour.DIM_GREEN
+        return PadColour.DIM_BLUE
+
+    def _chord_is_present(self, selection) -> bool:
+        for step in range(STEPS_PER_BAR):
+            if self._step_is_on(
+                self._clip_state.notes, selection, self._step_start(step)
+            ):
+                return True
+        return False
+
+    def _chord_pad_colour(self, index: int) -> PadColour:
+        selection = self._chord_selection(index)
+        if selection is None:
+            return PadColour.OFF
+        active = self._active_selection
+        if active is not None and index == active.pad_index:
+            return PadColour.BRIGHT_GREEN
+        if self._chord_is_present(selection):
             return PadColour.DIM_GREEN
         return PadColour.DIM_BLUE
 
@@ -319,9 +371,18 @@ class SequencerController:
             self._surface.set_pad_colour(index, colour)
 
     def _render_button_leds(self) -> None:
+        self._button_leds["TYPE"] = self._type_led_state()
         for name in BUTTON_NAMES:
             state = self._button_leds[name]
             self._surface.set_button_led(name, state)
+
+    def _type_led_state(self) -> LedState:
+        if (
+            self._track_mode is TrackMode.MELODIC
+            and self._picker_mode is MelodicPickerMode.CHORDS
+        ):
+            return LedState.BRIGHT
+        return LedState.OFF
 
     def _on_pad_press(self, index: int) -> None:
         if not 0 <= index < PAD_COUNT:
@@ -339,7 +400,7 @@ class SequencerController:
             self._active_selection = selection
             self._render_pads()
         elif self._track_mode is TrackMode.MELODIC:
-            selection = self._melodic_selection(index)
+            selection = self._selection_at(index)
             if selection is None:
                 return
             self._active_selection = selection
@@ -366,6 +427,23 @@ class SequencerController:
     def _on_button_press(self, name: str) -> None:
         if name == "BROWSE":
             self._toggle_pad_mode()
+        elif name == "TYPE":
+            self._toggle_picker_mode()
+
+    def _toggle_picker_mode(self) -> None:
+        if (
+            self._track_mode is not TrackMode.MELODIC
+            or self._pad_mode is not PadMode.SELECT
+        ):
+            return
+        if self._picker_mode is MelodicPickerMode.NOTES:
+            self._picker_mode = MelodicPickerMode.CHORDS
+        else:
+            self._picker_mode = MelodicPickerMode.NOTES
+        self._refresh_clip_state()
+        self._active_selection = self._default_selection(self._track_mode)
+        self._render_pads()
+        self._render_button_leds()
 
     def _toggle_pad_mode(self) -> None:
         if self._pad_mode is PadMode.SELECT:
@@ -379,6 +457,7 @@ class SequencerController:
         else:
             self._pad_mode = PadMode.SELECT
             self._button_leds["BROWSE"] = LedState.OFF
+            self._refresh_clip_state()
         self._render_pads()
         self._render_button_leds()
 
@@ -428,15 +507,25 @@ class SequencerController:
         return created
 
     def _add_step_notes(self, selection, step_start: float) -> bool:
+        existing_pitches = {
+            note.pitch
+            for note in self._clip_state.notes
+            if abs(note.start_time - step_start) <= STEP_MATCH_TOLERANCE
+        }
+        pitches = [
+            pitch for pitch in selection.notes if pitch not in existing_pitches
+        ]
         notes = [
             ClipNote(
-                pitch=note,
+                pitch=pitch,
                 start_time=step_start,
                 duration=STEP_BEATS,
                 velocity=PAD_VELOCITY,
             )
-            for note in selection.notes
+            for pitch in pitches
         ]
+        if not notes:
+            return True
         try:
             edited = bool(self._backend.add_clip_notes(notes))
         except Exception:
@@ -490,7 +579,7 @@ class SequencerController:
         self._rebuild_picker_notes()
         current = self._active_selection
         pad_index = current.pad_index if current is not None else 0
-        selection = self._melodic_selection(pad_index)
+        selection = self._selection_at(pad_index)
         if selection is not None:
             self._active_selection = selection
         self._render_pads()
