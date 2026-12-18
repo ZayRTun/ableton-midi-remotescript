@@ -1,5 +1,6 @@
 """Pure-Python F1 Sequencer controller."""
 
+import time
 from dataclasses import dataclass
 from enum import Enum
 
@@ -58,6 +59,7 @@ KNOB_INDEX_COUNT = 4
 CONTROL_COUNT = PARAMETER_BANK_SIZE
 PICKUP_CATCH_THRESHOLD_CC = 1.0
 MIDI_CC_MAX = 127
+DISPLAY_TRANSIENT_SECONDS = 0.8
 
 
 @dataclass(frozen=True)
@@ -78,11 +80,14 @@ class MelodicPickerMode(Enum):
 
 
 class SequencerController:
-    def __init__(self, backend, bridge=None, surface=None, log_message=None):
+    def __init__(
+        self, backend, bridge=None, surface=None, log_message=None, clock=None
+    ):
         self._backend = backend
         self._bridge = bridge
         self._surface = surface if surface is not None else NullSurfaceOutput()
         self._log_message = log_message if log_message is not None else (lambda message: None)
+        self._clock = clock if clock is not None else time.monotonic
         self._track_mode = TrackMode.NONE
         self._pad_mode = PadMode.SELECT
         self._picker_mode = MelodicPickerMode.NOTES
@@ -98,6 +103,11 @@ class SequencerController:
         self._active_selection = None
         self._clip_state = SelectedClipState(ClipKind.NONE)
         self._display_value = None
+        self._transient_display_value = None
+        self._transient_expires_at = None
+        self._last_transient_value = None
+        self._transport_step = None
+        self._playhead_step = None
         self._status_message = None
         self._pad_colours = [PadColour.OFF] * PAD_COUNT
         self._button_leds = {name: LedState.OFF for name in BUTTON_NAMES}
@@ -146,6 +156,11 @@ class SequencerController:
         return self._held_step_index
 
     @property
+    def playhead_step(self):
+        """1-based current step while the selected clip plays, else None."""
+        return self._playhead_step
+
+    @property
     def bank_number(self) -> int:
         if self._bank_count() <= 0:
             return 0
@@ -192,6 +207,14 @@ class SequencerController:
         elif isinstance(event, Refresh):
             self._refresh_state()
 
+    def tick(self) -> None:
+        """Refresh playback feedback and display expiry without resetting selection."""
+        previous_playhead = self._playhead_step
+        self._refresh_playback_state()
+        if self._playhead_step != previous_playhead and self._pad_mode is PadMode.STEPS:
+            self._render_pads()
+        self._refresh_display()
+
     def _refresh_state(self) -> None:
         self._held_step_index = None
         self._track_mode = self._backend.selected_track_mode()
@@ -210,8 +233,10 @@ class SequencerController:
         self._refresh_clip_state()
         self._active_selection = self._default_selection(self._track_mode)
         self._refresh_context()
+        self._refresh_playback_state()
         self._render_pads()
         self._render_button_leds()
+        self._refresh_display()
 
     def _refresh_scale(self) -> None:
         root_note = self._backend.song_root_note()
@@ -389,8 +414,12 @@ class SequencerController:
         return False
 
     def _step_pad_colour(self, index: int) -> PadColour:
+        # Precedence in Steps mode: held (cyan) > playhead > on (green) >
+        # other-notes (dim blue-grey) > off.
         if index == self._held_step_index:
             return PadColour.CYAN
+        if self._playhead_step is not None and index == self._playhead_step - 1:
+            return PadColour.PLAYHEAD
         selection = self._active_selection
         state = self._clip_state
         if selection is None or state.kind is not ClipKind.MIDI:
@@ -556,8 +585,10 @@ class SequencerController:
             self._pad_mode = PadMode.SELECT
             self._button_leds["BROWSE"] = LedState.OFF
             self._refresh_clip_state()
+        self._refresh_playback_state()
         self._render_pads()
         self._render_button_leds()
+        self._refresh_display()
 
     def _toggle_step(self, index: int) -> None:
         self._refresh_clip_state()
@@ -870,9 +901,81 @@ class SequencerController:
         if not written:
             self._report_status(PARAMETER_WRITE_FAILED_MESSAGE)
 
+    def _refresh_playback_state(self) -> None:
+        song_playing = self._read_backend_flag("song_is_playing")
+        step = None
+        clip_playing = False
+        if song_playing:
+            if self._read_backend_flag("selected_clip_is_playing"):
+                clip_playing = True
+                position = self._read_backend_number(
+                    "selected_clip_playing_position"
+                )
+            else:
+                position = self._read_backend_number("song_current_time")
+            step = _step_number_at_position(position)
+        self._transport_step = step
+        if (
+            clip_playing
+            and step is not None
+            and self._track_mode is not TrackMode.NONE
+            and self._clip_state.kind is ClipKind.MIDI
+        ):
+            self._playhead_step = step
+        else:
+            self._playhead_step = None
+
+    def _read_backend_flag(self, method_name: str) -> bool:
+        try:
+            value = getattr(self._backend, method_name)()
+        except Exception:
+            return False
+        return bool(value)
+
+    def _read_backend_number(self, method_name: str) -> float:
+        try:
+            value = float(getattr(self._backend, method_name)())
+        except Exception:
+            return 0.0
+        if value != value or value in (float("inf"), float("-inf")):
+            return 0.0
+        return value
+
+    def _now(self) -> float:
+        try:
+            return float(self._clock())
+        except Exception:
+            return 0.0
+
     def _show_display(self, value) -> None:
+        self._transient_display_value = value
+        self._transient_expires_at = self._now() + DISPLAY_TRANSIENT_SECONDS
+        self._last_transient_value = value
         self._display_value = value
         self._surface.show_display(value)
+
+    def _refresh_display(self) -> None:
+        self._expire_transient_display()
+        value = self._idle_or_transient_display()
+        if value != self._display_value:
+            self._display_value = value
+            self._surface.show_display(value)
+
+    def _expire_transient_display(self) -> None:
+        if self._transient_display_value is None:
+            return
+        if self._now() >= self._transient_expires_at:
+            self._transient_display_value = None
+            self._transient_expires_at = None
+
+    def _idle_or_transient_display(self):
+        if self._transient_display_value is not None:
+            return self._transient_display_value
+        if self._transport_step is not None:
+            return self._transport_step
+        if self._last_transient_value is not None:
+            return self._last_transient_value
+        return self._display_value
 
     def _report_missing_bridge(self, log: bool) -> None:
         self._report_status(MISSING_BRIDGE_MESSAGE, log=log)
@@ -882,6 +985,23 @@ class SequencerController:
         if log:
             self._log_message(message)
         self._surface.show_status(message)
+
+
+def _step_number_at_position(position) -> int:
+    """Map a beat position to a 1-based step 1..16 on the first-bar grid.
+
+    Steps are 1/16 notes over the first 4 beats (bar). Positions wrap modulo
+    4 beats so looping or longer clips repeat the 16-step playhead.
+    """
+    try:
+        beats = float(position)
+    except (TypeError, ValueError):
+        beats = 0.0
+    if beats != beats or beats in (float("inf"), float("-inf")):
+        beats = 0.0
+    wrapped = beats % BAR_BEATS
+    index = int(wrapped / STEP_BEATS)
+    return max(0, min(STEPS_PER_BAR - 1, index)) + 1
 
 
 def _parameter_range(parameter: DeviceParameter) -> tuple[float, float]:

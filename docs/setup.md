@@ -372,3 +372,100 @@ controls latched.
 
 Manual verification in Live of device parameters, banks, and pickup behaviour
 with the F1 hardware is still pending.
+
+## 7. Playback feedback: playhead highlight and current-step display
+
+While the selected clip is playing, the Steps grid shows a playhead colour on
+the current step pad, and the 2-digit display shows the current step `01`–`16`
+when no transient message is active.
+
+### Playhead step calculation
+
+- Playback is evaluated only while `Song.is_playing` is true.
+- The selected clip's playing state comes from `ClipSlot.is_playing` (with a
+  defensive fallback to `Clip.is_playing`, then `Song.is_playing` when those
+  attributes are unavailable). The selected slot must contain a clip.
+- The playing position comes from `Clip.playing_position` when it is
+  available and non-negative; otherwise the backend falls back to
+  `Song.current_song_time`.
+- Step calculation: `step = clamp(floor((position mod 4 beats) / 0.25 beat),
+  0, 15) + 1`, giving `1`–`16` on the 1/16 grid over the first 4-beat bar.
+  Positions wrap modulo 4 beats, so a looping clip or a clip longer than one
+  bar repeats the same 16-step playhead.
+- The highlight requires a MIDI clip on a Drum or Melodic track (the same
+  targets that Steps mode edits). Stopped transport, a selected clip that is
+  not playing, an empty slot, an audio clip, or an audio/empty track shows no
+  playhead highlight.
+- The shell polls playback state every 50 ms (`PLAYBACK_POLL_INTERVAL`) with a
+  `_Framework` looping task that calls `SequencerController.tick()`. The task
+  is killed on `disconnect()`. Track and clip-slot refresh hooks also
+  recompute playback state so stale highlights clear on changes.
+
+### Pad colours in Steps mode
+
+Precedence, highest first:
+
+1. Held step: cyan (`PadColour.CYAN`).
+2. Playhead step while the selected clip plays: playhead colour
+   (`PadColour.PLAYHEAD`, bright yellow/white; Indexed value is provisional).
+   This overrides active (bright green), other-notes (dim blue-grey) and empty
+   steps.
+3. On step for the active selection: bright green.
+4. Step with other notes only: dim blue-grey.
+5. Empty step: off.
+
+Select mode is unaffected by the playhead (its picker colours still apply).
+Held-step cyan remains distinct from the playhead colour when a step is held
+while the playhead is on that same pad. The playhead renders the same way in
+Drum, Melodic Notes and Melodic Chords Steps.
+
+### Display priority and transients
+
+1. **Transient messages** (~0.8 s; latest wins, restarting the timer): any
+   control action that flashes a numeric value (selection code, octave,
+   inversion, bank number, parameter value/code, quantization code, etc.)
+   overrides the idle display until it expires.
+2. **Idle while transport is playing**: the current step `1`–`16` (sent as an
+   integer so the F1 shows two-digit `01`–`16`). If the selected clip is not
+   playing, the step is derived from `Song.current_song_time` modulo 4 beats.
+3. **Idle when stopped**: the last transient value if one has been shown;
+   otherwise the last value already on the display is kept (the script never
+   sends a blanking message). If nothing has been displayed yet, the display
+   stays blank.
+
+All timing uses an injectable clock (`SequencerController(..., clock=...)`)
+so tests advance a fake clock and call `tick()`/`Refresh` without sleeping.
+Mid-playback, a new pad press/encoder turn/bank change etc. flashes its
+transient immediately and the current step display resumes after ~0.8 s.
+
+### Manual check steps
+
+1. Load `F1Main` and `F1Bridge`, select a MIDI track with a MIDI clip in a
+   clip slot, and press **BROWSE** to enter Steps mode.
+2. Start playback of that clip (fire the clip or start the transport with
+   Live's play control; the F1 SYNC button works once ticket #12 is merged).
+   The current step pad should turn the playhead colour and move across pads
+   1–16 at 1/16-note speed; the display should follow the current step
+   (`01`–`16`) when no transient is showing.
+3. Toggle some steps on for the active voice: the playhead colour should
+   override the bright-green on step as it passes, return to bright green
+   after it moves on, and also override dim blue-grey (other notes) and off
+   pads. Confirm the same in Melodic Notes and Chords Steps.
+4. Hold a pad while the playhead is on that same step: it should show cyan
+   (held) and return to the playhead colour on release.
+5. While playing, turn the encoder or change bank (S3/S4): the display should
+   show the transient value for about 0.8 s, keep the latest value if changed
+   quickly, then resume showing the current step. Repeating the transient
+   should restart the ~0.8 s timer.
+6. Stop playback: the playhead highlight should clear, and the display should
+   show the last transient value (or keep its last value if none was shown).
+7. Fire a clip in another slot (or select a non-playing/empty slot) while the
+   transport keeps playing: the selected slot's playhead highlight should
+   disappear. Switch tracks and toggle Select/Steps mode: no stale playhead
+   highlight should remain, and returning to the playing clip restores the
+   highlight at the current step.
+8. Switch between Drum, Melodic and Chords tracks and clips while playing:
+   updates should be prompt (within the ~50 ms poll) with no stale pad colours
+   or display values. Confirm Select mode never shows the playhead colour.
+
+Manual verification in Live with the F1 hardware is still pending.

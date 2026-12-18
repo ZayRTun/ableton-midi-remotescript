@@ -11,6 +11,7 @@ class PadColour(Enum):
     BRIGHT_GREEN = "bright_green"
     BRIGHT_WHITE = "bright_white"
     BRIGHT_YELLOW = "bright_yellow"
+    PLAYHEAD = "playhead"
     CYAN = "cyan"
     DIM_BLUE_GREY = "dim_blue_grey"
 
@@ -32,6 +33,7 @@ PAD_COLOUR_MIDI_VALUES = {
     PadColour.BRIGHT_WHITE: 0x43,
     PadColour.BRIGHT_YELLOW: 0x44,
     PadColour.CYAN: 0x45,
+    PadColour.PLAYHEAD: 0x46,
     PadColour.DIM_BLUE_GREY: 0x23,
 }
 

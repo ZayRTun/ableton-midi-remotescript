@@ -72,6 +72,7 @@ class MidiOutputTests(unittest.TestCase):
             PadColour.BRIGHT_WHITE: 0x43,
             PadColour.BRIGHT_YELLOW: 0x44,
             PadColour.CYAN: 0x45,
+            PadColour.PLAYHEAD: 0x46,
         }
 
         self.assertEqual(PAD_COLOUR_MIDI_VALUES, expected)

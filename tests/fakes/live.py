@@ -45,6 +45,7 @@ class FakeClip:
         self.is_midi_clip = True
         self.is_audio_clip = False
         self.notes = []
+        self.playing_position = 0.0
         self._next_note_id = 1
 
     def add_new_notes(self, notes):
@@ -260,9 +261,27 @@ class FakeTrack:
 class FakeSongView:
     def __init__(self):
         self.selected_track = None
-        self.highlighted_clip_slot = None
+        self._highlighted_clip_slot = None
+        self._highlighted_clip_slot_listeners = []
         self.selected_scene = None
         self.detail_clip = None
+
+    @property
+    def highlighted_clip_slot(self):
+        return self._highlighted_clip_slot
+
+    @highlighted_clip_slot.setter
+    def highlighted_clip_slot(self, value):
+        self._highlighted_clip_slot = value
+        for callback in list(self._highlighted_clip_slot_listeners):
+            callback()
+
+    def add_highlighted_clip_slot_listener(self, callback):
+        self._highlighted_clip_slot_listeners.append(callback)
+
+    def remove_highlighted_clip_slot_listener(self, callback):
+        if callback in self._highlighted_clip_slot_listeners:
+            self._highlighted_clip_slot_listeners.remove(callback)
 
 
 class FakeSong:

@@ -7,6 +7,7 @@ semantic events, and routes controller feedback to the F1 output port.
 
 from __future__ import absolute_import, print_function, unicode_literals
 
+from _Framework import Task
 from _Framework.ButtonElement import ButtonElement
 from _Framework.ControlSurface import ControlSurface
 from _Framework.InputControlElement import MIDI_CC_TYPE
@@ -17,6 +18,8 @@ from .controller import SequencerController
 from .events import Refresh
 from .midi_output import F1MidiOutput
 from .midi_translation import translate_cc
+
+PLAYBACK_POLL_INTERVAL = 0.05
 
 
 class F1Main(ControlSurface):
@@ -35,8 +38,12 @@ class F1Main(ControlSurface):
             surface=self._output,
             log_message=self.log_message,
         )
+        self._poll_task = None
+        self._start_playback_poll()
         self._scale_listeners = []
+        self._view_listeners = []
         self._observe_scale()
+        self._observe_view()
         self.request_rebuild_midi_map()
         self.log_message("F1Main loaded controls=%d" % len(self.controls))
         self.show_message("F1Main loaded")
@@ -77,6 +84,60 @@ class F1Main(ControlSurface):
         super(F1Main, self)._on_selected_scene_changed()
         self._refresh_from_live()
 
+    def _observe_view(self):
+        view = getattr(self.song(), "view", None)
+        if view is None:
+            return
+        attribute = "highlighted_clip_slot"
+        add_listener = getattr(view, "add_%s_listener" % attribute, None)
+        remove_listener = getattr(
+            view, "remove_%s_listener" % attribute, None
+        )
+        if not callable(add_listener) or not callable(remove_listener):
+            return
+        callback = self._on_highlighted_clip_slot_changed
+        try:
+            add_listener(callback)
+            self._view_listeners.append((remove_listener, callback))
+        except Exception:
+            self.log_message(
+                "F1Main: could not observe Song.view.%s" % attribute
+            )
+
+    def _on_highlighted_clip_slot_changed(self, *args):
+        self._refresh_from_live()
+
+    def _remove_view_listeners(self):
+        for remove_listener, callback in self._view_listeners:
+            try:
+                remove_listener(callback)
+            except Exception:
+                pass
+        self._view_listeners = []
+
+    def _start_playback_poll(self):
+        self._poll_task = self._tasks.add(
+            Task.loop(
+                Task.wait(PLAYBACK_POLL_INTERVAL),
+                Task.run(self._poll_playback),
+            )
+        )
+
+    def _poll_playback(self):
+        if self._controller is None:
+            return
+        self._controller.tick()
+
+    def _stop_playback_poll(self):
+        task = self._poll_task
+        self._poll_task = None
+        if task is None:
+            return
+        try:
+            task.kill()
+        except Exception:
+            pass
+
     def _refresh_from_live(self):
         if self._controller is None:
             return
@@ -113,7 +174,9 @@ class F1Main(ControlSurface):
         self._scale_listeners = []
 
     def disconnect(self):
+        self._stop_playback_poll()
         self._remove_scale_listeners()
+        self._remove_view_listeners()
         if self._controller is not None:
             self._controller.release_all()
             self._controller = None

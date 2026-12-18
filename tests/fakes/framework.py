@@ -13,6 +13,7 @@ _STATE = {"active_surface": None, "surfaces": []}
 class FakeTask:
     def __init__(self, steps=()):
         self.steps = list(steps)
+        self.is_killed = False
 
     @staticmethod
     def run(action):
@@ -29,7 +30,19 @@ class FakeTask:
             steps.extend(task.steps)
         return FakeTask(steps)
 
+    @staticmethod
+    def loop(*tasks):
+        steps = []
+        for task in tasks:
+            steps.extend(task.steps)
+        return FakeTask(steps)
+
+    def kill(self):
+        self.is_killed = True
+
     def execute(self):
+        if self.is_killed:
+            return
         for kind, value in self.steps:
             if kind == "run":
                 value()
@@ -43,9 +56,15 @@ class FakeTaskGroup:
         self.tasks.append(task)
         return task
 
+    def clear(self):
+        for task in self.tasks:
+            task.kill()
+        self.tasks = []
+
     def run_all(self):
         for task in list(self.tasks):
             task.execute()
+        self.tasks = [task for task in self.tasks if not task.is_killed]
 
 
 class _ComponentGuard:
@@ -178,6 +197,7 @@ def install_fake_framework():
     task_mod.wait = FakeTask.wait
     task_mod.run = FakeTask.run
     task_mod.sequence = FakeTask.sequence
+    task_mod.loop = FakeTask.loop
 
     control_surface_mod = types.ModuleType("_Framework.ControlSurface")
     control_surface_mod.ControlSurface = FakeControlSurface
