@@ -296,3 +296,50 @@ encoder while in Steps mode).
     added/removed together; return to Select and confirm presence hints.
 
 Manual verification in Live with the F1 hardware is still pending.
+
+## 6. Device controls and parameter banks
+
+The four knobs (K1–K4, CC 2–5) and four faders (F1–F4, CC 6–9) always control
+the **context device's** parameters in both Select and Steps modes:
+
+- K1–K4 control parameters 1–4 of the current bank; F1–F4 control parameters
+  5–8.
+- **Drum mode**: the context device is the first device in the first chain of
+  the active drum pad (`DrumPad.chains[0].devices[0]`). If the active pad has
+  no chain or no device, the controls are idle.
+- **Melodic mode**: the context device is the track's selected ("blue hand")
+  device (`Track.view.selected_device`). If no device is selected, the
+  controls are idle.
+- Device selection is re-resolved on active-pad/device/track changes. Changing
+  the context device or selected track resets the bank to bank 1.
+
+### Banks and S3/S4
+
+- Bank size is 8 parameters. Bank count = `ceil(parameter_count / 8)` (a
+  device with parameters has at least one bank).
+- **S3** (STOP 3, CC 39) selects the previous bank; **S4** (STOP 4, CC 40)
+  selects the next bank. Both wrap around across all banks.
+- Pressing S3/S4 briefly shows the new bank number (`1`–`NN`, intended as
+  two-digit `01`–`NN` on the F1 display; the script sends the integer 1–NN on
+  the display CC).
+- With only one bank (or no context device) S3/S4 are no-ops.
+- Bank changes do not write any parameter.
+
+### Pickup / takeover
+
+Parameter values are mapped from the absolute knob/fader CC 0–127 to the
+parameter's raw range: `value = min + (cc / 127) * (max - min)`.
+
+After a context device, bank, or selected-track change—and on initial load—
+each knob/fader is unlatched. While unlatched its movement is ignored until
+the control catches the parameter's current normalized position: the incoming
+CC must be within one CC step of the current position or cross it (relative to
+the previous CC from that control). Catching the position latches the control
+without writing a jump to the parameter; subsequent movement then maps
+absolutely and reaches the full `min`/`max` range at CC 0/127. Pickup state is
+tracked per control, so using K1 does not latch F1. Refreshing with the same
+context device (for example on a scene or scale change) keeps latched
+controls latched.
+
+Manual verification in Live of device parameters, banks, and pickup behaviour
+with the F1 hardware is still pending.
