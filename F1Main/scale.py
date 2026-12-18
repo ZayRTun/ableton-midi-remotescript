@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 MAJOR_SCALE_INTERVALS = (0, 2, 4, 5, 7, 9, 11)
 CHORD_TRIAD_OFFSETS = (0, 2, 4)
+CHORD_SEVENTH_OFFSETS = (0, 2, 4, 6)
+MAX_CHORD_INVERSION = 2
 PICKER_NOTE_COUNT = 16
 BASE_OCTAVE = 3
 MIN_OCTAVE = 0
@@ -88,6 +90,41 @@ class Scale:
                 + self.intervals[absolute % length]
             )
         return tuple(notes)
+
+    def chord_voicing(
+        self,
+        degree_index: int,
+        octave: int,
+        sevenths: bool = False,
+        inversion: int = 0,
+    ) -> tuple[int, ...]:
+        """Return the chord voicing for a degree with 7th and inversion applied.
+
+        Inversions raise the lowest tone(s) by an octave and re-sort ascending.
+        If a raised tone collides with another chord tone (possible on short
+        scales), it is raised further octaves until unique. If any tone would
+        exceed MIDI 127, the chord falls back to its root-position voicing at
+        the selected octave, so every voicing stays ascending, duplicate-free
+        and within MIDI 0..127.
+        """
+        offsets = CHORD_SEVENTH_OFFSETS if sevenths else CHORD_TRIAD_OFFSETS
+        notes = self.chord_notes(degree_index, octave, offsets)
+        inversion = max(0, min(MAX_CHORD_INVERSION, int(inversion)))
+        if inversion == 0:
+            return notes
+        raised = list(notes[:inversion])
+        result = list(notes[inversion:])
+        occupied = set(result)
+        for tone in raised:
+            candidate = tone + 12
+            while candidate in occupied:
+                candidate += 12
+            if candidate > MIDI_MAX_NOTE:
+                return notes
+            occupied.add(candidate)
+            result.append(candidate)
+        result.sort()
+        return tuple(result)
 
     def octave_bounds(self) -> tuple[int, int]:
         base_root = _root_midi_at_octave(self.root_note, BASE_OCTAVE)

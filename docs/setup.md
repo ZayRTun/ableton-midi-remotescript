@@ -1,4 +1,4 @@
-# Setup: F1 Sequencer Remote Scripts (tickets #2–#6)
+# Setup: F1 Sequencer Remote Scripts (tickets #2–#7)
 
 This covers the minimum setup to load `F1Main` and `F1Bridge` in Ableton Live
 12 Lite (macOS), verify the pad → controller → bridge → IAC → Live track
@@ -198,6 +198,28 @@ Drum mode and in Steps mode.
   degrees are off.
 - Turning the encoder in Chords Select shifts the starting octave and shows the
   current octave number, keeping the selected degree.
+- Press **S1** (STOP 1) to toggle a diatonic seventh for the chord picker
+  (triad ↔ degrees d, d+2, d+4, d+6, wrapping modulo the scale length across
+  octaves, ascending and duplicate-free). The S1 LED is bright while the
+  seventh is enabled and off otherwise.
+- Press **S2** (STOP 2) to cycle the chord inversion root → 1st → 2nd → root.
+  Each press advances the inversion and briefly shows the new number on the
+  display (`1`, `2`, then `0` when wrapping back to root). First inversion
+  raises the lowest chord tone by an octave; second inversion raises the two
+  lowest chord tones by an octave; the resulting notes are re-sorted
+  ascending. If a raised tone would collide with another chord tone on a very
+  short scale, it is raised further octaves until unique. If any tone would
+  exceed MIDI 127, the chord falls back to its root-position voicing at the
+  selected octave, keeping every note ascending, duplicate-free and within
+  MIDI 0–127.
+- Seventh and inversion state apply to every degree chord in the picker:
+  selecting another chord pad keeps them. The active chord, its Select press
+  audition, Steps ON audition and presence hints all use the resulting
+  voicing. Switching the voicing changes only the active selection and never
+  rewrites existing clip steps, so a step matches/removes only the current
+  voicing's notes.
+- S1 and S2 are no-ops outside Chords sub-mode (Drum mode, Melodic Notes
+  sub-mode and Steps mode); in particular S2 shows no inversion number there.
 - In Steps mode the active chord toggles as one unit: turning a step ON adds
   all triad tones at that step with shared start time, duration 0.25 beat and
   velocity 100 (completing an existing partial chord without duplicating its
@@ -292,7 +314,14 @@ encoder while in Steps mode).
     all tones should sound together and release together, and the display
     should show the chord degree. Change Live's root/scale (including a
     pentatonic scale) and confirm the chords follow and non-degree pads stay
-    off. Press BROWSE to Steps and toggle a step: all chord tones should be
-    added/removed together; return to Select and confirm presence hints.
+    off. Press S1: the S1 LED should light and the active chord should gain
+    its diatonic seventh (audition and presence hints follow). Press S2: the
+    display should show `1`, `2`, then `0` while the active chord cycles
+    through root, first and second inversion; confirm the voicing is
+    ascending and MIDI 0–127 safe at high octaves. Press BROWSE to Steps and
+    toggle a step: all active chord tones (including seventh/inversion)
+    should be added/removed together; return to Select and confirm presence
+    hints reflect the current voicing. Confirm S1/S2 do nothing in Drum mode,
+    Melodic Notes sub-mode and Steps mode.
 
 Manual verification in Live with the F1 hardware is still pending.
