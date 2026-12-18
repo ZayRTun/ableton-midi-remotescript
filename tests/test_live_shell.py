@@ -347,6 +347,53 @@ class F1MainShellTests(unittest.TestCase):
             (0xBC, control_map.DISPLAY_CC, 1), self.main_c_instance.sent_midi
         )
 
+    def test_encoder_push_cc_auditions_chord_through_bridge_in_both_modes(self):
+        self.song.select_track(self.melodic_track)
+        main, bridge = self._create_with_bridge()
+        find_control(main, control_map.TYPE_CC).receive_value(127)
+        encoder_push = find_control(main, control_map.ENCODER_PUSH_CC)
+
+        encoder_push.receive_value(127)
+
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [(0x90, 60, 100), (0x90, 64, 100), (0x90, 67, 100)],
+        )
+        self.assertEqual(len(bridge._tasks.tasks), 3)
+        bridge._tasks.run_all()
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [
+                (0x90, 60, 100),
+                (0x90, 64, 100),
+                (0x90, 67, 100),
+                (0x80, 60, 0),
+                (0x80, 64, 0),
+                (0x80, 67, 0),
+            ],
+        )
+
+        self.bridge_c_instance.sent_midi.clear()
+        bridge._tasks.tasks.clear()
+        find_control(main, control_map.BROWSE_CC).receive_value(127)
+        encoder_push.receive_value(127)
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [(0x90, 60, 100), (0x90, 64, 100), (0x90, 67, 100)],
+        )
+        bridge._tasks.run_all()
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [
+                (0x90, 60, 100),
+                (0x90, 64, 100),
+                (0x90, 67, 100),
+                (0x80, 60, 0),
+                (0x80, 64, 0),
+                (0x80, 67, 0),
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
