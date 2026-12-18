@@ -336,6 +336,77 @@ class FakeLiveBackendTests(unittest.TestCase):
         )
         self.assertFalse(backend.remove_clip_notes(36, 0.5, 1e-3))
 
+    def test_backend_exposes_scale_name_intervals_root_and_selected_device(self):
+        device = FakeDevice(name="Drift")
+        track = FakeTrack(name="Synth", devices=[device])
+        track.view.selected_device = device
+        song = FakeSong(
+            tracks=[track],
+            root_note=3,
+            scale_name="Minor",
+            scale_intervals=[0, 2, 3, 5, 7, 8, 10],
+        )
+        song.select_track(track)
+        backend = FakeLiveBackend(song)
+
+        self.assertEqual(backend.song_root_note(), 3)
+        self.assertEqual(backend.song_scale_name(), "Minor")
+        self.assertEqual(
+            backend.song_scale_intervals(), (0, 2, 3, 5, 7, 8, 10)
+        )
+        self.assertIs(backend.selected_device(), device)
+
+        song.view.selected_track = None
+        self.assertIsNone(backend.selected_device())
+
+    def test_song_scale_listeners_fire_when_scale_changes(self):
+        song = FakeSong()
+        calls = []
+        callbacks = {
+            "root_note": lambda: calls.append("root_note"),
+            "scale_name": lambda: calls.append("scale_name"),
+            "scale_intervals": lambda: calls.append("scale_intervals"),
+        }
+        for name, callback in callbacks.items():
+            getattr(song, "add_%s_listener" % name)(callback)
+
+        song.root_note = 5
+        song.scale_name = "Dorian"
+        song.scale_intervals = [0, 2, 3, 5, 7, 9, 10]
+        self.assertEqual(calls, ["root_note", "scale_name", "scale_intervals"])
+
+        for name, callback in callbacks.items():
+            getattr(song, "remove_%s_listener" % name)(callback)
+        song.root_note = 0
+        self.assertEqual(calls, ["root_note", "scale_name", "scale_intervals"])
+
+    def test_clip_pitches_reads_full_clip_and_ignores_audio_and_empty_slots(self):
+        track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")], clip_slots_count=2)
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLiveBackend(song)
+
+        self.assertEqual(backend.clip_pitches(), frozenset())
+
+        slot = track.clip_slots[0]
+        slot.create_clip(8.0)
+        slot.clip.add_new_notes(
+            {
+                "notes": [
+                    {"pitch": 60, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+                    {"pitch": 64, "start_time": 4.5, "duration": 0.25, "velocity": 100},
+                ]
+            }
+        )
+        self.assertEqual(backend.clip_pitches(), frozenset({60, 64}))
+
+        audio_slot = track.clip_slots[1]
+        audio_slot.create_clip(4.0)
+        audio_slot.clip.is_audio_clip = True
+        audio_slot.clip.is_midi_clip = False
+        song.select_track(track, clip_slot_index=1)
+        self.assertEqual(backend.clip_pitches(), frozenset())
+
     def test_device_parameters_are_mutable(self):
         parameter = FakeDeviceParameter(name="Cutoff", value=0.5, min=0.0, max=1.0)
         device = FakeDevice(name="Drift", parameters=[parameter])

@@ -23,9 +23,14 @@ from .events import (
     Refresh,
 )
 from .feedback import LedState, NullSurfaceOutput, PadColour
+from .scale import (
+    BASE_OCTAVE,
+    MIDI_MAX_NOTE,
+    MIDI_MIN_NOTE,
+    resolve_scale,
+)
 
 PAD_VELOCITY = 100
-MELODIC_BASE_NOTE = 60
 DRUM_PAD_BASE_NOTE = DRUM_PAD_FIRST_NOTE
 STEP_MATCH_TOLERANCE = 1e-3
 STEP_AUDITION_DURATION = 0.25
@@ -66,7 +71,12 @@ class SequencerController:
         self._track_mode = TrackMode.NONE
         self._pad_mode = PadMode.SELECT
         self._drum_pads = ()
-        self._drum_notes_with_steps = frozenset()
+        self._clip_pitches = frozenset()
+        self._scale = None
+        self._min_octave = 0
+        self._max_octave = 0
+        self._octave = BASE_OCTAVE
+        self._picker_notes = ()
         self._active_selection = None
         self._clip_state = SelectedClipState(ClipKind.NONE)
         self._display_value = None
@@ -142,16 +152,37 @@ class SequencerController:
         self._track_mode = self._backend.selected_track_mode()
         if self._track_mode is TrackMode.DRUM:
             self._drum_pads = tuple(self._backend.drum_pads())
-            self._drum_notes_with_steps = frozenset(
-                self._backend.drum_notes_with_steps()
-            )
         else:
             self._drum_pads = ()
-            self._drum_notes_with_steps = frozenset()
-        self._active_selection = self._default_selection(self._track_mode)
+        if self._track_mode is TrackMode.MELODIC:
+            self._refresh_scale()
+        else:
+            self._scale = None
+            self._min_octave = 0
+            self._max_octave = 0
+            self._octave = 0
+            self._picker_notes = ()
         self._refresh_clip_state()
+        self._active_selection = self._default_selection(self._track_mode)
         self._render_pads()
         self._render_button_leds()
+
+    def _refresh_scale(self) -> None:
+        root_note = self._backend.song_root_note()
+        intervals = self._backend.song_scale_intervals()
+        self._scale = resolve_scale(root_note, intervals)
+        self._min_octave, self._max_octave = self._scale.octave_bounds()
+        self._octave = self._clamp_octave(BASE_OCTAVE)
+        self._rebuild_picker_notes()
+
+    def _clamp_octave(self, octave: int) -> int:
+        return max(self._min_octave, min(self._max_octave, octave))
+
+    def _rebuild_picker_notes(self) -> None:
+        if self._scale is None:
+            self._picker_notes = ()
+            return
+        self._picker_notes = self._scale.picker_notes(self._octave)
 
     def _refresh_clip_state(self) -> None:
         try:
@@ -159,6 +190,11 @@ class SequencerController:
         except Exception:
             state = SelectedClipState(ClipKind.NONE)
         self._clip_state = state
+        try:
+            pitches = self._backend.clip_pitches()
+        except Exception:
+            pitches = frozenset()
+        self._clip_pitches = frozenset(pitches)
 
     def _drum_pad_at(self, index: int):
         for pad in self._drum_pads:
@@ -173,6 +209,24 @@ class SequencerController:
             display_code=pad.index + 1,
         )
 
+    def _melodic_note_at(self, index: int):
+        if not 0 <= index < len(self._picker_notes):
+            return None
+        note = self._picker_notes[index]
+        if not MIDI_MIN_NOTE <= note <= MIDI_MAX_NOTE:
+            return None
+        return note
+
+    def _melodic_selection(self, index: int):
+        note = self._melodic_note_at(index)
+        if note is None or self._scale is None:
+            return None
+        return ActiveSelection(
+            notes=(note,),
+            pad_index=index,
+            display_code=self._scale.degree_for_index(index),
+        )
+
     def _default_selection(self, track_mode: TrackMode):
         if track_mode is TrackMode.DRUM:
             populated = [pad for pad in self._drum_pads if pad.populated]
@@ -181,16 +235,12 @@ class SequencerController:
             pad = min(populated, key=lambda item: item.note)
             return self._drum_selection(pad)
         if track_mode is TrackMode.MELODIC:
-            # Placeholder melodic selection until the Melodic picker ticket.
-            root = self._backend.song_root_note() % 12
-            return ActiveSelection(
-                notes=(MELODIC_BASE_NOTE + root,),
-                pad_index=0,
-                display_code=1,
-            )
+            return self._melodic_selection(0)
         return None
 
     def _pad_colour_for(self, index: int) -> PadColour:
+        if self._track_mode is TrackMode.MELODIC:
+            return self._melodic_pad_colour(index)
         selection = self._active_selection
         if selection is None:
             return PadColour.OFF
@@ -200,11 +250,20 @@ class SequencerController:
                 return PadColour.OFF
             if index == selection.pad_index:
                 return PadColour.BRIGHT_GREEN
-            if pad.note in self._drum_notes_with_steps:
+            if pad.note in self._clip_pitches:
                 return PadColour.DIM_GREEN
             return PadColour.DIM_BLUE
-        if index == selection.pad_index:
+        return PadColour.OFF
+
+    def _melodic_pad_colour(self, index: int) -> PadColour:
+        note = self._melodic_note_at(index)
+        if note is None:
+            return PadColour.OFF
+        selection = self._active_selection
+        if selection is not None and index == selection.pad_index:
             return PadColour.BRIGHT_GREEN
+        if note in self._clip_pitches:
+            return PadColour.DIM_GREEN
         return PadColour.DIM_BLUE
 
     def _step_start(self, index: int) -> float:
@@ -277,6 +336,12 @@ class SequencerController:
             if pad is None or not pad.populated:
                 return
             selection = self._drum_selection(pad)
+            self._active_selection = selection
+            self._render_pads()
+        elif self._track_mode is TrackMode.MELODIC:
+            selection = self._melodic_selection(index)
+            if selection is None:
+                return
             self._active_selection = selection
             self._render_pads()
         else:
@@ -410,9 +475,26 @@ class SequencerController:
             )
 
     def _on_encoder_turn(self, delta: int) -> None:
-        if self._track_mode is not TrackMode.DRUM or delta == 0:
+        if delta == 0:
             return
-        self._cycle_drum_pad(delta)
+        if self._track_mode is TrackMode.DRUM:
+            self._cycle_drum_pad(delta)
+            return
+        if self._track_mode is TrackMode.MELODIC and self._pad_mode is PadMode.SELECT:
+            self._shift_octave(delta)
+
+    def _shift_octave(self, delta: int) -> None:
+        if self._scale is None:
+            return
+        self._octave = self._clamp_octave(self._octave + delta)
+        self._rebuild_picker_notes()
+        current = self._active_selection
+        pad_index = current.pad_index if current is not None else 0
+        selection = self._melodic_selection(pad_index)
+        if selection is not None:
+            self._active_selection = selection
+        self._render_pads()
+        self._show_display(self._octave)
 
     def _cycle_drum_pad(self, delta: int) -> None:
         populated = [pad for pad in self._drum_pads if pad.populated]

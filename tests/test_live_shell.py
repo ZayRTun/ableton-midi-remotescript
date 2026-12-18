@@ -197,6 +197,47 @@ class F1MainShellTests(unittest.TestCase):
         encoder_turn.receive_value(1)
         self.assertEqual(self.bridge_c_instance.sent_midi, [])
 
+    def test_melodic_scale_change_refreshes_picker_through_song_listeners(self):
+        self.song.select_track(self.melodic_track)
+        main, bridge = self._create_with_bridge()
+        pad_1 = find_control(main, 20)
+        pad_6 = find_control(main, 25)
+
+        self.song.root_note = 2  # D major
+        pad_1.receive_value(127)
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi, [(0x90, 62, 100)]
+        )
+        pad_1.receive_value(0)
+        self.bridge_c_instance.sent_midi.clear()
+
+        self.song.scale_intervals = [0, 2, 4, 7, 9]  # D pentatonic
+        pad_6.receive_value(127)
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi, [(0x90, 74, 100)]
+        )
+        pad_6.receive_value(0)
+
+    def test_melodic_encoder_turn_shifts_octave_and_shows_octave_number(self):
+        self.song.select_track(self.melodic_track)
+        main, bridge = self._create_with_bridge()
+        encoder_turn = find_control(main, control_map.ENCODER_TURN_CC)
+
+        encoder_turn.receive_value(1)
+
+        display_messages = [
+            value
+            for status, cc, value in self.main_c_instance.sent_midi
+            if status == (0xB0 | control_map.MIDI_CHANNEL)
+            and cc == control_map.DISPLAY_CC
+        ]
+        self.assertIn(4, display_messages)
+        pad_1 = find_control(main, 20)
+        pad_1.receive_value(127)
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi, [(0x90, 72, 100)]
+        )
+
     def test_other_control_ccs_are_forwarded_without_errors(self):
         main, bridge = self._create_with_bridge()
 

@@ -1,9 +1,9 @@
-# Setup: F1 Sequencer Remote Scripts (tickets #2–#4)
+# Setup: F1 Sequencer Remote Scripts (tickets #2–#5)
 
 This covers the minimum setup to load `F1Main` and `F1Bridge` in Ableton Live
 12 Lite (macOS), verify the pad → controller → bridge → IAC → Live track
-path, and use the Drum Select picker and Drum Steps grid on a Drum Rack track.
-Later tickets extend this document.
+path, and use the Drum and Melodic Select pickers and Steps grids. Later
+tickets extend this document.
 
 ## 1. Install the Remote Script packages
 
@@ -62,8 +62,9 @@ Note Off.
 
 For the Drum Select picker, load a **Drum Rack** as the instrument on the
 selected MIDI track. Tracks containing a Drum Rack enter Drum mode
-automatically; other MIDI instrument tracks enter Melodic mode (placeholder
-until the Melodic picker ticket); audio and empty tracks are safe no-ops.
+automatically; other MIDI instrument tracks enter Melodic mode. Audio tracks
+and MIDI tracks with no instrument devices remain a safe no-op (no picker, no
+notes triggered) until an instrument is loaded or another track is selected.
 
 ## 4. Traktor Kontrol F1
 
@@ -137,6 +138,41 @@ Select mode:
   1–16 (latest message wins). Encoder push is assigned for audition but its
   behaviour is not part of this ticket.
 
+### Melodic Notes picker behaviour
+
+When the selected MIDI track contains an instrument other than a Drum Rack,
+`F1Main` enters Melodic mode:
+
+- The scale comes from Live's global scale (`Song.root_note`,
+  `Song.scale_name`, `Song.scale_intervals`). Empty or invalid
+  `scale_intervals` fall back to the major scale; scales with fewer than 7
+  notes (for example pentatonic) wrap their degrees consistently.
+- Pads 1–16 map to 16 consecutive notes of the active scale starting at the
+  current root and ascending in pad order, wrapping into higher octaves
+  (about 2⅓ octaves for a 7-note scale).
+- Octave numbers follow Ableton Live's convention where C3 is MIDI note 60.
+  The default picker starts at octave 3 (root note 60 + root pitch class);
+  the degree-1 root at pad 1 is the default active selection.
+- In Select mode, pressing a pad selects its note, shows the note's scale
+  degree (`1`–`7`, or `1`–`N` for an N-note scale) on the display, and
+  auditions the note through the bridge (held Note On on press / Note Off on
+  release). A missing bridge is safe: selection and display still work.
+- Turning the encoder in Melodic Select shifts the starting octave of the
+  picker and shows the current octave number on the display. The octave is
+  clamped to `0`–`8` and further limited so every generated picker note stays
+  within MIDI 0–127.
+- Pad colours in Select mode: active pad bright green; pads whose note appears
+  in the selected clip show the dim green presence hint; other valid pads are
+  dim blue; out-of-range/empty pads are off.
+- In Steps mode the active melodic note toggles at the 1/16 step with
+  duration 0.25 beat and velocity 100, exactly like a drum voice; turning a
+  step ON auditions it briefly through the bridge and turning it OFF is
+  silent.
+- Changing Live's root note or scale updates the picker when observed (the
+  script listens to `Song.root_note`, `scale_name` and `scale_intervals`
+  where those LOM listeners exist) and on any track/scene refresh hook
+  otherwise.
+
 ### Drum Steps behaviour
 
 Press **BROWSE** to latch between Select mode and Steps mode. The BROWSE LED is
@@ -209,5 +245,13 @@ encoder while in Steps mode).
 10. Select an audio clip slot (or audio track): no edits and no crashes should
     occur, with a safe status/log message. Pressing BROWSE again should return
     to Select mode and its picker colours.
+11. Select a non-Drum-Rack MIDI instrument track (for example Drift): pads
+    1–16 should lay out 16 consecutive notes of Live's current scale from the
+    root, starting at octave 3 (C3 = MIDI 60). Press pads to hear held notes
+    and see scale degrees 1–7. Change Live's root note/scale and confirm the
+    layout updates. Turn the encoder in Select mode: the display shows the
+    new octave number and the layout shifts, clamping near MIDI 0/127. Press
+    BROWSE and toggle melodic notes at 1/16 steps, then return to Select to
+    confirm presence hints.
 
 Manual verification in Live with the F1 hardware is still pending.

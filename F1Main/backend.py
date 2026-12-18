@@ -71,7 +71,15 @@ class LiveBackend(Protocol):
 
     def drum_notes_with_steps(self) -> frozenset[int]: ...
 
+    def clip_pitches(self) -> frozenset[int]: ...
+
+    def selected_device(self): ...
+
     def song_root_note(self) -> int: ...
+
+    def song_scale_name(self) -> str: ...
+
+    def song_scale_intervals(self) -> tuple[int, ...]: ...
 
     def selected_clip_state(self) -> SelectedClipState: ...
 
@@ -352,7 +360,7 @@ class LomLiveBackend:
             return False
         return False
 
-    def drum_notes_with_steps(self) -> frozenset[int]:
+    def clip_pitches(self) -> frozenset[int]:
         clip = self._selected_clip()
         if clip is None or not _clip_is_midi(clip):
             return frozenset()
@@ -361,5 +369,31 @@ class LomLiveBackend:
             note.pitch for note in self.read_clip_notes(0.0, length)
         )
 
+    def drum_notes_with_steps(self) -> frozenset[int]:
+        return self.clip_pitches()
+
+    def selected_device(self):
+        track = self._selected_track()
+        if track is None:
+            return None
+        view = getattr(track, "view", None)
+        return getattr(view, "selected_device", None) if view is not None else None
+
     def song_root_note(self) -> int:
-        return int(getattr(self._song, "root_note", 0))
+        try:
+            return int(getattr(self._song, "root_note", 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def song_scale_name(self) -> str:
+        value = getattr(self._song, "scale_name", "")
+        return "" if value is None else str(value)
+
+    def song_scale_intervals(self) -> tuple[int, ...]:
+        raw = getattr(self._song, "scale_intervals", ())
+        if raw is None:
+            return ()
+        try:
+            return tuple(int(value) for value in raw)
+        except (TypeError, ValueError):
+            return ()
