@@ -6,7 +6,7 @@ from F1Main.controller import (
     MelodicPickerMode,
     PadMode,
 )
-from F1Main.events import ButtonPress, EncoderDelta, PadPress, PadRelease
+from F1Main.events import ButtonPress, ButtonRelease, EncoderDelta, PadPress, PadRelease
 from F1Main.feedback import LedState, PadColour
 from tests.fakes.framework import (
     FakeCInstance,
@@ -27,6 +27,8 @@ install_fake_framework()
 
 def _press(controller, name):
     controller.handle(ButtonPress(name=name))
+    if name == "TYPE":
+        controller.handle(ButtonRelease(name="TYPE"))
 
 
 class ChordSeventhTests(unittest.TestCase):
@@ -609,6 +611,7 @@ class ChordModifierShellTests(unittest.TestCase):
             raise AssertionError("No registered control for CC %d" % cc)
 
         find_control(control_map.TYPE_CC).receive_value(127)
+        find_control(control_map.TYPE_CC).receive_value(0)
         s1 = find_control(control_map.S1_CC)
         s1.receive_value(127)
         self.assertIn(

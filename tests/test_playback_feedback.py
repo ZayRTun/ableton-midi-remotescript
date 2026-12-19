@@ -7,6 +7,7 @@ from F1Main.controller import (
 )
 from F1Main.events import (
     ButtonPress,
+    ButtonRelease,
     EncoderDelta,
     PadPress,
     PadRelease,
@@ -257,6 +258,7 @@ class PlayheadControllerTests(unittest.TestCase):
                 )
                 if label == "melodic_chords":
                     controller.handle(ButtonPress(name="TYPE"))
+                    controller.handle(ButtonRelease(name="TYPE"))
                 _start_playback(song, slot, 0.25)
 
                 # Select mode never renders the playhead colour.

@@ -3,6 +3,7 @@ import unittest
 from F1Main import control_map
 from F1Main.events import (
     ButtonPress,
+    ButtonRelease,
     EncoderDelta,
     FaderValue,
     KnobValue,
@@ -57,14 +58,17 @@ class TranslateCcTests(unittest.TestCase):
         self.assertEqual(translate_cc(35, 1), PadPress(index=15))
         self.assertEqual(translate_cc(35, 0), PadRelease(index=15))
 
-    def test_button_cc_presses_by_name_and_release_is_ignored(self):
+    def test_button_ccs_translate_press_and_release_by_name(self):
         self.assertEqual(translate_cc(18, 127), ButtonPress(name="BROWSE"))
         self.assertEqual(translate_cc(12, 127), ButtonPress(name="SYNC"))
         self.assertEqual(translate_cc(13, 1), ButtonPress(name="QUANT"))
         self.assertEqual(translate_cc(37, 127), ButtonPress(name="S1"))
         self.assertEqual(translate_cc(40, 127), ButtonPress(name="S4"))
         self.assertEqual(translate_cc(41, 127), ButtonPress(name="ENCODER_PUSH"))
-        self.assertIsNone(translate_cc(18, 0))
+        self.assertEqual(translate_cc(16, 127), ButtonPress(name="TYPE"))
+        self.assertEqual(translate_cc(18, 0), ButtonRelease(name="BROWSE"))
+        self.assertEqual(translate_cc(16, 0), ButtonRelease(name="TYPE"))
+        self.assertEqual(translate_cc(41, 0), ButtonRelease(name="ENCODER_PUSH"))
 
     def test_knob_and_fader_ccs_map_by_index(self):
         self.assertEqual(translate_cc(2, 64), KnobValue(index=0, value=64))

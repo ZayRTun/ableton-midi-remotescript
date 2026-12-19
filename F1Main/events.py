@@ -23,6 +23,11 @@ class ButtonPress:
 
 
 @dataclass(frozen=True)
+class ButtonRelease:
+    name: str
+
+
+@dataclass(frozen=True)
 class EncoderDelta:
     delta: int
 

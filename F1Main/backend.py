@@ -172,6 +172,8 @@ class LiveBackend(Protocol):
 
     def song_scale_intervals(self) -> tuple[int, ...]: ...
 
+    def set_song_root_note(self, root_note: int) -> bool: ...
+
     def selected_clip_slot(self): ...
 
     def selected_track_armed(self) -> bool: ...
@@ -1127,15 +1129,36 @@ class LomLiveBackend:
     def song_root_note(self) -> int:
         try:
             return int(getattr(self._song, "root_note", 0))
-        except (TypeError, ValueError):
+        except Exception:
             return 0
 
+    def set_song_root_note(self, root_note: int) -> bool:
+        if isinstance(root_note, bool):
+            return False
+        try:
+            value = int(root_note)
+        except (TypeError, ValueError):
+            return False
+        if value != root_note or not 0 <= value <= 11:
+            return False
+        try:
+            self._song.root_note = value
+        except Exception:
+            return False
+        return self.song_root_note() == value
+
     def song_scale_name(self) -> str:
-        value = getattr(self._song, "scale_name", "")
+        try:
+            value = getattr(self._song, "scale_name", "")
+        except Exception:
+            return ""
         return "" if value is None else str(value)
 
     def song_scale_intervals(self) -> tuple[int, ...]:
-        raw = getattr(self._song, "scale_intervals", ())
+        try:
+            raw = getattr(self._song, "scale_intervals", ())
+        except Exception:
+            return ()
         if raw is None:
             return ()
         try:

@@ -21,7 +21,7 @@ from F1Main.controller import (
     PadMode,
     SequencerController,
 )
-from F1Main.events import ButtonPress, PadPress, PadRelease, Refresh
+from F1Main.events import ButtonPress, ButtonRelease, PadPress, PadRelease, Refresh
 from F1Main.feedback import LedState
 from F1Main.midi_translation import translate_cc
 from tests.fakes.live import (
@@ -739,6 +739,7 @@ class RecordPadAuditionTests(unittest.TestCase):
         song, track = _melodic_song()
         controller, surface, logs, backend, bridge = build_recording_controller(song)
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
         controller.handle(ButtonPress(name="CAPTURE"))
         bridge.events.clear()
@@ -767,6 +768,7 @@ class RecordPadAuditionTests(unittest.TestCase):
         song, track = _melodic_song()
         controller, surface, logs, backend, bridge = build_recording_controller(song)
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="S1"))
         controller.handle(ButtonPress(name="S2"))
         self.assertEqual(controller.active_selection.notes, (64, 67, 71, 72))
@@ -813,7 +815,10 @@ class ControlWiringTests(unittest.TestCase):
             translate_cc(control_map.QUANT_CC, 127),
             ButtonPress(name="QUANT"),
         )
-        self.assertIsNone(translate_cc(control_map.CAPTURE_CC, 0))
+        self.assertEqual(
+            translate_cc(control_map.CAPTURE_CC, 0),
+            ButtonRelease(name="CAPTURE"),
+        )
 
 
 

@@ -9,6 +9,7 @@ from .control_map import (
 )
 from .events import (
     ButtonPress,
+    ButtonRelease,
     EncoderDelta,
     FaderValue,
     KnobValue,
@@ -39,7 +40,7 @@ def translate_cc(cc: int, value: int):
     if cc in BUTTON_CC_TO_NAME:
         if value > 0:
             return ButtonPress(name=BUTTON_CC_TO_NAME[cc])
-        return None
+        return ButtonRelease(name=BUTTON_CC_TO_NAME[cc])
     if cc in KNOB_CC_TO_INDEX:
         return KnobValue(index=KNOB_CC_TO_INDEX[cc], value=value)
     if cc in FADER_CC_TO_INDEX:
