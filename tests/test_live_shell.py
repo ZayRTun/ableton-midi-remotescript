@@ -218,6 +218,23 @@ class F1MainShellTests(unittest.TestCase):
         )
         pad_6.receive_value(0)
 
+    def test_melodic_scale_name_change_refreshes_picker_through_song_listeners(self):
+        self.song.scale_catalog = [
+            ("Major", [0, 2, 4, 5, 7, 9, 11]),
+            ("Dorian", [0, 2, 3, 5, 7, 9, 10]),
+        ]
+        self.song.select_track(self.melodic_track)
+        main, bridge = self._create_with_bridge()
+
+        self.song.scale_name = "Dorian"
+
+        pad_3 = find_control(main, control_map.PAD_CCS[2])
+        pad_3.receive_value(127)
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi, [(0x90, 63, 100)]
+        )
+        pad_3.receive_value(0)
+
     def test_melodic_encoder_turn_scrolls_note_by_note_and_shows_degree(self):
         self.song.select_track(self.melodic_track)
         main, bridge = self._create_with_bridge()

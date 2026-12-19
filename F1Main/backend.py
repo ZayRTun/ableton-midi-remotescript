@@ -5,6 +5,7 @@ from enum import Enum
 from typing import Protocol, Sequence
 
 from .safety import finite_float
+from .scale import normalize_live_scale_catalog
 
 DRUM_PAD_FIRST_NOTE = 36
 DRUM_PAD_COUNT = 16
@@ -172,7 +173,11 @@ class LiveBackend(Protocol):
 
     def song_scale_intervals(self) -> tuple[int, ...]: ...
 
+    def scale_catalog(self) -> tuple[tuple[str, tuple[int, ...]], ...]: ...
+
     def set_song_root_note(self, root_note: int) -> bool: ...
+
+    def set_song_scale_name(self, scale_name: str) -> bool: ...
 
     def selected_clip_slot(self): ...
 
@@ -1165,3 +1170,48 @@ class LomLiveBackend:
             return tuple(int(value) for value in raw)
         except (TypeError, ValueError):
             return ()
+
+    def _raw_scale_catalog(self):
+        getter = getattr(self._song, "get_all_scales_ordered", None)
+        if callable(getter):
+            try:
+                result = getter()
+            except Exception:
+                result = None
+            if result is not None:
+                return result
+        try:
+            import Live
+        except Exception:
+            Live = None
+        if Live is not None:
+            song_module = getattr(Live, "Song", None)
+            getter = getattr(song_module, "get_all_scales_ordered", None)
+            if callable(getter):
+                for args in ((self._song,), ()):
+                    try:
+                        result = getter(*args)
+                    except Exception:
+                        continue
+                    if result is not None:
+                        return result
+        return None
+
+    def scale_catalog(self) -> tuple[tuple[str, tuple[int, ...]], ...]:
+        entries = normalize_live_scale_catalog(self._raw_scale_catalog())
+        return tuple((entry.name, entry.intervals) for entry in entries)
+
+    def song_scale_catalog(self) -> tuple[tuple[str, tuple[int, ...]], ...]:
+        return self.scale_catalog()
+
+    def set_song_scale_name(self, scale_name: str) -> bool:
+        if not isinstance(scale_name, str):
+            return False
+        value = scale_name
+        if not value.strip():
+            return False
+        try:
+            self._song.scale_name = value
+        except Exception:
+            return False
+        return self.song_scale_name() == value

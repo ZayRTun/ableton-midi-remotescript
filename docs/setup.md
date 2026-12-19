@@ -204,9 +204,9 @@ faders are absolute CCs; the encoder turn is relative/endless.
 | SIZE | 17 | Button, Momentary | Cycles armed step parameter (Velocity/Gate/Pitch/Nudge); display flashes code. |
 | BROWSE | 18 | Button, Momentary | Toggles Select ↔ Steps; LED bright in Steps. |
 | Pads 1–16 | 20–35 | Pad, Momentary | 4×4 grid; LED On = For MIDI In, Color Mode = Indexed. Physical rows top→bottom: 32–35, 28–31, 24–27, 20–23. Select order is bottom-left → top-right (pad 1 = CC 20, pad 16 = CC 35); Steps order is top-left → bottom-right (step 1 = CC 32, step 16 = CC 23). In the Scale/Key overlay pads 1–12 select roots C–B and pads 13–16 are off/inert. |
-| Bottom row S1–S4 (STOP 1–4) | 37–40 | Button, Momentary | S1 = chord 7th toggle (later V2 stage: chord formula); S2 = inversion cycle; S3 = bank −; S4 = bank +. In the overlay S3/S4 are reserved for scale banks and are safe no-ops until that stage. |
+| Bottom row S1–S4 (STOP 1–4) | 37–40 | Button, Momentary | S1 = chord 7th toggle (later V2 stage: chord formula); S2 = inversion cycle; S3 = bank −; S4 = bank +. In the Scale/Key overlay S3/S4 switch scale banks cyclically, skipping empty banks and selecting the first scale in the target bank. |
 | Encoder push | 41 | Button, Momentary | Auditions the active selection (short note/chord/drum hit); blocked with status in the Scale/Key overlay. |
-| Encoder turn | 42 | CC, relative/endless | 1–63 = clockwise/next; 65–127 = counter-clockwise/previous (`value − 128`); 0/64 = no move. |
+| Encoder turn | 42 | CC, relative/endless | 1–63 = clockwise/next; 65–127 = counter-clockwise/previous (`value − 128`); 0/64 = no move. In the Scale/Key overlay it cycles scales within the current bank with wrap-around. |
 | 7-segment display | 43 | Output / display value CC | Script sends CC 43 values on channel 13 (`0xB0 | 12 = 0xBC`). Confirm display assignment on hardware. |
 
 Important template details:
@@ -350,8 +350,8 @@ Display behaviour:
    display keeps its last value (blank until the first transient).
 3. Errors/no-ops **do not** use numeric display codes: they are logged with
    `log_message` and shown in Live's status bar (`show_message`), and the
-   display keeps its current value. A failed overlay root write reports a
-   status message and does not show the attempted root code.
+   display keeps its current value. A failed overlay root or scale write
+   reports a status message and does not show the attempted code.
 
 Numeric codes sent by the script:
 
@@ -360,9 +360,10 @@ Numeric codes sent by the script:
 | SIZE press | `1`, `2`, `3`, `4` | Armed step parameter: `1` Velocity, `2` Gate/Length, `3` Pitch (Melodic only), `4` Nudge. Drum mode cycles `1` → `2` → `4`. |
 | QUANT press | `0`, `4`, `8`, `108`, `16`, `116`, `32` | Quantization: `0` Off, `4` 1/4, `8` 1/8, `108` 1/8T (`08`+dot = `8•`), `16` 1/16, `116` 1/16T (`16`+dot), `32` 1/32. Default is `16`. |
 | Overlay root pad 1–12 | `1`–`12` | Selected root pitch code: 1 C, 2 C#/Db, 3 D, 4 D#/Eb, 5 E, 6 F, 7 F#/Gb, 8 G, 9 G#/Ab, 10 A, 11 A#/Bb, 12 B. Selecting the active root still shows its code. |
+| Overlay entry / scale selection / S3/S4 bank switch | `1`–`NN` | 1-based global scale catalog index in the ordered banks (Main, then Pentatonic/Blues/Symmetric, then Other sorted case-insensitively). With the fallback or full curated Live catalog: 1 Major, 2 Minor, 3 Dorian, 4 Phrygian, 5 Lydian, 6 Mixolydian, 7 Locrian, 8 Harmonic Minor, 9 Melodic Minor, 10 Major Pentatonic, 11 Minor Pentatonic, 12 Minor Blues, 13 Whole Tone, 14 Half-whole Diminished, 15 Whole-half Diminished, 16 Chromatic; Other scales follow from 17. Selecting the active scale still shows its code. See [control-framework.md](control-framework.md) section 7.2. |
 | S2 press (Chords Select only) | `1`, `2`, `0` | New inversion after cycling: first press `1`, second `2`, third wraps to `0` (root). |
 | Select pad press / encoder selection cycle | `1`–`16` or `1`–`N` | Drum pad number `1`–`16` (local to the 16-pad window); melodic note scale degree `1`–`N` (usually `1`–`7`); chord root degree `1`–`N`. |
-| S3/S4 bank change | `1`–`NN` | Bank number (intended as two-digit `01`–`NN`); script sends integer 1–NN. |
+| S3/S4 outside the overlay | `1`–`NN` | Device parameter bank number (intended as two-digit `01`–`NN`); script sends integer 1–NN. |
 | Held-step parameter edit | See table below | Armed parameter's current value on every encoder tick. |
 
 Held-step edit values:
@@ -444,8 +445,9 @@ When the selected track is a non-Drum-Rack MIDI instrument:
   script observes `Song.root_note`, `scale_name`, `scale_intervals` where
   available, plus refresh hooks). A scale/root change resets the window to
   the octave-3 root and the default selection (scale root or Chords degree 1).
-  In V2 you can also change the root note from the F1 Scale/Key overlay
-  (section 8.12); a root change never transposes existing clip notes.
+  In V2 you can change both the root note and scale from the F1 Scale/Key
+  overlay (section 8.12); a root or scale change never transposes existing
+  clip notes.
 - Encoder push auditions the active selection as a short note.
 
 ### 8.4 Select mode: Melodic Chords
@@ -846,9 +848,10 @@ transient values.
   audio/empty track reports `NO_TRACK_MODE_MESSAGE` on refresh.
 - **Scale/root changes** refresh the Melodic picker, reset the window to the
   octave-3 root, and return to the default selection (scale root or Chords
-  degree 1). Existing clip notes are never transposed or rewritten. If the
-  Scale/Key overlay is open when an external root/scale change arrives, it
-  stays open and synchronizes to the new Live state.
+  degree 1). Existing clip notes are never transposed or rewritten. Chord
+  seventh/inversion state is retained. If the Scale/Key overlay is open when
+  an external root or scale change arrives, it stays open and synchronizes
+  its current bank and scale to the new Live state.
 - All no-op/error feedback goes through one helper: log with `log_message`,
   show in Live's status bar with `show_message`, and store `status_message`.
   No numeric error codes are shown on the 7-segment display (the display
@@ -879,17 +882,53 @@ display code tables are documented in
   shows its code without writing Live or resetting selection. A failed write
   reports `ROOT_WRITE_FAILED_MESSAGE`, leaves state unchanged, keeps the
   overlay open, and allows retry.
+- **Scale catalog**: the script reads Live's available scales through
+  `Song.get_all_scales_ordered()` (with a defensive fallback lookup on
+  `Live.Song`) and normalizes them. Entries need a non-empty name and a
+  non-empty sorted duplicate-free integer interval list in `0`–`11` that
+  includes `0`; duplicate names keep the first entry and malformed entries
+  are dropped. If the call is missing, fails, or produces no valid entries,
+  the built-in fallback catalog supplies Chromatic and every Main and
+  Pentatonic/Blues/Symmetric scale with standard intervals. Chromatic is
+  synthesized with intervals `0`–`11` when Live omits it. If Live's active
+  scale name and intervals are valid but missing from the catalog, the
+  active scale is injected into the Other bank. All reads are defensive and
+  never crash the script.
+- **Scale banks and indices**: scales are ordered into Main (Major, Minor,
+  Dorian, Phrygian, Lydian, Mixolydian, Locrian, Harmonic Minor, Melodic
+  Minor), Pentatonic/Blues/Symmetric (Major Pentatonic, Minor Pentatonic,
+  Minor Blues, Whole Tone, Half-whole Diminished, Whole-half Diminished,
+  Chromatic), and Other (all remaining Live scales sorted case-insensitively
+  by name, plus an injected unknown active scale). Missing curated entries
+  are skipped, every catalog scale appears in exactly one bank, and global
+  indices are 1-based across the ordered banks as listed in
+  [control-framework.md](control-framework.md) section 7.2. The overlay opens
+  in the bank that contains the active scale and shows its scale index code.
+- **Scale selection**: encoder turn cycles scales within the current bank
+  with wrap-around. `S3`/`S4` switch banks cyclically, skip empty banks, and
+  select the first scale in the destination bank. Scale and bank changes
+  show the selected scale's index code transiently. Selecting the
+  already-active scale shows its code without writing Live or resetting the
+  picker. A different scale writes Live's `Song.scale_name` through the safe
+  backend operation and refreshes from Live; success resets the picker
+  window to the octave-3 root and default selection, re-renders pads, LEDs,
+  and presence hints, retains chord seventh/inversion state, and never
+  changes existing clip notes. A failed write reports
+  `SCALE_WRITE_FAILED_MESSAGE`, leaves Live and the F1 scale/selection state
+  unchanged, and keeps the overlay open for retry. External Live scale
+  changes apply the same reset and, if the overlay is open, keep it open and
+  re-synchronize its bank.
 - **Overlay modality**: `SYNC`, `CAPTURE`, `QUANT`, `REVERSE`, knobs, and
   faders remain live. `BROWSE`, `SIZE`, `S1`, `S2`, and encoder push are
-  blocked with `OVERLAY_ACTIVE_MESSAGE`. Encoder turn and `S3`/`S4` are safe
-  no-ops in the overlay until the scale catalog/bank ticket adds scale
-  cycling and bank switching.
+  blocked with `OVERLAY_ACTIVE_MESSAGE`. `S3`/`S4` and encoder turn control
+  scale banks and scale cycling in the overlay and never fall through to
+  device banks or normal selection scrolling.
 - **TYPE LED**: off in Melodic Notes, bright in Melodic Chords, dim in the
   Scale/Key overlay.
 
 ## 9. Pending hardware verification items (Live 12.1.11)
 
-The scripts load and 307 pure-Python unit tests pass outside Live, but the
+The scripts load and 360 pure-Python unit tests pass outside Live, but the
 following hardware/Live 12.1.11 details must be confirmed in the manual run.
 Each lists where to adjust code if the hardware/Live differs.
 
@@ -901,6 +940,7 @@ Each lists where to adjust code if the hardware/Live differs.
 | 4 | Live 12.1.11 `RecordingQuantization` enum names | `Live.Song.RecordingQuantization` (fallback `Live.RecordingQuantization`, then type of current value) with aliases in `LIVE_RECORDING_QUANTIZATION_ALIASES` and documented order `Off`, `1/4`, `1/8`, `1/8T`, `1/8+1/8T`, `1/16`, `1/16T`, `1/16+1/16T`, `1/32`. | Set QUANT choices while recording and confirm Live's `midi_recording_quantization` follows; Record OFF restores the previous value (including `1/8+1/8T` / `1/16+1/16T` if set before). Check Log.txt for errors. | Inspect the runtime enum member names in Live 12.1.11 and add correct alias spellings to `LIVE_RECORDING_QUANTIZATION_ALIASES` in `F1Main/backend.py` (and update the order only if Live's order differs). |
 | 5 | Additional hardware observations | Display formats values 0–99 literally and 100–127 as `00`–`27` + dot; bank display sends integer 1–NN; `Song.view.add_highlighted_clip_slot_listener` / `highlighted_clip_slot` observer is attempted at startup. | Confirm display formatting for 100–127 (QUANT `108`/`116`, velocity 100–127) and bank numbers; watch Log.txt for `F1Main: could not observe Song.view.highlighted_clip_slot`; confirm selecting another clip slot refreshes the Steps grid (the listener, scene/track hooks, or playback poll should trigger refresh). | If display formatting differs, adjust `show_display`/code mapping in `F1Main/midi_output.py`; if the clip-slot observer is unavailable in Live 12.1.11, add a suitable refresh trigger in `F1Main/main.py` (or document that selecting a slot can require a scene/track refresh) and update the checklist note. |
 | 6 | V2 TYPE hold gesture and Scale/Key overlay root write | TYPE tap toggles on release before 0.5 s; holding TYPE for 0.5 s (detected on the 50 ms poll / song-time tick) opens the overlay; `Song.root_note` is written and read back through `LomLiveBackend.set_song_root_note`. Overlay pads 1–12 map C–B to root codes 1–12, selected root bright yellow, other roots dim blue, pads 13–16 off; blocked buttons report `OVERLAY_ACTIVE_MESSAGE`; failed writes report `ROOT_WRITE_FAILED_MESSAGE` and keep the overlay open. | On Live 12.1.11 with F1 hardware, verify button release CC 0 is delivered for TYPE and other buttons, tap vs hold feel at ~0.5 s, overlay entry/exit, root pad map and colours, transient codes `1`–`12`, successful root write resetting the picker without changing clip notes, failed write behavior (if testable), and that overlay blocked/live controls match the matrix. | If Live does not deliver button release values or the display hold timing differs, adjust `F1Main/midi_translation.py` / `TYPE_HOLD_SECONDS` in `F1Main/controller.py`; if `Song.root_note` write/readback differs, adjust `LomLiveBackend.set_song_root_note` in `F1Main/backend.py`; update setup/checklist accordingly. |
+| 7 | V2 Live scale catalog, banks, and scale-name write | Catalog read tries `Song.get_all_scales_ordered()` then `Live.Song.get_all_scales_ordered()`, normalizes name/interval pairs, keeps first duplicate, drops malformed entries, and falls back to the built-in catalog when missing/failing/empty. Chromatic is synthesized when absent; unknown active scales are injected into Other. `Song.scale_name` is written and read back through `LomLiveBackend.set_song_scale_name`. Overlay encoder cycles within the current bank with wrap, `S3`/`S4` cycle banks skipping empty banks and selecting the first scale; entry and changes show 1-based global scale index codes; failed writes report `SCALE_WRITE_FAILED_MESSAGE` and keep the overlay open. | On Live 12.1.11, confirm the catalog method name/available return shape, that the normalized bank ordering and index code table match the scales Live exposes, that overlay entry/encoder/S3/S4 write `Song.scale_name` and `Song.scale_intervals` follows, that successful changes reset the picker while retaining seventh/inversion and leave clip notes unchanged, that same-scale selection is a no-op, and that external scale changes keep an open overlay synchronized. | If the LOM call spelling/return shape differs, adjust `LomLiveBackend._raw_scale_catalog` / normalization in `F1Main/backend.py` and `F1Main/scale.py`; if `Song.scale_name` write/readback differs, adjust `LomLiveBackend.set_song_scale_name`; update the code table and checklist if Live's catalog contents differ. |
 
 ## 10. Troubleshooting
 
@@ -931,7 +971,8 @@ Each lists where to adjust code if the hardware/Live differs.
 | Display blank or wrong values | Display assignment not CC 43/channel 13, wrong output port, or display value source different. | Confirm display CC 43 on channel 13 in Controller Editor and that `F1Main` Output is the F1 output port. The script only sends values on changes/transients; display never blanks. For 100–127 expect `00`–`27` + dot; if display uses Note velocity or another CC/channel, update `DISPLAY_CC` / `F1MidiOutput.show_display`. |
 | Encoder turns wrong direction / does nothing | Encoder turn configured absolute or different relative format. | Set encoder turn CC 42 on channel 13, type relative/endless; expected values 1–63 clockwise, 65–127 counter-clockwise, 0/64 ignored. Adjust `encoder_turn_delta` in `F1Main/midi_translation.py` if the F1 encoding differs. |
 | Knob/fader changes don't move device parameter | No context device (Drum pad chain empty / no blue-hand device), pickup not yet caught, or parameter write failed. | Check status messages `NO_CONTEXT_DEVICE_MESSAGE` / `PARAMETER_WRITE_FAILED_MESSAGE`; ensure Melodic track has a device selected (blue hand) or Drum active pad has a device in its first chain. Move the control to catch the current value (pickup) before expecting changes; bank changes/track/device changes re-arm pickup. |
-| S3/S4 do nothing | Single bank or no context device; in the Scale/Key overlay S3/S4 are safe no-ops until the scale-bank ticket. | Expected no-op with `NO_BANK_MESSAGE` outside the overlay; a device must have >8 parameters for additional banks. |
+| S3/S4 do nothing | Outside the overlay there is no context device or only one device bank; inside the overlay Live's catalog call failed or the destination bank repeats the current scale. | Outside the overlay `NO_BANK_MESSAGE` is expected without a multi-bank context device. Inside the Scale/Key overlay S3/S4 switch scale banks, skipping empty banks; if Live's catalog is unavailable the fallback Main/Penta banks still cycle. |
+| Scale does not change from the overlay | Live `Song.scale_name` write/readback failed, or the selected scale is already active. | Check status message: `F1Main: failed to set song scale name` means the write failed and the overlay stays open for retry; no message and no change on an already-active scale is the documented no-op. Confirm `get_all_scales_ordered()` availability in Log.txt if the catalog fell back. |
 | CAPTURE doesn't record / no clip | In Steps mode, audio/unsupported slot, no track/slot, bridge missing, or Live LOM recording call needs adjustment. | Press CAPTURE in Select mode on a valid MIDI track+slot; confirm status isn't `RECORD_UNAVAILABLE_MESSAGE`/`RECORD_FAILED_MESSAGE`. Ensure bridge/IAC routed. Verify `slot.fire(record_length=4.0)` / overdub behavior on Live 12.1.11 and adjust `start_recording_into_selected_slot` if needed (section 9, item 3). |
 | QUANT doesn't change Live's value | QUANT pressed while stopped (by design) or recording quantization enum mapping failed. | While stopped, QUANT only stores the F1 choice; it applies to Live on Record ON (or immediately if already recording). Check Log.txt for `RECORD_FAILED_MESSAGE`; verify enum aliases (section 9, item 4). |
 | Mode is Melodic on a Drum track, or no mode on an empty track | Mode detection uses the **selected track's** devices: any Drum Rack (`can_have_drum_pads`/`has_drum_pads`) gives Drum; any other device on a MIDI track gives Melodic; no device or audio track gives None. | Select the intended track; load Drum Rack on its track for Drum mode or another instrument for Melodic. Remove/none devices = safe no-op is expected. |
@@ -969,6 +1010,7 @@ audition shows status without re-logging after load). Exact texts and triggers:
 | `TYPE_UNAVAILABLE_MESSAGE` | `F1Main: TYPE requires Melodic Select mode` | TYPE tap or hold pressed in Drum mode or Steps mode. |
 | `OVERLAY_ACTIVE_MESSAGE` | `F1Main: Scale/Key overlay is active; tap TYPE to exit` | BROWSE, SIZE, S1, S2, or encoder push pressed while the Scale/Key overlay is open. |
 | `ROOT_WRITE_FAILED_MESSAGE` | `F1Main: failed to set song root note` | Overlay root selection failed to write/read back Live's song root note; overlay stays open for retry. |
+| `SCALE_WRITE_FAILED_MESSAGE` | `F1Main: failed to set song scale name` | Overlay scale or bank selection failed to write/read back Live's song scale name; overlay stays open for retry. |
 | `MODIFIER_UNAVAILABLE_MESSAGE` | `F1Main: S1/S2 require Melodic Chords Select mode` | S1/S2 pressed outside Melodic Chords Select. |
 | `RECORD_STEPS_MODE_MESSAGE` | `F1Main: record is only available in Select mode` | CAPTURE pressed in Steps mode. |
 | `STEP_PARAMETER_NO_TARGET_MESSAGE` | `F1Main: no held step notes to edit` | Encoder turn with held step but no editable/captured target notes (e.g. empty selection or no notes at that step). |

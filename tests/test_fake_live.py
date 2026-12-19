@@ -843,5 +843,181 @@ class LiveAdapterNoteApiTests(unittest.TestCase):
         )
 
 
+class LiveScaleCatalogAdapterTests(unittest.TestCase):
+    FALLBACK_NAMES = (
+        "Major",
+        "Minor",
+        "Dorian",
+        "Phrygian",
+        "Lydian",
+        "Mixolydian",
+        "Locrian",
+        "Harmonic Minor",
+        "Melodic Minor",
+        "Major Pentatonic",
+        "Minor Pentatonic",
+        "Minor Blues",
+        "Whole Tone",
+        "Half-whole Diminished",
+        "Whole-half Diminished",
+        "Chromatic",
+    )
+
+    def test_scale_catalog_normalizes_entries_and_keeps_first_duplicate(self):
+        song = FakeSong(
+            scale_catalog=[
+                ("Major", [0, 2, 4, 5, 7, 9, 11]),
+                ("Major", [0, 2, 3]),
+                ("Minor", (0, 2, 3, 5, 7, 8, 10)),
+                ("", [0, 2]),
+                ("BadZero", [2, 4, 5]),
+                ("Unsorted", [0, 4, 2]),
+                ("DuplicateInterval", [0, 2, 2, 4]),
+                ("OutOfRange", [0, 12]),
+                ("NonInt", [0, 2.5, 4]),
+                ("NotList", None),
+                "garbage",
+                ("Chromatic", range(12)),
+            ]
+        )
+        backend = FakeLomBackend(song)
+
+        self.assertEqual(
+            backend.scale_catalog(),
+            (
+                ("Major", (0, 2, 4, 5, 7, 9, 11)),
+                ("Minor", (0, 2, 3, 5, 7, 8, 10)),
+                ("Chromatic", tuple(range(12))),
+            ),
+        )
+
+    def test_scale_catalog_synthesizes_chromatic_when_missing(self):
+        song = FakeSong(
+            scale_catalog=[
+                ("Major", [0, 2, 4, 5, 7, 9, 11]),
+                ("Minor", [0, 2, 3, 5, 7, 8, 10]),
+            ]
+        )
+        backend = FakeLomBackend(song)
+
+        catalog = backend.scale_catalog()
+
+        self.assertEqual(catalog[-1], ("Chromatic", tuple(range(12))))
+        self.assertEqual(
+            [name for name, _ in catalog], ["Major", "Minor", "Chromatic"]
+        )
+
+    def test_scale_catalog_falls_back_when_call_is_missing_or_failing(self):
+        class MissingCatalogSong(FakeSong):
+            get_all_scales_ordered = None
+
+        class FailingCatalogSong(FakeSong):
+            def get_all_scales_ordered(self):
+                raise RuntimeError("catalog unavailable")
+
+        for song in (FakeSong(), MissingCatalogSong(), FailingCatalogSong()):
+            with self.subTest(song=type(song).__name__):
+                catalog = FakeLomBackend(song).scale_catalog()
+                self.assertEqual(
+                    tuple(name for name, _ in catalog), self.FALLBACK_NAMES
+                )
+                intervals = dict(catalog)
+                self.assertEqual(
+                    intervals["Major"], (0, 2, 4, 5, 7, 9, 11)
+                )
+                self.assertEqual(
+                    intervals["Minor"], (0, 2, 3, 5, 7, 8, 10)
+                )
+                self.assertEqual(
+                    intervals["Whole Tone"], (0, 2, 4, 6, 8, 10)
+                )
+                self.assertEqual(
+                    intervals["Half-whole Diminished"],
+                    (0, 1, 3, 4, 6, 7, 9, 10),
+                )
+                self.assertEqual(
+                    intervals["Whole-half Diminished"],
+                    (0, 2, 3, 5, 6, 8, 9, 11),
+                )
+                self.assertEqual(
+                    intervals["Chromatic"], tuple(range(12))
+                )
+
+    def test_scale_catalog_reads_live_song_class_api_when_song_lacks_method(self):
+        class SongWithoutCatalogMethod(FakeSong):
+            get_all_scales_ordered = None
+
+        song = SongWithoutCatalogMethod()
+        backend = FakeLomBackend(song)
+        fake_live = types.SimpleNamespace(
+            Song=types.SimpleNamespace(
+                get_all_scales_ordered=lambda: [
+                    ("Major", [0, 2, 4, 5, 7, 9, 11])
+                ]
+            )
+        )
+
+        with mock.patch.dict(sys.modules, {"Live": fake_live}):
+            catalog = backend.scale_catalog()
+
+        self.assertEqual(
+            catalog,
+            (
+                ("Major", (0, 2, 4, 5, 7, 9, 11)),
+                ("Chromatic", tuple(range(12))),
+            ),
+        )
+
+    def test_set_song_scale_name_writes_and_reads_back(self):
+        song = FakeSong(scale_name="Major")
+        backend = FakeLomBackend(song)
+        calls = []
+        song.add_scale_name_listener(lambda: calls.append(song.scale_name))
+
+        self.assertTrue(backend.set_song_scale_name("Dorian"))
+
+        self.assertEqual(song.scale_name, "Dorian")
+        self.assertEqual(calls, ["Dorian"])
+
+    def test_set_song_scale_name_rejects_invalid_values(self):
+        song = FakeSong(scale_name="Major")
+        backend = FakeLomBackend(song)
+        calls = []
+        song.add_scale_name_listener(lambda: calls.append(song.scale_name))
+
+        for value in ("", "   ", None, True, False, 12, object()):
+            with self.subTest(value=value):
+                self.assertFalse(backend.set_song_scale_name(value))
+        self.assertEqual(song.scale_name, "Major")
+        self.assertEqual(calls, [])
+
+    def test_set_song_scale_name_reports_setter_and_readback_failures(self):
+        class FailingScaleNameSong(FakeSong):
+            @property
+            def scale_name(self):
+                return self._scale_name
+
+            @scale_name.setter
+            def scale_name(self, value):
+                raise RuntimeError("scale write blocked")
+
+        class IgnoringScaleNameSong(FakeSong):
+            @property
+            def scale_name(self):
+                return self._scale_name
+
+            @scale_name.setter
+            def scale_name(self, value):
+                pass
+
+        failing = FailingScaleNameSong(scale_name="Major")
+        self.assertFalse(FakeLomBackend(failing).set_song_scale_name("Dorian"))
+        self.assertEqual(failing.scale_name, "Major")
+
+        ignoring = IgnoringScaleNameSong(scale_name="Major")
+        self.assertFalse(FakeLomBackend(ignoring).set_song_scale_name("Dorian"))
+        self.assertEqual(ignoring.scale_name, "Major")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -51,7 +51,11 @@ def drum_song(populated=(36, 38), clip_slots_count=1):
 
 
 def melodic_song(
-    root_note=0, scale_intervals=None, clip_slots_count=1
+    root_note=0,
+    scale_intervals=None,
+    clip_slots_count=1,
+    scale_name="Major",
+    scale_catalog=None,
 ):
     track = FakeTrack(
         name="Synth",
@@ -61,7 +65,9 @@ def melodic_song(
     song = FakeSong(
         tracks=[track],
         root_note=root_note,
+        scale_name=scale_name,
         scale_intervals=scale_intervals,
+        scale_catalog=scale_catalog,
     )
     song.select_track(track)
     return song, track

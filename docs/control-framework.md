@@ -1,17 +1,18 @@
 # Control Framework and Quick Reference (V2)
 
 This reference defines the F1 control layers, ownership rules, TYPE
-tap/hold gesture, modal Scale/Key overlay, blocked-control feedback, and
-numeric display codes. It applies to the `F1Main` Remote Script.
+tap/hold gesture, modal Scale/Key overlay, scale banks and catalog codes,
+blocked-control feedback, and numeric display codes. It applies to the
+`F1Main` Remote Script.
 
-> **Implementation status.** Ticket #16 delivers the control-framework
+> **Implementation status.** Ticket #16 delivered the control-framework
 > dispatch, button-release forwarding, TYPE tap/hold gesture, the Scale/Key
 > overlay with root-note selection, overlay colours, overlay modality, and
-> safe root-note writes. Scale catalog/bank switching (encoder turn and
-> S3/S4 in the overlay) and chord formulas arrive in later V2 tickets. Until
-> then those overlay controls are deliberate safe no-ops. In Chords Select,
-> S1 still toggles the diatonic seventh until the formula selector replaces
-> it.
+> safe root-note writes. Ticket #17 adds the defensive Live scale catalog,
+> three scale banks, overlay encoder scale cycling, S3/S4 bank switching,
+> and safe scale-name writes. Chord formulas arrive in a later V2 ticket. In
+> Chords Select, S1 still toggles the diatonic seventh until the formula
+> selector replaces it.
 
 ## 1. Control layers
 
@@ -27,8 +28,8 @@ The F1 has one owner for each control in each state:
     blocked in the overlay.
   - Knobs K1-K4 (CC 2-5) and faders F1-F4 (CC 6-9) control the context
     device parameters and stay live in the overlay.
-  - `S3`/`S4` (CC 39-40) change device banks in normal mode and become scale
-    bank navigation in the overlay (safe no-ops until the scale-bank ticket).
+  - `S3`/`S4` (CC 39-40) change device banks in normal mode and switch scale
+    banks cyclically in the overlay.
 - **Page control:** `BROWSE` (CC 18) toggles Select and Steps. Its LED is
   bright in Steps and off in Select.
 - **Select page:** pads choose and audition; the encoder scrolls the active
@@ -39,11 +40,12 @@ The F1 has one owner for each control in each state:
   step parameter; encoder with no held step scrolls the selection; `TYPE`,
   `S1`, and `S2` remain unavailable with their existing status messages.
 - **Modal Scale/Key overlay:** pads 1-12 select root notes C-B; pads 13-16
-  are off and inert; encoder turn cycles scales in the current bank (later);
-  `S3`/`S4` switch scale banks (later); `TYPE` tap exits; `TYPE` hold has no
-  further action. Transport, capture, quantize, undo, knobs, and faders stay
-  live. `BROWSE`, `SIZE`, `S1`, `S2`, and encoder push are blocked. Encoder
-  push is inert before auditioning.
+  are off and inert; encoder turn cycles scales in the current bank with
+  wrap-around; `S3`/`S4` switch scale banks cyclically, skipping empty banks
+  and selecting the first scale in the destination bank; `TYPE` tap exits;
+  `TYPE` hold has no further action. Transport, capture, quantize, undo,
+  knobs, and faders stay live. `BROWSE`, `SIZE`, `S1`, `S2`, and encoder
+  push are blocked. Encoder push is inert before auditioning.
 
 The overlay opens only from Melodic Select, in either Notes or Chords. It is
 not available from Drum Select or from Steps mode.
@@ -57,12 +59,12 @@ not available from Drum Select or from Steps mode.
 | TYPE hold | Unavailable status | Open overlay | Unavailable status | No further action |
 | S1 | Unavailable status | Chord seventh toggle (later: formula); unavailable in Notes | Unavailable status | Blocked with status |
 | S2 | Unavailable status | Inversion cycle in Chords; unavailable in Notes | Unavailable status | Blocked with status |
-| S3/S4 | Device bank -/+ | Device bank -/+ | Device bank -/+ | Scale bank -/+ (safe no-op until scale-bank ticket) |
+| S3/S4 | Device bank -/+ | Device bank -/+ | Device bank -/+ | Scale bank -/+ (skip empty banks, select first scale) |
 | SIZE | Armed step parameter | Armed step parameter | Armed step parameter | Blocked with status |
 | CAPTURE | Record toggle | Record toggle | Existing Steps unavailable status | Live |
 | SYNC / QUANT / REVERSE | Live | Live | Live | Live |
 | Pads | Drum picker/audition | Note/chord picker/audition | Step toggle / held step | Pads 1-12 root C-B; 13-16 inert |
-| Encoder turn | Scroll active drum pad | Scroll active selection | Scroll selection or edit held step | Cycle scale in bank (safe no-op until scale-bank ticket) |
+| Encoder turn | Scroll active drum pad | Scroll active selection | Scroll selection or edit held step | Cycle scale in current bank with wrap |
 | Encoder push | Audition active selection | Audition active selection | Audition active selection | Blocked with status |
 | Knobs/faders | Device parameters | Device parameters | Device parameters | Device parameters |
 
@@ -73,11 +75,16 @@ numeric 7-segment display.
 
 ## 3. Explicit state
 
-The controller keeps page, picker, overlay, and chord modifier state separate:
+The controller keeps page, picker, overlay, scale catalog, and chord modifier
+state separate:
 
 - `PadMode`: `SELECT` or `STEPS`.
 - `MelodicPickerMode`: `NOTES` or `CHORDS`.
 - `OverlayMode`: `NONE` or `SCALE_KEY`.
+- Scale catalog state: the normalized catalog built from Live plus fallback,
+  the active scale name, the active scale's bank, and the overlay's current
+  bank index. The overlay opens in the active scale's bank and re-synchronizes
+  its bank when Live reports an external scale change.
 - Chord modifier state: seventh flag and inversion (`0`, `1`, `2`).
 - TYPE gesture state: press timestamp, hold threshold (`TYPE_HOLD_SECONDS =
   0.5`), and whether the hold already fired.
@@ -87,15 +94,16 @@ Event dispatch routes each event through the active page/overlay rules:
 - Pad press/release: overlay root selection while `SCALE_KEY`, otherwise the
   active Select or Steps pad behavior.
 - Button press: `TYPE` enters the gesture state machine; in the overlay,
-  blocked controls report one status, the S3/S4 and encoder placeholders are
-  inert, and global/device controls run normally.
+  `S3`/`S4` switch scale banks, blocked controls report one status, and
+  global/device controls run normally.
 - Button release: `TYPE` resolves tap/hold; other button releases are
   ignored.
-- Encoder turn: inert in the overlay, otherwise the active Select/Steps
-  selection behavior.
+- Encoder turn: cycles scales within the current bank in the overlay;
+  otherwise the active Select/Steps selection behavior.
 - Knobs and faders: always live.
 - Refresh: re-reads Live and keeps the overlay open while still in Melodic
-  mode, including after external scale/root changes.
+  mode, including after external scale/root changes, and rebuilds the scale
+  catalog and synchronized overlay bank.
 
 ## 4. TYPE tap and hold rules
 
@@ -115,30 +123,89 @@ Event dispatch routes each event through the active page/overlay rules:
 7. No other button has a long-press gesture. Button releases other than
    `TYPE` are ignored.
 
-## 5. Scale/Key overlay behavior
+## 5. Scale catalog, banks, and Scale/Key overlay behavior
+
+### 5.1 Live scale catalog
+
+The controller reads the available scale catalog through the Live backend
+adapter. The adapter calls Live's song scale catalog API
+(`Song.get_all_scales_ordered()`, with a defensive fallback lookup on
+`Live.Song`) and never lets a missing or failing call crash the script.
+
+Catalog normalization rules:
+
+- Accept name/interval entries with a non-empty name and a non-empty,
+  sorted, duplicate-free list of integer 12-TET intervals in `0`-`11` that
+  includes `0`. Arrays that are unsorted, contain duplicates, miss `0`, or
+  contain non-integers are malformed.
+- Keep the first occurrence of duplicate names and discard malformed
+  entries.
+- If the normalized result is empty, use the built-in fallback catalog. The
+  fallback contains Chromatic and every Main and Pentatonic/Blues/Symmetric
+  bank scale with standard intervals.
+- Synthesize `Chromatic` with intervals `0`-`11` when the catalog does not
+  expose it.
+- If Live's active scale name and intervals are valid but the name is
+  missing from the catalog, inject that active scale into the Other bank so
+  it stays selectable and has a code.
+
+### 5.2 Three scale banks and global indices
+
+The catalog is ordered into three banks:
+
+1. **Main:** Major, Minor, Dorian, Phrygian, Lydian, Mixolydian, Locrian,
+   Harmonic Minor, Melodic Minor.
+2. **Pentatonic/Blues/Symmetric:** Major Pentatonic, Minor Pentatonic, Minor
+   Blues, Whole Tone, Half-whole Diminished, Whole-half Diminished,
+   Chromatic.
+3. **Other:** every remaining catalog scale sorted case-insensitively by
+   name, plus an injected unknown active scale.
+
+Curated entries not present in the catalog are skipped. Every catalog scale
+appears in exactly one bank. The global scale index is 1-based across the
+ordered banks: Main entries, then Pentatonic/Blues/Symmetric entries, then
+Other entries. The active scale's bank is derived from its catalog entry; an
+unrecognized or injected active scale belongs to Other.
+
+### 5.3 Overlay root and scale selection
 
 - Entry is only from Melodic Select. Entering releases any held pad audition
-  notes safely through the bridge and clears held pad/step state.
+  notes safely through the bridge and clears held pad/step state, then shows
+  the active scale's global index code transiently.
 - Pads 1-12 select root pitch classes C through B in normal Select pad order
   (bottom-left pad 1 = C, top-right pad 12 = B). Pads 13-16 are off and
   inert.
 - Selecting a root shows its numeric code `1`-`12` transiently. Selecting
   the already-active root shows its code without writing Live and without
   resetting the picker window or active selection.
-- A root change writes Live's song root through the safe backend operation.
-  Success refreshes the controller from Live, resets the Melodic picker
-  window to the octave-3 root and the default selection (scale root in Notes,
-  degree-1 chord in Chords), and re-renders pads, LEDs, and presence hints.
-  Existing clip notes are never transposed or rewritten.
+- Encoder turn cycles scales within the current bank with wrap-around.
+  Positive delta moves forward, negative delta moves backward. Each selected
+  scale shows its global index code transiently.
+- `S3`/`S4` switch to the previous/next bank cyclically, skip empty banks,
+  and select the first scale in the destination bank. The new scale's global
+  index code is shown transiently.
+- Selecting the already-active scale shows its code without writing Live
+  and without resetting the picker window or active selection.
+- Root and scale changes write Live through the safe backend operations
+  (`set_song_root_note` and `set_song_scale_name`), which validate and read
+  back the value. Success refreshes the controller from Live, resets the
+  Melodic picker window to the octave-3 root and the default selection
+  (scale root in Notes, degree-1 chord in Chords), and re-renders pads, LEDs,
+  and presence hints. Chord seventh/inversion state is retained and existing
+  clip notes are never transposed or rewritten.
 - A failed root write reports
-  `F1Main: failed to set song root note`, leaves Live and the F1 scale/root
-  and selection unchanged, and keeps the overlay open for retry.
-- External Live root changes observed through listeners or refresh apply the
-  same reset behavior; if the overlay is open it stays open.
+  `F1Main: failed to set song root note`. A failed scale write reports
+  `F1Main: failed to set song scale name`. Both leave Live and the F1
+  scale/root and selection state unchanged and keep the overlay open for
+  retry; no attempted code is shown.
+- External Live scale or root changes observed through listeners or refresh
+  apply the same reset behavior. If the overlay is open it stays open and
+  re-synchronizes its current bank and scale; the next user action renders
+  the new state.
 - Overlay colours: selected root pad bright warm yellow
   (`BRIGHT_YELLOW`), other root pads dim blue (`DIM_BLUE`), pads 13-16 off.
-- Exiting with no root change restores the previous picker, selection, and
-  pad colours.
+- Exiting with no root or scale change restores the previous picker,
+  selection, and pad colours.
 
 ## 6. Blocked controls and status messages
 
@@ -146,12 +213,15 @@ Event dispatch routes each event through the active page/overlay rules:
 |---|---|
 | Overlay active; `BROWSE`, `SIZE`, `S1`, `S2`, or encoder push pressed | `F1Main: Scale/Key overlay is active; tap TYPE to exit` |
 | Root write to Live failed | `F1Main: failed to set song root note` |
+| Scale write to Live failed | `F1Main: failed to set song scale name` |
 | `TYPE` pressed in Drum mode or Steps mode | `F1Main: TYPE requires Melodic Select mode` |
 | `S1`/`S2` outside Melodic Chords Select | `F1Main: S1/S2 require Melodic Chords Select mode` |
 
 Overlay live controls keep their normal behavior: `SYNC`, `CAPTURE`, `QUANT`,
 `REVERSE`, knobs, and faders. `CAPTURE` in the overlay still starts/stops
-Select-mode recording without closing the overlay.
+Select-mode recording without closing the overlay. Overlay `S3`/`S4` and
+encoder turn belong to the overlay scale controls and never fall through to
+device banks or normal selection scrolling.
 
 ## 7. Numeric display code tables
 
@@ -173,7 +243,33 @@ not use display codes.
 Pad number and root code match in the overlay: pad 1 is C / code `1`,
 through pad 12 is B / code `12`.
 
-### 7.2 Other V1/V2 numeric codes (current)
+### 7.2 Scale catalog index codes
+
+Overlay entry, encoder scale selection, and bank switching show the scale's
+1-based global index across the ordered catalog (Main, then
+Pentatonic/Blues/Symmetric, then Other sorted case-insensitively). With the
+built-in fallback catalog or a Live catalog containing every curated entry,
+the codes are:
+
+| Code | Bank | Scale | Code | Bank | Scale |
+|---:|---|---|---:|---|---|
+| 1 | Main | Major | 9 | Main | Melodic Minor |
+| 2 | Main | Minor | 10 | Penta/Sym | Major Pentatonic |
+| 3 | Main | Dorian | 11 | Penta/Sym | Minor Pentatonic |
+| 4 | Main | Phrygian | 12 | Penta/Sym | Minor Blues |
+| 5 | Main | Lydian | 13 | Penta/Sym | Whole Tone |
+| 6 | Main | Mixolydian | 14 | Penta/Sym | Half-whole Diminished |
+| 7 | Main | Locrian | 15 | Penta/Sym | Whole-half Diminished |
+| 8 | Main | Harmonic Minor | 16 | Penta/Sym | Chromatic |
+
+Any Live scales not in the curated banks occupy the Other bank from code 17
+onward in case-insensitive alphabetical order, for example a catalog with
+one extra scale `Zeta` gives `Zeta` code `17`. If Live's catalog omits a
+curated scale, later codes shift down accordingly. An injected unknown
+active scale joins Other in alphabetical order for as long as it is active.
+Selecting the already-active scale still shows its code.
+
+### 7.3 Other V1/V2 numeric codes (current)
 
 | Event | Display value | Meaning |
 |---|---|---|
@@ -183,11 +279,12 @@ through pad 12 is B / code `12`.
 | `SIZE` | `1`, `2`, `3`, `4` | Armed step parameter: Velocity, Gate/Length, Pitch (Melodic only), Nudge |
 | `QUANT` | `0`, `4`, `8`, `108`, `16`, `116`, `32` | Off, 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32 |
 | `S3`/`S4` outside overlay | `1`-`NN` | Device parameter bank number |
+| Overlay scale entry, scale cycle, bank switch | `1`-`NN` | 1-based global scale catalog index |
 | Held-step edit | Parameter value | Velocity 0-127, Gate 1-16, Pitch degree 1-N, Nudge 0-99 |
 
-Scale catalog indices (overlay entry and encoder scale cycling) and chord
-formula family indices (S1 in Chords Select) will be added to this quick
-reference with the scale-bank and chord-formula tickets.
+Chord formula family indices (S1 in Chords Select) will be added to this
+quick reference with the chord-formula ticket. Until then, `S1` in Chords
+Select toggles the diatonic seventh.
 
 ## 8. Pad colour role table (current)
 
@@ -215,9 +312,17 @@ the final colour/docs ticket.
 The controller seam tests in `tests/test_control_framework.py` cover the TYPE
 gesture, overlay entry/exit and held-audition release, overlay root mapping,
 colours, codes, same-root no-op, failure/retry, external refresh, overlay
-modality, and clip-note preservation. The MIDI translation and shell seams
-cover button release forwarding (`tests/test_midi_translation.py`,
-`tests/test_live_shell.py`), and `tests/test_fake_live.py` covers safe root
-write validation/readback. Manual Live 12.1.11 / F1 hardware verification for
-the TYPE hold threshold, overlay gesture, root colours, and display codes is
-listed in the [manual verification checklist](manual-verification-checklist.md).
+modality, and clip-note preservation. `tests/test_scale_selection.py` covers
+overlay scale entry codes, encoder cycling with wrap, S3/S4 bank switching
+and empty-bank skipping, Other sorting, unknown active-scale injection,
+scale write failure/retry, successful scale reset with retained chord
+modifiers and untouched clip notes, arbitrary interval counts, and external
+scale synchronization. The MIDI translation and shell seams cover button
+release forwarding and scale-listener refresh
+(`tests/test_midi_translation.py`, `tests/test_live_shell.py`).
+`tests/test_fake_live.py` covers scale catalog retrieval, normalization,
+duplicates, malformed entries, fallback, Chromatic synthesis, safe
+scale-name writes, and root write validation/readback. Manual Live 12.1.11 /
+F1 hardware verification for the TYPE hold threshold, overlay gesture, scale
+banks/codes, scale writes, root colours, and display codes is listed in the
+[manual verification checklist](manual-verification-checklist.md).

@@ -260,3 +260,290 @@ def resolve_scale(raw_root_note, raw_intervals) -> Scale:
         if min_octave <= max_octave:
             return scale
     return Scale(root_note=root_note, intervals=MAJOR_SCALE_INTERVALS)
+
+
+CHROMATIC_SCALE_NAME = "Chromatic"
+CHROMATIC_SCALE_INTERVALS = tuple(range(12))
+SCALE_BANK_COUNT = 3
+MAIN_BANK = 0
+PENTATONIC_BANK = 1
+OTHER_BANK = 2
+MAIN_SCALE_NAMES = (
+    "Major",
+    "Minor",
+    "Dorian",
+    "Phrygian",
+    "Lydian",
+    "Mixolydian",
+    "Locrian",
+    "Harmonic Minor",
+    "Melodic Minor",
+)
+PENTATONIC_SCALE_NAMES = (
+    "Major Pentatonic",
+    "Minor Pentatonic",
+    "Minor Blues",
+    "Whole Tone",
+    "Half-whole Diminished",
+    "Whole-half Diminished",
+    "Chromatic",
+)
+
+
+@dataclass(frozen=True)
+class ScaleDefinition:
+    name: str
+    intervals: tuple[int, ...]
+
+
+FALLBACK_SCALE_DEFINITIONS = (
+    ScaleDefinition("Major", MAJOR_SCALE_INTERVALS),
+    ScaleDefinition("Minor", (0, 2, 3, 5, 7, 8, 10)),
+    ScaleDefinition("Dorian", (0, 2, 3, 5, 7, 9, 10)),
+    ScaleDefinition("Phrygian", (0, 1, 3, 5, 7, 8, 10)),
+    ScaleDefinition("Lydian", (0, 2, 4, 6, 7, 9, 11)),
+    ScaleDefinition("Mixolydian", (0, 2, 4, 5, 7, 9, 10)),
+    ScaleDefinition("Locrian", (0, 1, 3, 5, 6, 8, 10)),
+    ScaleDefinition("Harmonic Minor", (0, 2, 3, 5, 7, 8, 11)),
+    ScaleDefinition("Melodic Minor", (0, 2, 3, 5, 7, 9, 11)),
+    ScaleDefinition("Major Pentatonic", (0, 2, 4, 7, 9)),
+    ScaleDefinition("Minor Pentatonic", (0, 3, 5, 7, 10)),
+    ScaleDefinition("Minor Blues", (0, 3, 5, 6, 7, 10)),
+    ScaleDefinition("Whole Tone", (0, 2, 4, 6, 8, 10)),
+    ScaleDefinition(
+        "Half-whole Diminished", (0, 1, 3, 4, 6, 7, 9, 10)
+    ),
+    ScaleDefinition(
+        "Whole-half Diminished", (0, 2, 3, 5, 6, 8, 9, 11)
+    ),
+    ScaleDefinition(CHROMATIC_SCALE_NAME, CHROMATIC_SCALE_INTERVALS),
+)
+
+
+def _catalog_name(raw_name):
+    if not isinstance(raw_name, str):
+        return None
+    name = raw_name.strip()
+    return name or None
+
+
+def _catalog_intervals(raw_intervals):
+    if raw_intervals is None or isinstance(raw_intervals, (str, bytes)):
+        return None
+    try:
+        values = list(raw_intervals)
+    except Exception:
+        return None
+    if not values:
+        return None
+    offsets = []
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, int):
+            return None
+        if not 0 <= value <= 11:
+            return None
+        offsets.append(value)
+    if 0 not in offsets:
+        return None
+    if offsets != sorted(set(offsets)):
+        return None
+    return tuple(offsets)
+
+
+def _catalog_entry(raw):
+    if isinstance(raw, ScaleDefinition):
+        name = _catalog_name(raw.name)
+        intervals = _catalog_intervals(raw.intervals)
+    else:
+        if isinstance(raw, (str, bytes)):
+            return None
+        if isinstance(raw, dict):
+            name = raw.get("name")
+            intervals = raw.get("intervals")
+            if intervals is None:
+                intervals = raw.get("scale_intervals")
+        elif isinstance(raw, (tuple, list)):
+            if len(raw) < 2:
+                return None
+            name, intervals = raw[0], raw[1]
+        else:
+            name = getattr(raw, "name", None)
+            intervals = getattr(raw, "intervals", None)
+            if intervals is None:
+                intervals = getattr(raw, "scale_intervals", None)
+        name = _catalog_name(name)
+        intervals = _catalog_intervals(intervals)
+    if name is None or intervals is None:
+        return None
+    return ScaleDefinition(name=name, intervals=intervals)
+
+
+def normalize_scale_catalog(raw_entries):
+    if raw_entries is None or isinstance(raw_entries, (str, bytes)):
+        return ()
+    result = []
+    seen = set()
+    try:
+        for raw in raw_entries:
+            entry = _catalog_entry(raw)
+            if entry is None or entry.name in seen:
+                continue
+            seen.add(entry.name)
+            result.append(entry)
+    except Exception:
+        return tuple(result)
+    return tuple(result)
+
+
+def ensure_chromatic_scale(entries):
+    entries = tuple(entries)
+    for entry in entries:
+        if (
+            entry.name.casefold() == CHROMATIC_SCALE_NAME.casefold()
+            and entry.intervals == CHROMATIC_SCALE_INTERVALS
+        ):
+            return entries
+    remaining = tuple(
+        entry
+        for entry in entries
+        if entry.name.casefold() != CHROMATIC_SCALE_NAME.casefold()
+    )
+    return remaining + (
+        ScaleDefinition(CHROMATIC_SCALE_NAME, CHROMATIC_SCALE_INTERVALS),
+    )
+
+
+def fallback_scale_catalog():
+    return FALLBACK_SCALE_DEFINITIONS
+
+
+def normalize_live_scale_catalog(raw_entries):
+    entries = normalize_scale_catalog(raw_entries)
+    if not entries:
+        return FALLBACK_SCALE_DEFINITIONS
+    return ensure_chromatic_scale(entries)
+
+
+@dataclass(frozen=True)
+class ScaleCatalog:
+    banks: tuple[tuple[ScaleDefinition, ...], ...]
+
+    @property
+    def entries(self):
+        return tuple(entry for bank in self.banks for entry in bank)
+
+    def _positions(self):
+        global_index = 0
+        for bank_index, bank in enumerate(self.banks):
+            for position, entry in enumerate(bank):
+                global_index += 1
+                yield global_index, bank_index, position, entry
+
+    def find(self, name):
+        if not isinstance(name, str):
+            return None
+        key = name.strip().casefold()
+        if not key:
+            return None
+        for global_index, bank_index, position, entry in self._positions():
+            if entry.name.casefold() == key:
+                return (entry, global_index, bank_index, position)
+        return None
+
+    def global_index(self, name):
+        match = self.find(name)
+        return None if match is None else match[1]
+
+    def bank_index_for(self, name):
+        match = self.find(name)
+        return None if match is None else match[2]
+
+    def bank_entries(self, bank_index):
+        if bank_index is None:
+            return ()
+        try:
+            index = int(bank_index)
+        except (TypeError, ValueError):
+            return ()
+        if not 0 <= index < len(self.banks):
+            return ()
+        return self.banks[index]
+
+    def first_in_bank(self, bank_index):
+        entries = self.bank_entries(bank_index)
+        return entries[0] if entries else None
+
+    def first_nonempty_bank(self):
+        for index, bank in enumerate(self.banks):
+            if bank:
+                return index
+        return None
+
+    def unknown_bank_index(self):
+        if self.bank_entries(OTHER_BANK):
+            return OTHER_BANK
+        return self.first_nonempty_bank()
+
+    def next_nonempty_bank(self, bank_index, delta):
+        count = len(self.banks)
+        if count == 0:
+            return None
+        if bank_index is None:
+            return self.first_nonempty_bank()
+        try:
+            current = int(bank_index) % count
+        except (TypeError, ValueError):
+            return self.first_nonempty_bank()
+        if delta == 0:
+            if self.banks[current]:
+                return current
+            return self.first_nonempty_bank()
+        direction = 1 if delta > 0 else -1
+        candidate = current
+        for _ in range(count):
+            candidate = (candidate + direction) % count
+            if self.banks[candidate]:
+                return candidate
+        return None
+
+
+def _organize_scale_banks(entries):
+    remaining = list(entries)
+
+    def take(names):
+        bank = []
+        for name in names:
+            key = name.casefold()
+            for index, entry in enumerate(remaining):
+                if entry.name.casefold() == key:
+                    bank.append(remaining.pop(index))
+                    break
+        return bank
+
+    main = take(MAIN_SCALE_NAMES)
+    pentatonic = take(PENTATONIC_SCALE_NAMES)
+    other = sorted(
+        remaining, key=lambda entry: (entry.name.casefold(), entry.name)
+    )
+    return main, pentatonic, other
+
+
+def build_scale_catalog(
+    raw_entries, active_name=None, active_intervals=None
+):
+    entries = normalize_scale_catalog(raw_entries)
+    if not entries:
+        entries = FALLBACK_SCALE_DEFINITIONS
+    entries = ensure_chromatic_scale(entries)
+    main, pentatonic, other = _organize_scale_banks(entries)
+    active = _catalog_entry((active_name, active_intervals))
+    if active is not None:
+        key = active.name.casefold()
+        if not any(entry.name.casefold() == key for entry in entries):
+            other = sorted(
+                other + [active],
+                key=lambda entry: (entry.name.casefold(), entry.name),
+            )
+    return ScaleCatalog(
+        banks=(tuple(main), tuple(pentatonic), tuple(other))
+    )
