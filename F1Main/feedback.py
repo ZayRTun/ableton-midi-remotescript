@@ -8,9 +8,10 @@ class PadColour(Enum):
     OFF = "off"
     DIM_BLUE = "dim_blue"
     DIM_GREEN = "dim_green"
+    DIM_WARM_YELLOW = "dim_warm_yellow"
     BRIGHT_GREEN = "bright_green"
     BRIGHT_WHITE = "bright_white"
-    BRIGHT_YELLOW = "bright_yellow"
+    BRIGHT_WARM_YELLOW = "bright_warm_yellow"
     PLAYHEAD = "playhead"
     CYAN = "cyan"
     DIM_BLUE_GREY = "dim_blue_grey"
@@ -32,9 +33,10 @@ PAD_COLOUR_MIDI_VALUES = {
     PadColour.OFF: 0,  # black dim
     PadColour.DIM_BLUE: 44,  # blue dim
     PadColour.DIM_GREEN: 28,  # green dim
+    PadColour.DIM_WARM_YELLOW: 16,  # warm yellow dim
     PadColour.BRIGHT_GREEN: 30,  # green bright
     PadColour.BRIGHT_WHITE: 70,  # white bright
-    PadColour.BRIGHT_YELLOW: 18,  # warm yellow bright
+    PadColour.BRIGHT_WARM_YELLOW: 18,  # warm yellow bright
     PadColour.PLAYHEAD: 22,  # yellow bright
     PadColour.CYAN: 38,  # cyan bright
     PadColour.DIM_BLUE_GREY: 68,  # white dim (grey)

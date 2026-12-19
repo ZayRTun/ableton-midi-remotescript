@@ -608,7 +608,7 @@ class SequencerController:
         if not 0 <= index < OVERLAY_ROOT_PAD_COUNT:
             return PadColour.OFF
         if index == self._current_root_pitch_class():
-            return PadColour.BRIGHT_YELLOW
+            return PadColour.BRIGHT_WARM_YELLOW
         return PadColour.DIM_BLUE
 
     def _current_root_pitch_class(self) -> int:
@@ -620,6 +620,12 @@ class SequencerController:
         except (TypeError, ValueError):
             return 0
 
+    def _is_tonic_degree(self, degree: int) -> bool:
+        return (
+            self._scale is not None
+            and self._scale.degree_number(degree) == 1
+        )
+
     def _melodic_pad_colour(self, index: int) -> PadColour:
         note = self._melodic_note_at(index)
         if note is None:
@@ -627,7 +633,13 @@ class SequencerController:
         selection = self._active_selection
         if selection is not None and index == selection.pad_index:
             return PadColour.BRIGHT_GREEN
-        if note in self._clip_pitches:
+        present = note in self._clip_pitches
+        degree = self._melodic_window_start + index
+        if self._is_tonic_degree(degree):
+            if present:
+                return PadColour.DIM_WARM_YELLOW
+            return PadColour.BRIGHT_WARM_YELLOW
+        if present:
             return PadColour.DIM_GREEN
         return PadColour.DIM_BLUE
 
@@ -649,7 +661,13 @@ class SequencerController:
         active = self._active_selection
         if active is not None and index == active.pad_index:
             return PadColour.BRIGHT_GREEN
-        if self._chord_is_present(selection):
+        present = self._chord_is_present(selection)
+        degree = self._melodic_window_start + index
+        if self._is_tonic_degree(degree):
+            if present:
+                return PadColour.DIM_WARM_YELLOW
+            return PadColour.BRIGHT_WARM_YELLOW
+        if present:
             return PadColour.DIM_GREEN
         return PadColour.DIM_BLUE
 

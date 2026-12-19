@@ -548,7 +548,7 @@ class ScaleChangeResetTests(unittest.TestCase):
         self.assertEqual(controller.display_value, display_before)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
         self.assertEqual(controller.active_selection, selection_before)
-        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_YELLOW)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_WARM_YELLOW)
 
         song.fail_writes = False
         _press_encoder(controller, 1)
@@ -645,7 +645,7 @@ class ExternalScaleRefreshTests(unittest.TestCase):
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
         self.assertEqual(controller.button_led("TYPE"), LedState.DIM)
         self.assertEqual(controller.active_selection.notes, (60,))
-        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_YELLOW)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_WARM_YELLOW)
 
         _press_encoder(controller, 1)
 

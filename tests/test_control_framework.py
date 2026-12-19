@@ -295,7 +295,7 @@ class OverlayRootSelectionTests(unittest.TestCase):
                 )
                 self.assertEqual(controller.active_selection.pad_index, 0)
                 self.assertEqual(
-                    controller.pad_colour(root), PadColour.BRIGHT_YELLOW
+                    controller.pad_colour(root), PadColour.BRIGHT_WARM_YELLOW
                 )
                 for index in range(12):
                     if index != root:
@@ -313,7 +313,7 @@ class OverlayRootSelectionTests(unittest.TestCase):
         )
         _enter_overlay(controller, clock)
 
-        self.assertEqual(controller.pad_colour(3), PadColour.BRIGHT_YELLOW)
+        self.assertEqual(controller.pad_colour(3), PadColour.BRIGHT_WARM_YELLOW)
         for index in range(12):
             if index != 3:
                 self.assertEqual(controller.pad_colour(index), PadColour.DIM_BLUE)
@@ -366,7 +366,7 @@ class OverlayRootSelectionTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.notes, selection_before.notes)
         self.assertEqual(controller.active_selection.pad_index, selection_before.pad_index)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
-        self.assertEqual(controller.pad_colour(2), PadColour.BRIGHT_YELLOW)
+        self.assertEqual(controller.pad_colour(2), PadColour.BRIGHT_WARM_YELLOW)
 
         _tap_type(controller)
         self.assertEqual(controller.overlay_mode, OverlayMode.NONE)
@@ -405,7 +405,7 @@ class OverlayRootSelectionTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.notes, (67,))
         self.assertEqual(controller.active_selection.pad_index, 0)
         self.assertEqual(controller.display_value, 8)
-        self.assertEqual(controller.pad_colour(7), PadColour.BRIGHT_YELLOW)
+        self.assertEqual(controller.pad_colour(7), PadColour.BRIGHT_WARM_YELLOW)
         self.assertEqual(_clip_note_snapshot(slot), notes_before)
 
     def test_successful_root_change_in_chords_resets_degree_one_and_retains_voicing(self):
@@ -474,7 +474,7 @@ class OverlayRootSelectionTests(unittest.TestCase):
         self.assertEqual(controller.display_value, display_before_attempt)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
         self.assertEqual(controller.active_selection, selection_before)
-        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_YELLOW)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_WARM_YELLOW)
         self.assertEqual(controller.pad_colour(5), PadColour.DIM_BLUE)
 
         song.fail_writes = False
@@ -502,7 +502,7 @@ class OverlayRootSelectionTests(unittest.TestCase):
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
         self.assertEqual(controller.button_led("TYPE"), LedState.DIM)
         self.assertEqual(controller.active_selection.notes, (64,))
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_YELLOW)
+        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_WARM_YELLOW)
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE)
 
         _tap_type(controller)
