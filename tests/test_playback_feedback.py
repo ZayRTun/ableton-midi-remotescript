@@ -12,6 +12,7 @@ from F1Main.events import (
     PadRelease,
     Refresh,
 )
+from F1Main.control_map import flip_pad_rows as flip_step_pad
 from F1Main.feedback import PAD_COLOUR_MIDI_VALUES, PadColour
 from tests.fakes.framework import (
     FakeCInstance,
@@ -165,7 +166,7 @@ class PlayheadControllerTests(unittest.TestCase):
 
         # Playhead overrides an active step (bright green).
         self.assertEqual(controller.pad_colour(0), PadColour.PLAYHEAD)
-        self.assertEqual(surface.pad_colours[0], PadColour.PLAYHEAD)
+        self.assertEqual(surface.pad_colours[flip_step_pad(0)], PadColour.PLAYHEAD)
         self.assertEqual(controller.pad_colour(2), PadColour.DIM_BLUE_GREY)
         self.assertEqual(controller.pad_colour(3), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(4), PadColour.OFF)
@@ -175,8 +176,8 @@ class PlayheadControllerTests(unittest.TestCase):
         controller.tick()
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(2), PadColour.PLAYHEAD)
-        self.assertEqual(surface.pad_colours[0], PadColour.BRIGHT_GREEN)
-        self.assertEqual(surface.pad_colours[2], PadColour.PLAYHEAD)
+        self.assertEqual(surface.pad_colours[flip_step_pad(0)], PadColour.BRIGHT_GREEN)
+        self.assertEqual(surface.pad_colours[flip_step_pad(2)], PadColour.PLAYHEAD)
 
         # Playhead overrides an empty step too.
         slot.clip.playing_position = 1.0
@@ -206,7 +207,7 @@ class PlayheadControllerTests(unittest.TestCase):
         controller.tick()
         self.assertIsNone(controller.playhead_step)
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
-        self.assertEqual(surface.pad_colours[1], PadColour.OFF)
+        self.assertEqual(surface.pad_colours[flip_step_pad(1)], PadColour.OFF)
 
         song.start_playing()
         slot.is_playing = False
@@ -236,11 +237,11 @@ class PlayheadControllerTests(unittest.TestCase):
 
         controller.handle(PadPress(index=1))
         self.assertEqual(controller.pad_colour(1), PadColour.CYAN)
-        self.assertEqual(surface.pad_colours[1], PadColour.CYAN)
+        self.assertEqual(surface.pad_colours[flip_step_pad(1)], PadColour.CYAN)
 
         controller.handle(PadRelease(index=1))
         self.assertEqual(controller.pad_colour(1), PadColour.PLAYHEAD)
-        self.assertEqual(surface.pad_colours[1], PadColour.PLAYHEAD)
+        self.assertEqual(surface.pad_colours[flip_step_pad(1)], PadColour.PLAYHEAD)
 
     def test_playhead_renders_across_drum_melodic_and_chords_steps(self):
         builders = (
@@ -492,7 +493,7 @@ class PlaybackShellTests(unittest.TestCase):
 
         playhead_step_1 = (
             0xBC,
-            control_map.PAD_CCS[0],
+            control_map.PAD_CCS[flip_step_pad(0)],
             PAD_COLOUR_MIDI_VALUES[PadColour.PLAYHEAD],
         )
         self.assertIn(playhead_step_1, self.main_c_instance.sent_midi)
@@ -506,13 +507,17 @@ class PlaybackShellTests(unittest.TestCase):
         main._tasks.run_all()
 
         self.assertIn(
-            (0xBC, control_map.PAD_CCS[0], PAD_COLOUR_MIDI_VALUES[PadColour.OFF]),
+            (
+                0xBC,
+                control_map.PAD_CCS[flip_step_pad(0)],
+                PAD_COLOUR_MIDI_VALUES[PadColour.OFF],
+            ),
             self.main_c_instance.sent_midi,
         )
         self.assertIn(
             (
                 0xBC,
-                control_map.PAD_CCS[1],
+                control_map.PAD_CCS[flip_step_pad(1)],
                 PAD_COLOUR_MIDI_VALUES[PadColour.PLAYHEAD],
             ),
             self.main_c_instance.sent_midi,
@@ -527,7 +532,11 @@ class PlaybackShellTests(unittest.TestCase):
         main._tasks.run_all()
 
         self.assertIn(
-            (0xBC, control_map.PAD_CCS[1], PAD_COLOUR_MIDI_VALUES[PadColour.OFF]),
+            (
+                0xBC,
+                control_map.PAD_CCS[flip_step_pad(1)],
+                PAD_COLOUR_MIDI_VALUES[PadColour.OFF],
+            ),
             self.main_c_instance.sent_midi,
         )
         self.assertNotIn(
@@ -548,7 +557,7 @@ class PlaybackShellTests(unittest.TestCase):
         self.assertIn(
             (
                 0xBC,
-                control_map.PAD_CCS[1],
+                control_map.PAD_CCS[flip_step_pad(1)],
                 PAD_COLOUR_MIDI_VALUES[PadColour.PLAYHEAD],
             ),
             self.main_c_instance.sent_midi,
@@ -615,7 +624,7 @@ class PlaybackShellTests(unittest.TestCase):
         self.assertIn(
             (
                 0xBC,
-                control_map.PAD_CCS[0],
+                control_map.PAD_CCS[flip_step_pad(0)],
                 PAD_COLOUR_MIDI_VALUES[PadColour.PLAYHEAD],
             ),
             self._pad_colour_messages(),

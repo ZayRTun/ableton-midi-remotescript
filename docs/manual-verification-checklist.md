@@ -56,9 +56,9 @@
   - [ ] knobs K1–K4 = CC 2–5, values 0–127
   - [ ] faders F1–F4 = CC 6–9, values 0–127
   - [ ] pads 1–16 = CC 20–35 on channel 13; press value > 0, release 0;
-    reading order top-left → right → down: top row 32–35, second 28–31,
-    third 24–27, bottom 20–23 (pad 1 top-left = CC 32, pad 16 bottom-right =
-    CC 23)
+    physical rows top→bottom: 32–35, 28–31, 24–27, 20–23. Select reads
+    bottom-left → top-right (pad 1 = CC 20); Steps reads top-left →
+    bottom-right (step 1 = CC 32, step 16 = CC 23)
   - [ ] SYNC 12, QUANT 13, CAPTURE 14, REVERSE 15, TYPE 16, SIZE 17,
     BROWSE 18; press > 0, release 0
   - [ ] S1–S4 (STOP 1–4) = CC 37–40; press > 0, release 0
@@ -232,7 +232,7 @@
   for the active voice (empty steps off); press BROWSE again: LED off,
   Select picker returns.
 - [ ] **ST2 — First step ON creates 1-bar clip + notes (silent)**: On an
-  empty MIDI clip slot, enter Steps, press step 1 (pad 1, top-left).
+  empty MIDI clip slot, enter Steps, press step 1 (top-left pad, CC 32).
   Expected: a 1-bar (4-beat) clip is created in the slot; active voice note
   is added at beat 0, duration 0.25 beat, velocity 100; the held pad shows
   cyan while pressed and step 1 turns bright green on release; no sound is
@@ -512,7 +512,7 @@
 - [ ] **F1 — Playhead highlight**: On a MIDI track with a non-empty MIDI
   clip in the selected slot, enter Steps, start the selected clip playing and
   start the transport (SYNC or Live). Expected: the current step pad shows the
-  yellow playhead colour and moves across pads 1–16 in reading order at
+  yellow playhead colour and moves across pads 1–16 in top-left → bottom-right reading order at
   1/16-note speed; wrap repeats every 4 beats; the 7-segment display does not
   count steps.
 - [ ] **F2 — Playhead precedence**: While playhead passes, set some steps ON

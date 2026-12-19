@@ -1,6 +1,7 @@
 import unittest
 
 from F1Main.backend import TrackMode
+from F1Main.control_map import flip_pad_rows
 from F1Main.controller import (
     AUDIO_CLIP_MESSAGE,
     CLIP_CREATE_FAILED_MESSAGE,
@@ -75,12 +76,12 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(bridge.events, [])
         self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
-        self.assertEqual(surface.pad_colours[0], PadColour.CYAN)
+        self.assertEqual(surface.pad_colours[flip_pad_rows(0)], PadColour.CYAN)
 
         # Releasing a steps pad clears the held state without a Note Off.
         controller.handle(PadRelease(index=0))
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
-        self.assertEqual(surface.pad_colours[0], PadColour.BRIGHT_GREEN)
+        self.assertEqual(surface.pad_colours[flip_pad_rows(0)], PadColour.BRIGHT_GREEN)
         self.assertEqual(bridge.events, [])
 
         # Pressing the ON step removes it silently and keeps the clip.
@@ -198,7 +199,7 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(2), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(3), PadColour.OFF)
         self.assertEqual(controller.pad_colour(15), PadColour.OFF)
-        self.assertEqual(surface.pad_colours[1], PadColour.DIM_BLUE_GREY)
+        self.assertEqual(surface.pad_colours[flip_pad_rows(1)], PadColour.DIM_BLUE_GREY)
 
     def test_steps_mode_off_step_adds_note_to_existing_clip_keeping_length(self):
         song, track = drum_song(populated=(36, 38))
@@ -2051,7 +2052,7 @@ class EncoderNavigationTests(unittest.TestCase):
 
         self.assertEqual(controller.held_step_index, 0)
         self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
-        self.assertEqual(surface.pad_colours[0], PadColour.CYAN)
+        self.assertEqual(surface.pad_colours[flip_pad_rows(0)], PadColour.CYAN)
         controller.handle(EncoderDelta(delta=1))
         # The existing ON step is restored with the edited velocity.
         self.assertEqual(controller.active_selection.notes, (36,))

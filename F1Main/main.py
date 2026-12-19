@@ -13,9 +13,9 @@ from _Framework.ControlSurface import ControlSurface
 from _Framework.InputControlElement import MIDI_CC_TYPE
 
 from .backend import LomLiveBackend
-from .control_map import MIDI_CHANNEL, REGISTERED_CCS
-from .controller import SequencerController
-from .events import Refresh
+from .control_map import MIDI_CHANNEL, REGISTERED_CCS, flip_pad_rows
+from .controller import PadMode, SequencerController
+from .events import PadPress, PadRelease, Refresh
 from .midi_output import F1MidiOutput
 from .midi_translation import translate_cc
 
@@ -64,6 +64,11 @@ class F1Main(ControlSurface):
         event = translate_cc(sender.message_identifier(), value)
         if event is None:
             return
+        if self._controller.pad_mode is PadMode.STEPS:
+            if isinstance(event, PadPress):
+                event = PadPress(index=flip_pad_rows(event.index))
+            elif isinstance(event, PadRelease):
+                event = PadRelease(index=flip_pad_rows(event.index))
         self._ensure_bridge()
         self._controller.handle(event)
 

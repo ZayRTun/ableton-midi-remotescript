@@ -202,7 +202,7 @@ faders are absolute CCs; the encoder turn is relative/endless.
 | TYPE | 16 | Button, Momentary | Melodic Select: Notes ↔ Chords; LED bright in Chords. |
 | SIZE | 17 | Button, Momentary | Cycles armed step parameter (Velocity/Gate/Pitch/Nudge); display flashes code. |
 | BROWSE | 18 | Button, Momentary | Toggles Select ↔ Steps; LED bright in Steps. |
-| Pads 1–16 | 20–35 | Pad, Momentary | 4×4 grid; LED On = For MIDI In, Color Mode = Indexed. Reading order top-left → right → down: top row 32–35, second 28–31, third 24–27, bottom 20–23. Pad 1 = top-left = CC 32; pad 16 = bottom-right = CC 23. |
+| Pads 1–16 | 20–35 | Pad, Momentary | 4×4 grid; LED On = For MIDI In, Color Mode = Indexed. Physical rows top→bottom: 32–35, 28–31, 24–27, 20–23. Select order is bottom-left → top-right (pad 1 = CC 20, pad 16 = CC 35); Steps order is top-left → bottom-right (step 1 = CC 32, step 16 = CC 23). |
 | Bottom row S1–S4 (STOP 1–4) | 37–40 | Button, Momentary | S1 = chord 7th toggle; S2 = inversion cycle; S3 = bank −; S4 = bank +. |
 | Encoder push | 41 | Button, Momentary | Auditions the active selection (short note/chord/drum hit). |
 | Encoder turn | 42 | CC, relative/endless | 1–63 = clockwise/next; 65–127 = counter-clockwise/previous (`value − 128`); 0/64 = no move. |
@@ -210,15 +210,14 @@ faders are absolute CCs; the encoder turn is relative/endless.
 
 Important template details:
 
-- **Pad physical order**: the script reads pads in top-left → right → down
-  order. The `F1Main_Sequencer` Controller Editor template assigns the
-  physical rows top→bottom as CC 32–35, 28–31, 24–27, 20–23, so pad 1
-  (top-left) = CC 32 and pad 16 (bottom-right) = CC 23. Drum Rack note 36 is
-  pad 1 (top-left), ascending left-to-right and top-to-bottom to note 51 at
-  the bottom-right; the 16-step grid is step 1 at beat 0 (top-left) … step 16
-  at beat 3.75 (bottom-right). If you reassign CCs in Controller Editor,
-  keep the list in `F1Main/control_map.py` (`PAD_CCS`) in sync with the
-  physical layout.
+- **Pad physical order**: the `F1Main_Sequencer` Controller Editor template
+  assigns the physical rows top→bottom as CC 32–35, 28–31, 24–27, 20–23.
+  **Select mode** reads bottom-left → top-right (CC 20 = pad 1, lowest
+  note/root/degree; CC 35 = pad 16). **Steps mode** reads top-left →
+  bottom-right (CC 32 = step 1 at beat 0; CC 23 = step 16 at beat 3.75),
+  flipping the rows relative to Select. If you reassign CCs in Controller
+  Editor, keep `F1Main/control_map.py` (`PAD_CCS`) in sync with the physical
+  layout.
 - **Registering requirement**: Live only forwards MIDI to a Remote Script for
   controls the script has registered. `F1Main` registers every CC in the
   table above on zero-based channel 12 (pads, knobs, faders, all buttons,
@@ -390,9 +389,9 @@ track reports the corresponding status message safely.
 When the selected track contains a Drum Rack, Select mode is a Drum picker:
 
 - Pads 1–16 map 1:1 to the 16 visible Drum Rack pads in Live's 4×4 order:
-  pad 1 (top-left, CC 32) = note 36 ascending in reading order (left-to-right,
-  then row by row downward) to pad 16 (bottom-right, CC 23) = note 51. Only
-  notes 36–51 are represented.
+  pad 1 (bottom-left, CC 20) = note 36 ascending bottom-to-top in reading
+  order (left-to-right, then row by row upward) to pad 16 (top-right, CC 35)
+  = note 51. Only notes 36–51 are represented.
 - Default active voice is the lowest populated Drum Rack pad; if the rack has
   no populated pads, there is no active selection by default (the encoder
   still cycles all 16 pads; see below).
@@ -503,9 +502,9 @@ off in Notes; TYPE is a no-op in Drum mode and in Steps mode (reports
 ### 8.5 Steps mode
 
 In Steps mode the 16 pads are steps 1–16 of the **active selection** of the
-selected clip slot at 1/16 resolution (first bar): pad 1 (top-left) starts at
-beat 0, pad 2 at beat 0.25, … pad 16 (bottom-right) at beat 3.75, reading
-left-to-right and row by row downward.
+selected clip slot at 1/16 resolution (first bar): step 1 (top-left pad,
+CC 32) starts at beat 0, step 2 at beat 0.25, … step 16 (bottom-right pad,
+CC 23) at beat 3.75, reading left-to-right and row by row downward.
 
 - **Press OFF step → ON**:
   - If the selected slot is empty and the track is MIDI, creates a 1-bar

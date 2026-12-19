@@ -11,12 +11,22 @@ assignments documented in docs/setup.md.
 MIDI_CHANNEL = 12  # zero-based; channel 13 one-based
 MIDI_CC_STATUS = 0xB0
 
-# Pads 1-16 in reading order: top row left-to-right, then down row by row.
-# In the F1Main_Sequencer Controller Editor template the physical rows carry
-# CCs top->bottom: 32-35, 28-31, 24-27, 20-23, hence pad 1 (top-left) = 32
-# and pad 16 (bottom-right) = 23.
-PAD_CCS = (32, 33, 34, 35, 28, 29, 30, 31, 24, 25, 26, 27, 20, 21, 22, 23)
+# Pad CCs in Select-mode order: physical bottom row left-to-right (CC 20-23),
+# then upward row by row (24-27, 28-31, top row 32-35). Select mode reads this
+# order directly (bottom-left = pad 1). Steps mode reads top-left to
+# bottom-right, so rows are flipped for step indices (see flip_pad_rows).
+PAD_CCS = tuple(range(20, 36))
 PAD_COUNT = len(PAD_CCS)
+
+
+def flip_pad_rows(pad_index: int) -> int:
+    """Flip pad rows between bottom-up (Select) and top-down (Steps) order.
+
+    The mapping swaps row 0 <-> 3 and row 1 <-> 2 while keeping columns; it
+    is its own inverse.
+    """
+    row, column = divmod(pad_index, 4)
+    return (3 - row) * 4 + column
 
 KNOB_CCS = (2, 3, 4, 5)
 FADER_CCS = (6, 7, 8, 9)

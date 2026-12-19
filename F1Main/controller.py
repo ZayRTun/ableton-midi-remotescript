@@ -17,7 +17,7 @@ from .backend import (
     SelectedClipState,
     TrackMode,
 )
-from .control_map import BUTTON_NAMES, PAD_COUNT
+from .control_map import BUTTON_NAMES, PAD_COUNT, flip_pad_rows
 from .device_controls import (
     NO_BANK_MESSAGE,
     NO_CONTEXT_DEVICE_MESSAGE,
@@ -225,6 +225,8 @@ class SequencerController:
         return self._device_controls.bank_count
 
     def pad_colour(self, index: int) -> PadColour:
+        if self._pad_mode is PadMode.STEPS:
+            index = flip_pad_rows(index)
         return self._pad_colours[index]
 
     def button_led(self, button_name: str) -> LedState:
@@ -593,15 +595,17 @@ class SequencerController:
         return PadColour.OFF
 
     def _render_pads(self) -> None:
-        for index in range(PAD_COUNT):
+        for logical_index in range(PAD_COUNT):
             if self._pad_mode is PadMode.STEPS:
-                colour = self._step_pad_colour(index)
+                colour = self._step_pad_colour(logical_index)
+                physical_index = flip_pad_rows(logical_index)
             else:
-                colour = self._pad_colour_for(index)
-            if self._pad_colours[index] == colour:
+                colour = self._pad_colour_for(logical_index)
+                physical_index = logical_index
+            if self._pad_colours[physical_index] == colour:
                 continue
-            self._pad_colours[index] = colour
-            self._surface.set_pad_colour(index, colour)
+            self._pad_colours[physical_index] = colour
+            self._surface.set_pad_colour(physical_index, colour)
 
     def _render_button_leds(self) -> None:
         self._button_leds["BROWSE"] = (

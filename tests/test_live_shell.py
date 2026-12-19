@@ -255,8 +255,9 @@ class F1MainShellTests(unittest.TestCase):
         browse.receive_value(0)
         self.assertIn((0xBC, control_map.BROWSE_CC, 127), self.main_c_instance.sent_midi)
 
-        find_control(main, control_map.PAD_CCS[0]).receive_value(127)
-        find_control(main, control_map.PAD_CCS[0]).receive_value(0)
+        step_1_cc = control_map.PAD_CCS[control_map.flip_pad_rows(0)]
+        find_control(main, step_1_cc).receive_value(127)
+        find_control(main, step_1_cc).receive_value(0)
 
         slot = self.drum_track.clip_slots[0]
         self.assertTrue(slot.has_clip)
@@ -269,7 +270,7 @@ class F1MainShellTests(unittest.TestCase):
         self.assertEqual(self.bridge_c_instance.sent_midi, [])
         self.assertEqual(len(bridge._tasks.tasks), 0)
         self.assertIn(
-            (0xBC, control_map.PAD_CCS[0], PAD_COLOUR_MIDI_VALUES[PadColour.BRIGHT_GREEN]),
+            (0xBC, step_1_cc, PAD_COLOUR_MIDI_VALUES[PadColour.BRIGHT_GREEN]),
             self.main_c_instance.sent_midi,
         )
 
@@ -285,7 +286,9 @@ class F1MainShellTests(unittest.TestCase):
         main, bridge = self._create_with_bridge()
 
         find_control(main, control_map.BROWSE_CC).receive_value(127)
-        pad_1 = find_control(main, control_map.PAD_CCS[0])
+        pad_1 = find_control(
+            main, control_map.PAD_CCS[control_map.flip_pad_rows(0)]
+        )
         pad_1.receive_value(127)
         find_control(main, control_map.SIZE_CC).receive_value(127)
         find_control(main, control_map.ENCODER_TURN_CC).receive_value(2)
@@ -329,9 +332,13 @@ class F1MainShellTests(unittest.TestCase):
             if status == (0xB0 | control_map.MIDI_CHANNEL)
             and cc in control_map.PAD_CCS
         }
-        self.assertEqual(pad_messages[control_map.PAD_CCS[0]], PAD_COLOUR_MIDI_VALUES[PadColour.OFF])
+        step_1_cc = control_map.PAD_CCS[control_map.flip_pad_rows(0)]
+        step_2_cc = control_map.PAD_CCS[control_map.flip_pad_rows(1)]
         self.assertEqual(
-            pad_messages[control_map.PAD_CCS[1]],
+            pad_messages[step_1_cc], PAD_COLOUR_MIDI_VALUES[PadColour.OFF]
+        )
+        self.assertEqual(
+            pad_messages[step_2_cc],
             PAD_COLOUR_MIDI_VALUES[PadColour.BRIGHT_GREEN],
         )
     def test_type_toggles_chords_and_auditions_triad_through_bridge(self):
