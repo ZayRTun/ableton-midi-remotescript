@@ -15,6 +15,12 @@ V1 implements the Controller Editor **Page 1 (Sequencer)**:
   Velocity/Gate/Pitch/Nudge, native Live record/overdub with quantization
   cycle, transport, undo, and playhead/display feedback.
 
+V2 stage 1 adds the explicit control framework and Scale/Key overlay: TYPE
+is a tap/hold gesture (tap toggles Notes/Chords, hold opens the overlay), and
+overlay pads 1-12 select root notes C-B through safe Live song-root writes
+with numeric root codes and overlay pad colours. Later V2 stages add the
+scale catalog/banks, chord formulas, and final pad colour roles.
+
 ## Documentation
 
 - [Setup and user guide](docs/setup.md) — installation, Controller Editor
@@ -24,6 +30,9 @@ V1 implements the Controller Editor **Page 1 (Sequencer)**:
   — checkbox checklist covering every V1 flow and error state. **Pending
   human execution on Live 12.1.11 with F1 hardware.**
 - [V1 Sequencer page specification](docs/specs/kontrol-f1-sequencer-v1.md)
+- [Control framework and quick reference](docs/control-framework.md) —
+  control ownership matrix, TYPE tap/hold rules, Scale/Key overlay, blocked
+  controls, and numeric display code tables.
 - [Ableton 12 Lite + F1/X1 feasibility research](docs/research/ableton12-lite-ni-kontrol-feasibility.md)
 
 ## Packages and tests
