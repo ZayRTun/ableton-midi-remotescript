@@ -18,8 +18,14 @@ V1 implements the Controller Editor **Page 1 (Sequencer)**:
 V2 stage 1 adds the explicit control framework and Scale/Key overlay: TYPE
 is a tap/hold gesture (tap toggles Notes/Chords, hold opens the overlay), and
 overlay pads 1-12 select root notes C-B through safe Live song-root writes
-with numeric root codes and overlay pad colours. Later V2 stages add the
-scale catalog/banks, chord formulas, and final pad colour roles.
+with numeric root codes and overlay pad colours. V2 stage 2 adds the
+defensive Live scale catalog (normalization, fallback, Chromatic synthesis,
+and unknown active-scale injection), three scale banks (Main,
+Pentatonic/Blues/Symmetric, Other) with 1-based global scale index codes,
+overlay encoder scale cycling with wrap-around, S3/S4 bank switching,
+and safe Live scale-name writes with failure/retry and external-change
+synchronization. Later V2 stages add chord formulas and final pad colour
+roles.
 
 ## Documentation
 
@@ -31,8 +37,9 @@ scale catalog/banks, chord formulas, and final pad colour roles.
   human execution on Live 12.1.11 with F1 hardware.**
 - [V1 Sequencer page specification](docs/specs/kontrol-f1-sequencer-v1.md)
 - [Control framework and quick reference](docs/control-framework.md) —
-  control ownership matrix, TYPE tap/hold rules, Scale/Key overlay, blocked
-  controls, and numeric display code tables.
+  control ownership matrix, TYPE tap/hold rules, Scale/Key overlay, scale
+  catalog/bank ordering and numeric scale index codes, blocked controls,
+  and numeric display code tables.
 - [Ableton 12 Lite + F1/X1 feasibility research](docs/research/ableton12-lite-ni-kontrol-feasibility.md)
 
 ## Packages and tests

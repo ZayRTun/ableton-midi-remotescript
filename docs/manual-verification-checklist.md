@@ -616,10 +616,12 @@
   record it (slot changes may then need a scene/track refresh or a follow-up
   refresh trigger per setup guide section 9 item 5).
 
-## 13. V2 control framework and Scale/Key overlay (Track B)
+## 13. V2 control framework, Scale/Key overlay, and scale banks (Track B)
 
-These checks exercise the ticket #16 overlay and control ownership. Scale
-banks/catalog cycling and chord formulas are added by later tickets.
+These checks exercise the ticket #16 overlay/control ownership and ticket #17
+Live scale catalog, three scale banks, overlay encoder cycling, and S3/S4
+bank switching. Chord formulas are added by a later ticket; S1 still toggles
+the diatonic seventh for now.
 
 - [ ] **V1 — TYPE tap/hold gesture**: On Track B in Melodic Select, press
   TYPE briefly (<0.5 s) and release. Expected: the picker toggles only on
@@ -659,21 +661,63 @@ banks/catalog cycling and chord formulas are added by later tickets.
   `F1Main: Scale/Key overlay is active; tap TYPE to exit`, changes no
   page/step/parameter/selection/voicing state, and opens no clip edits; pads
   13–16 are inert.
-- [ ] **V8 — Overlay live controls and placeholders**: With the overlay open,
-  use SYNC, CAPTURE, QUANT, REVERSE, knobs K1–K4, and faders F1–F4.
-  Expected: all remain live and the overlay stays open. Turn the encoder and
-  press S3/S4. Expected: safe no-ops until the scale-bank ticket (no
-  selection scroll, no device bank change, no display change, no note).
+- [ ] **V8 — Overlay live controls**: With the overlay open, use SYNC,
+  CAPTURE, QUANT, REVERSE, knobs K1–K4, and faders F1–F4. Expected: all
+  remain live and the overlay stays open. Confirm S3/S4 and encoder turn
+  change scale banks/scales as in V12–V13 below, with no device-bank change
+  or normal selection scroll and no MIDI note output.
 - [ ] **V9 — Overlay TYPE exit restores state**: Move the picker selection
   away from degree 1, enter the overlay without changing root, then tap
   TYPE briefly. Expected: overlay closes, previous Notes/Chords picker and
   active selection return, TYPE LED returns to Notes off / Chords bright.
   Holding TYPE in the overlay does nothing.
-- [ ] **V10 — External root change while overlay open**: With the overlay
-  open, change Live's global root note externally (or via a test harness)
-  and trigger refresh. Expected: the overlay stays open, the new root pad is
-  bright warm yellow, other root pads dim blue, and the picker resets to
-  degree 1 at the new root.
+- [ ] **V10 — External root/scale change while overlay open**: With the
+  overlay open, change Live's global root note externally (or via a test
+  harness) and trigger refresh. Expected: the overlay stays open, the new
+  root pad is bright warm yellow, other root pads dim blue, and the picker
+  resets to degree 1 at the new root. Then change Live's global scale
+  externally and refresh. Expected: the overlay stays open, its current bank
+  follows the newly active scale, and the next encoder/S3/S4 action renders
+  the synchronized state.
+- [ ] **V11 — Overlay scale entry code**: On Track B in Melodic Select,
+  enter the Scale/Key overlay. Expected: the display flashes the active
+  scale's 1-based global catalog index code (Major = `1`, Minor = `2`,
+  Dorian = `3`, … Chromatic = `16` when the curated entries are present; see
+  `docs/control-framework.md` section 7.2; Other scales start at `17`).
+- [ ] **V12 — Encoder cycles scales within bank with wrap**: With the
+  overlay open on Major (Main bank), turn the encoder clockwise. Expected:
+  Live's `Song.scale_name` changes to Minor, `Song.scale_intervals` matches
+  Minor, display shows `2`, overlay stays open, and Melodic Notes/Chords
+  reset to the octave-3 root/degree-1 default selection while retaining
+  seventh/inversion state and existing clip pitches. Turn counter-clockwise
+  past Major. Expected: it wraps to Melodic Minor (code `9`) within Main and
+  never visits Penta/Other scales until changed by S3/S4.
+- [ ] **V13 — S3/S4 bank switching, wrap, and empty-bank skipping**: With
+  the overlay open in Main, press S4 then S3. Expected: S4 switches to the
+  Pentatonic/Blues/Symmetric bank and selects its first available scale
+  (Major Pentatonic = `10` when present), S3 returns to Main and selects
+  Major (`1`); display shows the newly selected scale's global index code
+  each time; Live's scale updates; overlay stays open. Verify bank cycling
+  wraps across Other and skips an empty bank when the current Live catalog
+  has no scales in one bank. Confirm device parameter bank does not change
+  during overlay S3/S4.
+- [ ] **V14 — Same-scale no-op and scale write failure**: With the overlay
+  open on the active scale, cycle the encoder or switch banks until the
+  active scale is selected again (or use a single-scale bank). Expected: its
+  code flashes, Live's `Song.scale_name` is not rewritten, and the picker
+  window/active selection are not reset. If a scale write failure can be
+  simulated, select a different scale. Expected: status/log
+  `F1Main: failed to set song scale name`, Live and F1 scale state remain
+  unchanged, no attempted code is shown, the overlay stays open, and retry
+  works after the failure clears.
+- [ ] **V15 — Unknown active scale and fallback catalog**: Set Live's scale
+  externally to a valid scale name not in `get_all_scales_ordered()` (or
+  exercise with a test/fake catalog) with valid intervals, then enter the
+  overlay. Expected: the active scale appears in the Other bank sorted by
+  name and has a scale code; encoder cycling includes it. If the scale
+  catalog API is unavailable/fails, confirm the script still loads and the
+  fallback Main/Penta/Chromatic banks allow root selection, scale cycling,
+  and chord/tone operation.
 
 ## 14. Pending hardware/LOM confirmation record
 
@@ -691,6 +735,9 @@ setup guide §9:
 | `highlighted_clip_slot` observer availability / slot-change refresh | | |
 | V2 TYPE hold timing (~0.5 s) and button-release CC forwarding | | |
 | V2 overlay root pad map/colours/codes and `Song.root_note` write/readback | | |
+| V2 `Song.get_all_scales_ordered()` availability/return shape and fallback catalog | | |
+| V2 scale bank ordering, global index codes, encoder wrap, S3/S4 bank switching | | |
+| V2 `Song.scale_name` write/readback and external scale refresh while overlay open | | |
 | All other checklist failures | | |
 
 Checklist status: **NOT YET RUN on Live 12.1.11 with F1 hardware** (pending
