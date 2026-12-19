@@ -15,8 +15,10 @@ V1 implements the Controller Editor **Page 1 (Sequencer)**:
   Velocity/Gate/Pitch/Nudge, native Live record/overdub with quantization
   cycle, transport, undo, and playhead/display feedback.
 
-V2 stage 1 adds the explicit control framework and Scale/Key overlay: TYPE
-is a tap/hold gesture (tap toggles Notes/Chords, hold opens the overlay), and
+V2 completes the F1 Sequencer with a shared scale and root workflow, a
+Harmonizer chord-formula selector, and role-based pad colours. V2 stage 1
+adds the explicit control framework and Scale/Key overlay: TYPE is a
+tap/hold gesture (tap toggles Notes/Chords, hold opens the overlay), and
 overlay pads 1-12 select root notes C-B through safe Live song-root writes
 with numeric root codes and overlay pad colours. V2 stage 2 adds the
 defensive Live scale catalog (normalization, fallback, Chromatic synthesis,
@@ -29,23 +31,36 @@ scale-bound formulas (Triad, Seventh, Ninth, Sus4, Fifth, Third, 1-4-7,
 Octave) and Chromatic fixed-semitone formulas (Major through Trichord), with
 S1 formula cycling/display/LED, S2 shared inversion, retained formula family
 indices, MIDI-safe 16-pad voicing/inversion fallback, and formula-aware
-audition, presence hints, and Steps add/remove matching. Final role-based
-pad colours (warm-yellow tonic pads) remain a later V2 stage.
+audition, presence hints, and Steps add/remove matching. The final V2 stage
+adds role-based Melodic pad colours: active selection bright green always
+wins; Melodic Notes tonic/root pads are bright warm yellow and present-in-clip
+tonics dim warm yellow; Melodic Chords tonic chord-root pads (degree 1 across
+octaves) use the same warm-yellow roles based on the complete current chord
+voicing; non-tonic pads use dim blue and dim green for clip presence; the
+overlay root selector uses bright warm yellow for the selected root and dim
+blue for other roots, with pads 13-16 off. Drum and Steps colours and
+precedence stay unchanged from V1.
 
 ## Documentation
 
 - [Setup and user guide](docs/setup.md) — installation, Controller Editor
-  template and LED setup, Live preferences and routing, full V1 behaviour
-  reference, pending hardware verification items, and troubleshooting.
+  template and LED setup, Live preferences and routing, full V1/V2 behaviour
+  reference (control framework, Scale/Key overlay, scale banks and catalog
+  codes, root selection/write/reset/error behaviour, chord formulas and
+  S1/S2, final pad colour roles, F1 Indexed palette values, numeric display
+  codes), pending hardware verification items, and troubleshooting.
 - [Final manual end-to-end verification checklist](docs/manual-verification-checklist.md)
-  — checkbox checklist covering every V1 flow and error state. **Pending
-  human execution on Live 12.1.11 with F1 hardware.**
+  — checkbox checklist covering every V1 flow and error state plus V2
+  TYPE tap/hold, overlay modality, root/scale writes, formula cycles,
+  role-based colour precedence, display-code transients, and V1 no-regression
+  checks. **Pending human execution on Live 12.1.11 with F1 hardware.**
 - [V1 Sequencer page specification](docs/specs/kontrol-f1-sequencer-v1.md)
 - [Control framework and quick reference](docs/control-framework.md) —
-  control ownership matrix, TYPE tap/hold rules, Scale/Key overlay, scale
-  catalog/bank ordering and numeric scale index codes, chord formula tables
-  and indices, blocked controls, pad colour roles, and numeric display code
-  tables.
+  control ownership matrix, layer and overlay modality rules, TYPE tap/hold
+  rules, status-message behavior, Scale/Key overlay, scale catalog/bank
+  ordering and numeric scale index codes, chord formula tables and indices,
+  inversion codes, blocked controls, final pad colour role table and
+  precedence, and numeric display code tables.
 - [Ableton 12 Lite + F1/X1 feasibility research](docs/research/ableton12-lite-ni-kontrol-feasibility.md)
 
 ## Packages and tests

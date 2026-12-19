@@ -1,9 +1,9 @@
 # Setup and User Guide: Kontrol F1 Sequencer Remote Scripts (V1/V2)
 
 This is the complete setup and behaviour guide for the **V1 Sequencer page**
-and the V2 control framework, Scale/Key overlay, scale banks, and chord
-formulas of the Kontrol F1 MIDI Remote Scripts: Ableton Live 12 Lite on macOS with one Native Instruments
-Traktor Kontrol F1 (mk1).
+and the V2 control framework, Scale/Key overlay, scale banks, chord formulas,
+and role-based pad colours of the Kontrol F1 MIDI Remote Scripts: Ableton
+Live 12 Lite on macOS with one Native Instruments Traktor Kontrol F1 (mk1).
 
 Related documents:
 
@@ -87,7 +87,7 @@ be left in the Control Surface rows:
 
 The `spikes/F1SpikeMain` and `spikes/F1SpikeBridge` folders in this repository
 are **reference-only** verification artifacts — they are not part of the
-final installation and must not be copied to the User Library for V1. The
+final installation and must not be copied to the User Library for V1/V2. The
 final package names must be `F1Main` and `F1Bridge` and must not collide with
 the old `KontrolF1` folder.
 
@@ -182,7 +182,7 @@ with a status/log message.
 Put the F1 into **MIDI mode** with **SHIFT + BROWSE** (the SHIFT LED lights).
 Opening Controller Editor also switches connected F1 units to MIDI mode. The
 SHIFT button itself is not visible to the script; it is reserved for switching
-Controller Editor pages. Leave **Page 2 (Session)** unassigned in V1.
+Controller Editor pages. Leave **Page 2 (Session)** unassigned in V1/V2.
 
 ### 7.2 Controller Editor Page 1 template — MIDI channel 13
 
@@ -229,7 +229,7 @@ Important template details:
   assignments are specific to this template — verify them (section 7.3) and
   adjust `F1Main/control_map.py` / `F1Main/midi_translation.py` if your
   Controller Editor template uses different CCs or encoding.
-- Leave **Page 2** unassigned for V1.
+- Leave **Page 2** unassigned for V1/V2.
 
 ### 7.3 How to verify the template on hardware
 
@@ -277,7 +277,7 @@ In Controller Editor, each of the 16 pads must be configured:
   non-zero value, release sends 0).
 - **LED On**: `For MIDI In` (the script controls the LED).
 - **Color Mode**: `Indexed` (single CC value per pad — the recommended
-  one-message mode; do not use Single/Dual/HSB for V1).
+  one-message mode; do not use Single/Dual/HSB for this template).
 
 Indexed encoding (as implemented): the Controller Editor manual's Indexed
 table assigns each of the 18 colours four consecutive MIDI values — dim,
@@ -286,15 +286,16 @@ yellow 16, yellow 20, lime 24, green 28, mint 32, cyan 36, turquoise 40,
 blue 44, plum 48, violet 52, purple 56, magenta 60, fuchsia 64, white 68.
 The values below are from `F1Main/feedback.py` (`PAD_COLOUR_MIDI_VALUES`):
 
-| PadColour semantic | Used in V1 UI for | Raw value | F1 Indexed colour / state |
+| PadColour semantic | Used in V1/V2 UI for | Raw value | F1 Indexed colour / state |
 |---|---|---:|---|
-| `OFF` | Empty pad / steps off / no selection / overlay pads 13–16 | 0 | black dim (off) |
-| `DIM_BLUE` | Select mode other valid pad; overlay non-selected root pads | 44 | blue dim |
-| `DIM_GREEN` | Select mode presence hint (has steps) | 28 | green dim |
+| `OFF` | Empty pad / steps off / unavailable or out-of-range pad / overlay pads 13–16 | 0 | black dim (off) |
+| `DIM_BLUE` | Melodic non-tonic in-scale pads; Drum other populated pads; overlay non-selected root pads | 44 | blue dim |
+| `DIM_GREEN` | Melodic Notes non-tonic clip-present pads; Melodic Chords non-tonic pads with complete current voicing present; Drum populated present pads | 28 | green dim |
+| `DIM_WARM_YELLOW` | Melodic Notes tonic pads present in clip; Melodic Chords degree-1 chord-root pads with complete current voicing present (inactive) | 16 | warm yellow dim |
 | `DIM_BLUE_GREY` | Steps mode: step not ON for the active selection but containing notes (other/partial) | 68 | white dim (grey) |
 | `BRIGHT_GREEN` | Select mode active selection; Steps ON step | 30 | green bright |
-| `BRIGHT_WHITE` | Defined in palette; not currently emitted by V1 logic | 70 | white bright |
-| `BRIGHT_YELLOW` | Scale/Key overlay selected root pad | 18 | warm yellow bright |
+| `BRIGHT_WHITE` | Defined in palette; not emitted | 70 | white bright |
+| `BRIGHT_WARM_YELLOW` | Melodic Notes tonic pads not in clip; Melodic Chords degree-1 chord-root pads without complete current voicing in clip; Scale/Key overlay selected root pad | 18 | warm yellow bright |
 | `CYAN` | Steps mode held step | 38 | cyan bright |
 | `PLAYHEAD` | Steps mode playhead step | 22 | yellow bright |
 
@@ -304,10 +305,13 @@ If the colours look wrong, first confirm `LED On = For MIDI In` and `Color
 Mode = Indexed`; then update `PAD_COLOUR_MIDI_VALUES` in
 `F1Main/feedback.py` to the measured values and update this table.
 
-Semantics (what each colour means in the UI) are described in section 8.
-Note that active selection and active Steps use `BRIGHT_GREEN` and the
-playhead uses `PLAYHEAD`; `BRIGHT_YELLOW` marks the selected root pad in the
-Scale/Key overlay and `BRIGHT_WHITE` remains reserved in the palette table.
+Semantics and precedence (what each colour means in the UI) are described in
+section 8 and the [control-framework quick reference](control-framework.md)
+section 8. Active selection and active Steps use `BRIGHT_GREEN`; the
+playhead uses `PLAYHEAD`; `BRIGHT_WARM_YELLOW` marks inactive tonic/root pads
+that are not present in the clip and the selected root pad in the Scale/Key
+overlay; `DIM_WARM_YELLOW` marks tonic/root pads present in the clip but
+inactive; `BRIGHT_WHITE` remains reserved in the palette table.
 
 ### 7.5 Button LED configuration
 
@@ -376,6 +380,19 @@ Held-step edit values:
 | Pitch (Melodic only) | `1`–`N` | Resulting scale degree of the note or chord root (usually `1`–`7`). |
 | Nudge | `0`–`99` | Percent of one step late; 0 = on grid. |
 
+Inversion display codes (`S2` in Chords Select):
+
+| Code | Inversion | Notes |
+|---:|---|---|
+| `0` | Root position | Default; shown when S2 wraps from second inversion back to root |
+| `1` | First inversion | Lowest chord tone raised by an octave |
+| `2` | Second inversion | Two lowest chord tones raised by octaves |
+
+All numeric code tables (root pitch codes `1`–`12`, global scale catalog
+index codes, formula family indices `1`–`8` / `1`–`15`, and inversion codes
+`0`–`2`) are collected in the
+[control-framework quick reference](control-framework.md) section 7.
+
 ## 8. Behaviour reference (V1/V2)
 
 ### 8.1 BROWSE: Select ↔ Steps
@@ -433,9 +450,13 @@ When the selected track is a non-Drum-Rack MIDI instrument:
   `1`–`7`) on the display, and auditions the note through the bridge as a
   held Note On (velocity 100) on press / Note Off on release. A missing
   bridge is safe: selection and display still work.
-- Pad colours: active pad bright green; pads whose note is in the selected
-  clip dim green presence hint; other valid pads dim blue; out-of-range pads
-  off.
+- Pad colours (precedence: active selection > tonic/root > clip presence >
+  normal in-scale > off): active selection always bright green; inactive
+  tonic/root pitch pads (scale degree 1 across octaves, including short-scale
+  degree cycles) bright warm yellow when not present in the clip and dim warm
+  yellow when present in the clip; non-tonic in-scale pads dim blue;
+  non-tonic clip-present pads dim green; out-of-range pads off. Changing the
+  source root or scale changes the tonic pads to the new scale degree 1.
 - Encoder turn in Select **moves the active note by whole scale degrees**
   across the full in-scale MIDI range (one tick = one scale degree, clamped
   at the lowest/highest in-scale notes within MIDI 0–127). When the active
@@ -513,10 +534,16 @@ action.
   release. Missing bridge still allows selection/display. Pressing an
   unavailable chord pad reports `F1Main: no active selection` and does not
   audition or change selection.
-- Pad colours: active chord bright green; pads whose complete current
-  formula/inversion voicing appears anywhere in the selected clip (full clip
-  range, not only the first bar) dim green presence hint; other valid pads
-  dim blue; out-of-range/unavailable pads off.
+- Pad colours (precedence: active selection > tonic/root > clip presence >
+  normal in-scale > off): active chord bright green; inactive tonic
+  chord-root pads (chord-root degree 1 across octaves) bright warm yellow
+  when the complete current tonic chord voicing is not in the selected clip
+  and dim warm yellow when it is present in the clip; non-tonic chord pads
+  dim blue; non-tonic chord pads whose complete current formula/inversion
+  voicing appears anywhere in the selected clip (full clip range, not only
+  the first bar) dim green; out-of-range/unavailable pads off. Presence is
+  always evaluated against the current formula and inversion, so changing
+  S1 or S2 repaints tonic/presence hints for the new voicing.
 - Encoder turn moves the active chord root by whole scale degrees across the
   full range, scrolling the 16-pad window by degrees to keep it visible; the
   display shows the new root degree. The selected formula and inversion apply
@@ -916,9 +943,10 @@ display code tables are documented in
   active selection; releasing after a TYPE hold does nothing.
 - **Root selection**: overlay pads 1–12 select roots C–B in Select pad order
   (`pad 1 = C / code 1` through `pad 12 = B / code 12`); pads 13–16 are off
-  and inert. Selected root pad is bright warm yellow, other root pads are
-  dim blue, pads 13–16 are off. Selecting a root flashes its numeric code
-  `1`–`12` transiently.
+  and inert. Selected root pad is bright warm yellow (`BRIGHT_WARM_YELLOW`),
+  other root pads are dim blue (`DIM_BLUE`), pads 13–16 are off
+  (`OFF`); this matches the tonic root hue used by Melodic Notes/Chords.
+  Selecting a root flashes its numeric code `1`–`12` transiently.
 - **Root writes**: selecting a different root writes Live's `Song.root_note`
   through the safe backend operation. Success refreshes the controller from
   Live, resets the picker window to the octave-3 root and the default
@@ -974,20 +1002,22 @@ display code tables are documented in
 
 ## 9. Pending hardware verification items (Live 12.1.11)
 
-The scripts load and 366 pure-Python unit tests pass outside Live, but the
-following hardware/Live 12.1.11 details must be confirmed in the manual run.
-Each lists where to adjust code if the hardware/Live differs.
+The scripts load and the full pure-Python unit test suite (stdlib
+`unittest`) passes outside Live, but the following hardware/Live 12.1.11
+details must be confirmed in the manual run. Each lists where to adjust code
+if the hardware/Live differs.
 
 | # | Item | Implemented assumption | What to verify on Live 12.1.11 / F1 | If different, adjust |
 |---|---|---|---|---|
 | 1 | Controller Editor encoder turn and display CCs | Encoder turn = CC 42, relative/endless: values 1–63 = clockwise/next, 65–127 = counter-clockwise/previous (`value − 128`), 0/64 = no move. Display = CC 43 output on channel 13 (script sends `0xBC, 43, value`). | Use a MIDI monitor plus the functional checklist: turning the encoder changes selection/octave/parameter; display shows transient/parameter values (no running-step display). Confirm CC 42/43 assignments in Controller Editor. | Update `ENCODER_TURN_CC` / `DISPLAY_CC` in `F1Main/control_map.py`; if the F1's relative format differs (e.g. absolute or a different relative encoding), update `encoder_turn_delta` in `F1Main/midi_translation.py`; if the display is Note-velocity-driven or different, update `F1MidiOutput.show_display` in `F1Main/midi_output.py`. Keep `REGISTERED_CCS` in sync if input CCs change. |
-| 2 | Indexed pad palette and dim bits | `Color Mode = Indexed`, `LED On = For MIDI In`; Controller Editor manual Indexed values in `F1Main/feedback.py`: `OFF=0`, `DIM_BLUE=44`, `DIM_GREEN=28`, `DIM_BLUE_GREY=68`, `BRIGHT_GREEN=30`, `BRIGHT_WHITE=70`, `BRIGHT_YELLOW=18`, `CYAN=38`, `PLAYHEAD=22`. | Observe pad colours in Select and Steps modes (active, presence hint, other pads, on/off, held cyan, playhead) and confirm each semantic is visually distinct and matches section 7.4's intent. | Update `PAD_COLOUR_MIDI_VALUES` in `F1Main/feedback.py` and the table in section 7.4; no controller logic change needed. If Indexed mode behaves differently, measure the raw values sent by the script for each semantic and map them accordingly. |
+| 2 | Indexed pad palette and dim bits | `Color Mode = Indexed`, `LED On = For MIDI In`; Controller Editor manual Indexed values in `F1Main/feedback.py`: `OFF=0`, `DIM_BLUE=44`, `DIM_GREEN=28`, `DIM_WARM_YELLOW=16`, `DIM_BLUE_GREY=68`, `BRIGHT_GREEN=30`, `BRIGHT_WHITE=70`, `BRIGHT_WARM_YELLOW=18`, `CYAN=38`, `PLAYHEAD=22`. | Observe pad colours in Select and Steps modes (active, tonic/root warm yellow bright/dim, non-tonic presence dim green, other pads dim blue, on/off, held cyan, playhead) and confirm each semantic is visually distinct and matches section 7.4's intent. | Update `PAD_COLOUR_MIDI_VALUES` in `F1Main/feedback.py` and the table in section 7.4; no controller logic change needed. If Indexed mode behaves differently, measure the raw values sent by the script for each semantic and map them accordingly. |
 | 3 | Live 12.1.11 recording LOM call | Empty slot: `slot.fire(record_length=4.0)` (fallback `slot.fire()` on `TypeError`). Existing MIDI clip: `slot.fire()` with `Song.session_record = True` overdubs. Track armed first. | CAPTURE on empty MIDI slot creates a 1-bar clip and records pads; CAPTURE on existing clip overdubs without replacing; check clip/transport state. | Adjust `LomLiveBackend.start_recording_into_selected_slot` in `F1Main/backend.py`. If `record_length` is ignored or rejected, or Live needs `slot.create_clip(4.0)` before firing on an empty slot, implement that. If existing-clip fire replaces rather than overdubs, switch to the appropriate Live session-record/arm path (e.g. Push's `session_recording_component` pattern) there. |
 | 4 | Live 12.1.11 `RecordingQuantization` enum names | `Live.Song.RecordingQuantization` (fallback `Live.RecordingQuantization`, then type of current value) with aliases in `LIVE_RECORDING_QUANTIZATION_ALIASES` and documented order `Off`, `1/4`, `1/8`, `1/8T`, `1/8+1/8T`, `1/16`, `1/16T`, `1/16+1/16T`, `1/32`. | Set QUANT choices while recording and confirm Live's `midi_recording_quantization` follows; Record OFF restores the previous value (including `1/8+1/8T` / `1/16+1/16T` if set before). Check Log.txt for errors. | Inspect the runtime enum member names in Live 12.1.11 and add correct alias spellings to `LIVE_RECORDING_QUANTIZATION_ALIASES` in `F1Main/backend.py` (and update the order only if Live's order differs). |
 | 5 | Additional hardware observations | Display formats values 0–99 literally and 100–127 as `00`–`27` + dot; bank display sends integer 1–NN; `Song.view.add_highlighted_clip_slot_listener` / `highlighted_clip_slot` observer is attempted at startup. | Confirm display formatting for 100–127 (QUANT `108`/`116`, velocity 100–127) and bank numbers; watch Log.txt for `F1Main: could not observe Song.view.highlighted_clip_slot`; confirm selecting another clip slot refreshes the Steps grid (the listener, scene/track hooks, or playback poll should trigger refresh). | If display formatting differs, adjust `show_display`/code mapping in `F1Main/midi_output.py`; if the clip-slot observer is unavailable in Live 12.1.11, add a suitable refresh trigger in `F1Main/main.py` (or document that selecting a slot can require a scene/track refresh) and update the checklist note. |
-| 6 | V2 TYPE hold gesture and Scale/Key overlay root write | TYPE tap toggles on release before 0.5 s; holding TYPE for 0.5 s (detected on the 50 ms poll / song-time tick) opens the overlay; `Song.root_note` is written and read back through `LomLiveBackend.set_song_root_note`. Overlay pads 1–12 map C–B to root codes 1–12, selected root bright yellow, other roots dim blue, pads 13–16 off; blocked buttons report `OVERLAY_ACTIVE_MESSAGE`; failed writes report `ROOT_WRITE_FAILED_MESSAGE` and keep the overlay open. | On Live 12.1.11 with F1 hardware, verify button release CC 0 is delivered for TYPE and other buttons, tap vs hold feel at ~0.5 s, overlay entry/exit, root pad map and colours, transient codes `1`–`12`, successful root write resetting the picker without changing clip notes, failed write behavior (if testable), and that overlay blocked/live controls match the matrix. | If Live does not deliver button release values or the display hold timing differs, adjust `F1Main/midi_translation.py` / `TYPE_HOLD_SECONDS` in `F1Main/controller.py`; if `Song.root_note` write/readback differs, adjust `LomLiveBackend.set_song_root_note` in `F1Main/backend.py`; update setup/checklist accordingly. |
+| 6 | V2 TYPE hold gesture and Scale/Key overlay root write | TYPE tap toggles on release before 0.5 s; holding TYPE for 0.5 s (detected on the 50 ms poll / song-time tick) opens the overlay; `Song.root_note` is written and read back through `LomLiveBackend.set_song_root_note`. Overlay pads 1–12 map C–B to root codes 1–12, selected root bright warm yellow (`BRIGHT_WARM_YELLOW`), other roots dim blue, pads 13–16 off; blocked buttons report `OVERLAY_ACTIVE_MESSAGE`; failed writes report `ROOT_WRITE_FAILED_MESSAGE` and keep the overlay open. | On Live 12.1.11 with F1 hardware, verify button release CC 0 is delivered for TYPE and other buttons, tap vs hold feel at ~0.5 s, overlay entry/exit, root pad map and colours, transient codes `1`–`12`, successful root write resetting the picker without changing clip notes, failed write behavior (if testable), and that overlay blocked/live controls match the matrix. | If Live does not deliver button release values or the display hold timing differs, adjust `F1Main/midi_translation.py` / `TYPE_HOLD_SECONDS` in `F1Main/controller.py`; if `Song.root_note` write/readback differs, adjust `LomLiveBackend.set_song_root_note` in `F1Main/backend.py`; update setup/checklist accordingly. |
 | 7 | V2 Live scale catalog, banks, and scale-name write | Catalog read tries `Song.get_all_scales_ordered()` then `Live.Song.get_all_scales_ordered()`, normalizes name/interval pairs, keeps first duplicate, drops malformed entries, and falls back to the built-in catalog when missing/failing/empty. Chromatic is synthesized when absent; unknown active scales are injected into Other. `Song.scale_name` is written and read back through `LomLiveBackend.set_song_scale_name`. Overlay encoder cycles within the current bank with wrap, `S3`/`S4` cycle banks skipping empty banks and selecting the first scale; entry and changes show 1-based global scale index codes; failed writes report `SCALE_WRITE_FAILED_MESSAGE` and keep the overlay open. | On Live 12.1.11, confirm the catalog method name/available return shape, that the normalized bank ordering and index code table match the scales Live exposes, that overlay entry/encoder/S3/S4 write `Song.scale_name` and `Song.scale_intervals` follows, that successful changes reset the picker while retaining chord formula/inversion and leave clip notes unchanged, that same-scale selection is a no-op, and that external scale changes keep an open overlay synchronized. | If the LOM call spelling/return shape differs, adjust `LomLiveBackend._raw_scale_catalog` / normalization in `F1Main/backend.py` and `F1Main/scale.py`; if `Song.scale_name` write/readback differs, adjust `LomLiveBackend.set_song_scale_name`; update the code table and checklist if Live's catalog contents differ. |
 | 8 | V2 Harmonizer chord formulas with S1/S2 | Scale-bound formulas (1–8) for non-Chromatic scales and fixed-semitone Chromatic formulas (1–15) for 12-semitone scales; separate retained formula indices per family, shared inversion 0–2; S1 cycles with wrap and shows 1-based index; S2 cycles root/1st/2nd; S1 LED bright for seventh/extended formulas; 16 pads are consecutive scale-degree roots across octaves; formula/inversion drive active voicing, presence hints, bridge audition, and Steps matching, with MIDI 0–127 voicing validation, collision resolution, root fallback, and unavailable pads off. | On Live 12.1.11/F1, verify S1 display indices and wrap in both families, S1 LED bright/off exactly per the formula tables, S2 inversion numbers and auditions, retention across TYPE/track/clip/root/scale changes and reset on reload, presence hints requiring the complete current voicing, Steps add/remove matching the current formula/inversion, high-pad unavailability/selection fallback, and that formula/inversion changes leave existing clip pitches untouched. | If formula offsets/order or LED rows differ from `F1Main/scale.py`, update the tables and controller tests; if MIDI-bound voicing/fallback or active-selection fallback needs adjustment, update `Scale.chord_voicing_with_formula` or `SequencerController._refresh_active_chord_voicing` and the checklist. |
+| 9 | V2 final role-based Melodic pad colours | Precedence active selection > tonic/root > clip presence > normal in-scale > unavailable/off. Melodic Notes tonic degree-1 pads: bright warm yellow (`BRIGHT_WARM_YELLOW=18`) when not in clip, dim warm yellow (`DIM_WARM_YELLOW=16`) when present and inactive; non-tonic in-scale `DIM_BLUE=44`, non-tonic present `DIM_GREEN=28`. Melodic Chords tonic chord-root degree-1 pads bright/dim warm yellow by complete current tonic voicing presence; non-tonic pads `DIM_BLUE`/`DIM_GREEN` by complete current formula/inversion voicing presence; unavailable off. Overlay selected root `BRIGHT_WARM_YELLOW`, other roots `DIM_BLUE`, pads 13–16 off. Drum and Steps colours/precedence unchanged. | On Live 12.1.11/F1 hardware, verify every role visually in Melodic Notes and Chords across octaves (tonic pads 1 and 8 in the default window, warm yellow bright/dim), active selection always bright green over tonic and presence, non-tonic clip-present notes/chords dim green, partial chord voicings not dim green, tonic present-in-clip dim warm yellow, formula/inversion changes repainting tonic/presence hints, overlay root selector colours, and that Drum/Steps colours and precedence are unchanged. | If a semantic colour appears wrong, confirm `LED On = For MIDI In` and `Color Mode = Indexed`, then update `PAD_COLOUR_MIDI_VALUES` in `F1Main/feedback.py` and section 7.4; if tonic degree detection or precedence differs from the role table, update `SequencerController._melodic_pad_colour`, `_chord_pad_colour`, `_overlay_pad_colour`, or `_is_tonic_degree` and the controller tests. |
 
 ## 10. Troubleshooting
 
@@ -1013,7 +1043,7 @@ Each lists where to adjust code if the hardware/Live differs.
 | Nothing sounds in Select/Steps/record | Missing bridge, IAC Bus 1 offline, IAC Input Track not enabled, target track not routed/armed/audible, or F1 bridge row output wrong. | Check in order: `F1Bridge loaded` and `F1Bridge note on/off` lines in Log.txt → Audio MIDI Setup IAC Driver online Bus 1 → Live Input `IAC Driver (Bus 1)` Track enabled → target track MIDI From `IAC Driver (Bus 1)` / All Channels, Monitor In, Armed, instrument loaded, volume up → F1Bridge Output = `IAC Driver (Bus 1)`. |
 | Notes emitted but no sound; or F1 pad presses produce no behaviour at all | IAC missing/routing vs Controller Editor channel/CC mismatch. | If Log.txt shows `F1Bridge note on`, the script is emitting and the problem is IAC/Live routing (IAC Bus 1 online, Track input enabled, track MIDI From/Monitor/Arm/volume). If F1 actions don't change state or log, check F1 is in MIDI mode (SHIFT LED), Page 1 active, all controls on MIDI channel 13 (zero-based 12), and CCs match section 7.2; verify with an external MIDI monitor. `F1Main` only registers its mapped CCs. |
 | Wrong control triggers / controls swapped | Controller Editor template CC/channel mismatch or old template/page active. | Compare each control in section 7.2 with Controller Editor and MIDI monitor; remember Page 1 vs Page 2 and SHIFT. If you intentionally change CCs, update `F1Main/control_map.py` (and `F1Main/midi_translation.py`/tests as needed). |
-| Pad LEDs don't follow the script (fixed colours, all off, or wrong colour) | `LED On` not `For MIDI In`, or Color Mode not `Indexed`, or provisional palette/dim bits mismatch. | Set pads `LED On = For MIDI In`, `Color Mode = Indexed`. Note palette/dim values in section 7.4 are provisional; confirm and update `F1Main/feedback.py` if colours are wrong. Ensure the F1 input/output in the Control Surface row are the F1 ports (feedback is sent on the row's Output). |
+| Pad LEDs don't follow the script (fixed colours, all off, or wrong colour) | `LED On` not `For MIDI In`, or Color Mode not `Indexed`, or palette/dim bits mismatch on hardware. | Set pads `LED On = For MIDI In`, `Color Mode = Indexed`. Palette/dim values in section 7.4 are the verified Indexed mappings in `F1Main/feedback.py`; if a role looks wrong on hardware, confirm the LED/Color Mode settings, then measure and update `PAD_COLOUR_MIDI_VALUES`. Ensure the F1 input/output in the Control Surface row are the F1 ports (feedback is sent on the row's Output). |
 | Button LEDs wrong | Button `LED On` not `For MIDI In`, or button LED polarity/config differs. | Set `LED On = For MIDI In` on BROWSE, TYPE, CAPTURE, SYNC, S1. TYPE is off in Notes, bright in Chords, and dim in the Scale/Key overlay. S1 is bright when the active chord formula includes a seventh or extended harmony, off otherwise. Buttons without script LED state (S2/S3/S4/QUANT/REVERSE/SIZE/encoder push) receive OFF (0) from the script; leave their `LED On` unconfigured if you want fixed LEDs. |
 | Display blank or wrong values | Display assignment not CC 43/channel 13, wrong output port, or display value source different. | Confirm display CC 43 on channel 13 in Controller Editor and that `F1Main` Output is the F1 output port. The script only sends values on changes/transients; display never blanks. For 100–127 expect `00`–`27` + dot; if display uses Note velocity or another CC/channel, update `DISPLAY_CC` / `F1MidiOutput.show_display`. |
 | Encoder turns wrong direction / does nothing | Encoder turn configured absolute or different relative format. | Set encoder turn CC 42 on channel 13, type relative/endless; expected values 1–63 clockwise, 65–127 counter-clockwise, 0/64 ignored. Adjust `encoder_turn_delta` in `F1Main/midi_translation.py` if the F1 encoding differs. |
