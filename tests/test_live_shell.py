@@ -235,6 +235,35 @@ class F1MainShellTests(unittest.TestCase):
         )
         pad_3.receive_value(0)
 
+    def test_melodic_scale_and_root_changes_refresh_without_song_scale_listeners(self):
+        self.song.select_track(self.melodic_track)
+        for name in (
+            "add_root_note_listener",
+            "add_scale_name_listener",
+            "add_scale_intervals_listener",
+        ):
+            setattr(self.song, name, None)
+        main, bridge = self._create_with_bridge()
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
+
+        self.song.root_note = 2
+        main._poll_playback()
+        pad_1.receive_value(127)
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi, [(0x90, 62, 100)]
+        )
+        pad_1.receive_value(0)
+        self.bridge_c_instance.sent_midi.clear()
+
+        self.song.scale_intervals = [0, 2, 4, 7, 9]
+        main._poll_playback()
+        pad_6 = find_control(main, control_map.PAD_CCS[5])
+        pad_6.receive_value(127)
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi, [(0x90, 74, 100)]
+        )
+        pad_6.receive_value(0)
+
     def test_melodic_encoder_turn_scrolls_note_by_note_and_shows_degree(self):
         self.song.select_track(self.melodic_track)
         main, bridge = self._create_with_bridge()

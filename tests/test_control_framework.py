@@ -488,6 +488,27 @@ class OverlayRootSelectionTests(unittest.TestCase):
         self.assertEqual(song.root_write_attempts, 2)
         self.assertNotEqual(display_before_attempt, 6)
 
+    def test_tick_detects_external_root_change_while_overlay_open(self):
+        song, track = melodic_song(root_note=0)
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song=song, clock=clock
+        )
+        _enter_overlay(controller, clock)
+
+        song.root_note = 4
+        controller.tick()
+
+        self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
+        self.assertEqual(controller.button_led("TYPE"), LedState.DIM)
+        self.assertEqual(controller.active_selection.notes, (64,))
+        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_WARM_YELLOW)
+        self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE)
+
+        _tap_type(controller)
+        self.assertEqual(controller.overlay_mode, OverlayMode.NONE)
+        self.assertEqual(controller.active_selection.notes, (64,))
+
     def test_external_root_change_while_overlay_open_resets_and_stays_open(self):
         song, track = melodic_song(root_note=0)
         clock = FakeClock()

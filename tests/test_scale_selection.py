@@ -1,6 +1,7 @@
 import unittest
 
 from F1Main.controller import (
+    NO_ACTIVE_SELECTION_MESSAGE,
     SCALE_WRITE_FAILED_MESSAGE,
     TYPE_HOLD_SECONDS,
     MelodicPickerMode,
@@ -93,6 +94,30 @@ class OverlayScaleEntryTests(unittest.TestCase):
                 self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
                 self.assertEqual(controller.display_value, expected_code)
                 self.assertEqual(surface.displays[-1], expected_code)
+
+    def test_duplicate_scale_names_returning_different_case_are_merged(self):
+        catalog = [
+            ("Major", [0, 2, 4, 5, 7, 9, 11]),
+            ("major", [0, 2, 3]),
+            ("Chromatic", list(range(12))),
+        ]
+        song, track = melodic_song(
+            root_note=0, scale_name="Major", scale_catalog=catalog
+        )
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song=song, clock=clock
+        )
+        _enter_overlay(controller, clock)
+        self.assertEqual(controller.display_value, 1)
+
+        controller.handle(ButtonPress(name="S4"))
+        self.assertEqual(song.scale_name, "Chromatic")
+        self.assertEqual(controller.display_value, 2)
+
+        controller.handle(ButtonPress(name="S4"))
+        self.assertEqual(song.scale_name, "Major")
+        self.assertEqual(controller.display_value, 1)
 
     def test_overlay_opens_in_bank_containing_active_other_scale(self):
         song, track = melodic_song(
@@ -471,6 +496,80 @@ class ScaleChangeResetTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.notes, (72,))
         self.assertEqual(bridge.events[0], ("on", 72, 100, 0))
 
+    def test_short_scale_change_resets_to_octave_three_root_and_off_pads(self):
+        catalog = [
+            ("Major", [0, 2, 4, 5, 7, 9, 11]),
+            ("Fifth", [0, 7]),
+            ("Chromatic", list(range(12))),
+        ]
+        song, track = melodic_song(
+            root_note=0, scale_name="Major", scale_catalog=catalog
+        )
+        bridge = FakeNoteBridge()
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge, clock=clock
+        )
+        _enter_overlay(controller, clock)
+        controller.handle(ButtonPress(name="S4"))
+        controller.handle(ButtonPress(name="S4"))
+
+        self.assertEqual(song.scale_name, "Fifth")
+        self.assertEqual(tuple(song.scale_intervals), (0, 7))
+        self.assertEqual(controller.display_value, 3)
+        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.active_selection.notes, (60,))
+
+        _tap_type(controller)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(11), PadColour.DIM_BLUE)
+        for index in range(12, 16):
+            self.assertEqual(controller.pad_colour(index), PadColour.OFF)
+
+        selection_before = controller.active_selection
+        bridge.events.clear()
+        controller.handle(PadPress(index=12))
+        controller.handle(PadRelease(index=12))
+        self.assertEqual(controller.status_message, NO_ACTIVE_SELECTION_MESSAGE)
+        self.assertEqual(controller.active_selection, selection_before)
+        self.assertEqual(bridge.events, [])
+
+        _tap_type(controller)
+        self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
+        self.assertEqual(controller.active_selection.notes, (60, 72, 84))
+        self.assertEqual(controller.pad_colour(8), PadColour.OFF)
+
+    def test_short_scale_root_change_reset_keeps_octave_three_root(self):
+        song, track = melodic_song(
+            root_note=0,
+            scale_name="Fifth",
+            scale_intervals=[0, 7],
+            scale_catalog=[
+                ("Major", [0, 2, 4, 5, 7, 9, 11]),
+                ("Fifth", [0, 7]),
+            ],
+        )
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song=song, clock=clock
+        )
+        self.assertEqual(controller.active_selection.notes, (60,))
+        _enter_overlay(controller, clock)
+
+        controller.handle(PadPress(index=2))
+        controller.handle(PadRelease(index=2))
+
+        self.assertEqual(song.root_note, 2)
+        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.active_selection.notes, (62,))
+        self.assertEqual(controller.display_value, 3)
+
+        _tap_type(controller)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(10), PadColour.BRIGHT_WARM_YELLOW)
+        for index in range(11, 16):
+            self.assertEqual(controller.pad_colour(index), PadColour.OFF)
+
     def test_selecting_already_active_scale_shows_code_without_write_or_reset(self):
         song, track = melodic_song(
             root_note=0, scale_name="Major", scale_catalog=CATALOG
@@ -646,6 +745,36 @@ class ExternalScaleRefreshTests(unittest.TestCase):
         self.assertEqual(controller.button_led("TYPE"), LedState.DIM)
         self.assertEqual(controller.active_selection.notes, (60,))
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_WARM_YELLOW)
+
+        _press_encoder(controller, 1)
+
+        self.assertEqual(song.scale_name, "Alpha")
+        self.assertEqual(controller.display_value, 3)
+        self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
+
+    def test_tick_detects_external_scale_change_and_syncs_open_overlay(self):
+        catalog = [
+            ("Major", [0, 2, 4, 5, 7, 9, 11]),
+            ("Chromatic", list(range(12))),
+            ("Alpha", [0, 2, 4, 7]),
+            ("Zeta", [0, 2, 3]),
+        ]
+        song, track = melodic_song(
+            root_note=0, scale_name="Major", scale_catalog=catalog
+        )
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song=song, clock=clock
+        )
+        _enter_overlay(controller, clock)
+        self.assertEqual(controller.display_value, 1)
+
+        song.scale_name = "Zeta"
+        controller.tick()
+
+        self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
+        self.assertEqual(controller.button_led("TYPE"), LedState.DIM)
+        self.assertEqual(controller.active_selection.notes, (60,))
 
         _press_encoder(controller, 1)
 

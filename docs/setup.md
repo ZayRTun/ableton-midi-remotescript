@@ -859,7 +859,9 @@ transient values.
   a playhead step transition sends two pad CCs (old step, new step) instead
   of all 16. Track/clip-slot refresh hooks, scale listeners, and the
   transport listener (where available) also refresh state so stale
-  highlights clear on changes.
+  highlights clear on changes. The playback poll also checks Live's root
+  note, scale name, and scale intervals in Melodic mode, so external
+  scale/root changes still refresh when Song scale listeners are unavailable.
 - **Display** (also section 7.6): transient messages (~0.8 s; latest wins and
   restarts timer); otherwise the last value is kept. Running steps are not
   shown on the display.
@@ -919,7 +921,8 @@ transient values.
   reported with `AUDIO_CLIP_MESSAGE` / `NON_MIDI_CLIP_MESSAGE` when entering
   Steps or pressing a step and leaves the pads off with no edits; an
   audio/empty track reports `NO_TRACK_MODE_MESSAGE` on refresh.
-- **Scale/root changes** refresh the Melodic picker, reset the window to the
+- **Scale/root changes** detected through listeners, refresh, or the
+  playback poll refresh the Melodic picker, reset the window to the
   octave-3 root, and return to the default selection (scale root or Chords
   degree 1). Existing clip notes are never transposed or rewritten. Chord
   formula family indices and shared inversion are retained. If the Scale/Key overlay is open when
@@ -960,8 +963,8 @@ display code tables are documented in
   `Song.get_all_scales_ordered()` (with a defensive fallback lookup on
   `Live.Song`) and normalizes them. Entries need a non-empty name and a
   non-empty sorted duplicate-free integer interval list in `0`–`11` that
-  includes `0`; duplicate names keep the first entry and malformed entries
-  are dropped. If the call is missing, fails, or produces no valid entries,
+  includes `0`; duplicate names keep the first entry (case-insensitive,
+  preserving the first spelling) and malformed entries are dropped. If the call is missing, fails, or produces no valid entries,
   the built-in fallback catalog supplies Chromatic and every Main and
   Pentatonic/Blues/Symmetric scale with standard intervals. Chromatic is
   synthesized with intervals `0`–`11` when Live omits it. If Live's active
@@ -985,13 +988,14 @@ display code tables are documented in
   already-active scale shows its code without writing Live or resetting the
   picker. A different scale writes Live's `Song.scale_name` through the safe
   backend operation and refreshes from Live; success resets the picker
-  window to the octave-3 root and default selection, re-renders pads, LEDs,
-  and presence hints, retains chord formula family indices and shared
+  window to the octave-3 root and default selection (very short scales keep
+  the octave-3 root at pad 0 with out-of-range pads off), re-renders pads,
+  LEDs, and presence hints, retains chord formula family indices and shared
   inversion, and never changes existing clip notes. A failed write reports
   `SCALE_WRITE_FAILED_MESSAGE`, leaves Live and the F1 scale/selection state
   unchanged, and keeps the overlay open for retry. External Live scale
-  changes apply the same reset and, if the overlay is open, keep it open and
-  re-synchronize its bank.
+  changes detected by listeners, refresh, or the playback poll apply the same
+  reset and, if the overlay is open, keep it open and re-synchronize its bank.
 - **Overlay modality**: `SYNC`, `CAPTURE`, `QUANT`, `REVERSE`, knobs, and
   faders remain live. `BROWSE`, `SIZE`, `S1`, `S2`, and encoder push are
   blocked with `OVERLAY_ACTIVE_MESSAGE`. `S3`/`S4` and encoder turn control
