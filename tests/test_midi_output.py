@@ -68,9 +68,10 @@ class MidiOutputTests(unittest.TestCase):
             PadColour.DIM_BLUE: 44,
             PadColour.DIM_GREEN: 28,
             PadColour.DIM_BLUE_GREY: 68,
+            PadColour.DIM_WARM_YELLOW: 16,
             PadColour.BRIGHT_GREEN: 30,
             PadColour.BRIGHT_WHITE: 70,
-            PadColour.BRIGHT_YELLOW: 18,
+            PadColour.BRIGHT_WARM_YELLOW: 18,
             PadColour.CYAN: 38,
             PadColour.PLAYHEAD: 22,
         }

@@ -87,8 +87,10 @@
 - [ ] **M2 — Melodic mode**: Select Track B (non-Drum-Rack instrument) and a
   clip slot. Expected: Melodic Notes picker appears; pads 1–16 are 16
   consecutive scale degrees of Live's global scale starting at the root in
-  octave 3 (C3 = MIDI 60 convention); pad 1 (degree 1 root) is bright green,
-  other valid pads dim blue, out-of-range pads off.
+  octave 3 (C3 = MIDI 60 convention); the default active pad 1 (degree 1
+  root) is bright green, other inactive tonic/root degree-1 pads across
+  octaves are bright warm yellow, non-tonic in-scale pads dim blue,
+  out-of-range pads off.
 - [ ] **M3 — Audio track**: Select Track C. Expected: pads off; controls are
   safe no-ops; status/log reports `F1Main: selected track has no MIDI
   instrument (audio or empty track)` when refreshed/used; no crash, no
@@ -150,16 +152,22 @@
 - [ ] **N1 — Scale picker layout**: Select Track B (Notes picker; TYPE LED
   off). Expected: pads 1–16 are 16 consecutive scale degrees of Live's global
   scale from the root at octave 3, ascending in pad order and wrapping into
-  higher octaves; pad 1 is active bright green; valid pads dim blue;
-  out-of-range pads off.
+  higher octaves; pad 1 is active bright green; the other tonic/root degree-1
+  pads across octaves are bright warm yellow; non-tonic in-scale pads dim
+  blue; out-of-range pads off.
 - [ ] **N2 — Select note audition**: Press and hold a valid pad. Expected:
   its note sounds while held (bridge Note On velocity 100 on press, Note Off
   on release in Log.txt); it becomes active bright green; previous active
-  becomes dim blue or dim green; display flashes its scale degree `1`–`7`
+  returns to its inactive role colour (bright warm yellow for an inactive
+  tonic not in the clip, dim warm yellow for a tonic present in the clip,
+  dim green for a non-tonic present in the clip, dim blue for other
+  non-tonic); display flashes its scale degree `1`–`7`
   (or `1`–`N` for non-7-note scales).
 - [ ] **N3 — Presence hint**: With a note for a pad's pitch in the selected
-  clip, return to Select. Expected: that pad shows dim green when inactive;
-  active pad shows bright green.
+  clip, return to Select. Expected: a non-tonic pad whose pitch is in the
+  clip shows dim green when inactive; a tonic/root pad whose pitch is in the
+  clip shows dim warm yellow when inactive; the active pad shows bright
+  green regardless of tonic/presence.
 - [ ] **N4 — Full-range note scroll**: Turn the encoder in Melodic Select.
   Expected: active selection moves by whole scale degrees; display flashes
   the new scale degree; moving past pad 16 or pad 1 scrolls the 16-degree
@@ -184,8 +192,10 @@
   pads** present diatonic chords in scale-degree order across octaves
   (pads 1–7 = degrees I–vii in the first octave, pads 8–14 = degrees 1–7 in
   the next octave, etc.; invalid out-of-range chords off); default
-  degree-1 triad bright green; others dim blue; display unchanged until a
-  pad press. Tap TYPE again: TYPE LED off and Notes picker returns. Holding
+  degree-1 triad bright green; other inactive tonic chord-root pads (degree
+  1 across octaves) bright warm yellow when the current tonic chord is not
+  in the clip; non-tonic chords dim blue; display unchanged until a pad
+  press. Tap TYPE again: TYPE LED off and Notes picker returns. Holding
   TYPE for 0.5 s instead opens the Scale/Key overlay (V1–V10 below).
 - [ ] **C2 — Chord audition (held together)**: In Chords, press and hold a
   chord pad. Expected: all chord tones sound together (Log.txt shows a
@@ -194,9 +204,12 @@
   green; display flashes chord degree `1`–`7`/`1`–`N`.
 - [ ] **C3 — Chord presence hint**: With a complete triad at a step
   anywhere in the selected clip (including beyond the first bar), return to
-  Select Chords. Expected: that degree's pad shows dim green when inactive;
-  active chord bright green; other degree pads dim blue. A partial chord
-  (missing one or more tones) does not show the presence hint.
+  Select Chords. Expected: a non-tonic complete degree chord pad shows dim
+  green when inactive; a tonic chord-root pad (degree 1) whose complete
+  current triad is present shows dim warm yellow when inactive; active
+  chord bright green; other degree pads dim blue. A partial chord (missing
+  one or more tones) does not show a presence change (it stays dim blue for
+  non-tonic and bright warm yellow for inactive tonic).
 - [ ] **C4 — Encoder scroll in Chords**: Turn encoder in Select Chords.
   Expected: active chord root moves by whole scale degrees across octaves;
   the 16-pad chord window scrolls to keep it visible; display flashes the
@@ -559,10 +572,12 @@
   when configured For MIDI In.
 - [ ] **F7 — Pad palette/colour mapping (pending hardware confirmation)**:
   Confirm `Color Mode = Indexed`, `LED On = For MIDI In`, then observe every
-  semantic state: active bright green, presence dim green, other valid dim
-  blue, Steps other-notes dim blue-grey, held cyan, playhead colour distinct
-  from held/on, empty off. Record the actual raw CC values/colours observed
-  for each semantic and compare with setup guide §7.4; if different, update
+  semantic state: active bright green, tonic/root inactive not in clip
+  bright warm yellow, tonic/root present in clip dim warm yellow, non-tonic
+  presence dim green, non-tonic valid dim blue, Steps other-notes dim
+  blue-grey, held cyan, playhead colour distinct from held/on, empty off.
+  Record the actual raw CC values/colours observed for each semantic and
+  compare with setup guide §7.4; if different, update
   `F1Main/feedback.py` (`PAD_COLOUR_MIDI_VALUES`) and the docs table.
 
 ## 12. Error states and troubleshooting verification
@@ -625,9 +640,10 @@
 
 These checks exercise the ticket #16 overlay/control ownership, ticket #17
 Live scale catalog, three scale banks, overlay encoder cycling, and S3/S4
-bank switching, and ticket #18 chord formulas with S1/S2. Final role-based
-pad colours for Melodic Notes/Chords (warm-yellow tonic pads) remain pending
-a later ticket.
+bank switching, ticket #18 chord formulas with S1/S2, and ticket #19 final
+role-based pad colours (warm-yellow tonic/root pads, dim warm yellow tonic
+presence, bright green active selection precedence, and the final overlay
+root selector palette).
 
 - [ ] **V1 — TYPE tap/hold gesture**: On Track B in Melodic Select, press
   TYPE briefly (<0.5 s) and release. Expected: the picker toggles only on
@@ -642,8 +658,10 @@ a later ticket.
 - [ ] **V3 — Overlay root pads, codes, and colours**: In the overlay press
   pads 1–12 in Select order. Expected: pad 1 writes C (root code `1`), pad 2
   C#/Db (`2`), through pad 12 B (`12`); display flashes the root code
-  transiently; selected root pad is bright warm yellow, all other root pads
-  are dim blue; pads 13–16 are off and pressing them changes nothing.
+  transiently; selected root pad is bright warm yellow (the same root hue as
+  tonic pads in Melodic Notes/Chords, and distinct from the Steps playhead
+  yellow), all other root pads are dim blue; pads 13–16 are off and pressing
+  them changes nothing.
 - [ ] **V4 — Overlay same-root no-op**: With an active root already set,
   press its overlay pad again. Expected: the root code flashes, Live is not
   rewritten, the picker/active selection is not reset, and the overlay stays
@@ -759,11 +777,13 @@ a later ticket.
   valid, falls back to pad `1` when valid, otherwise clears; verify
   inversions 1/2 raise the lowest tone(s), resolve collisions, and fall back
   to root position when raised tones would exceed MIDI 127. Put the complete
-  current voicing at a step anywhere in the clip and confirm that degree's
-  pad shows the dim green presence hint only for complete voicings; enter
-  Steps and confirm ON/OFF adds/removes exactly the current formula/inversion
-  tones, leaves existing clip notes untouched, and shows old voicings as
-  dim blue-grey other notes.
+  current voicing at a step anywhere in the clip and confirm that a
+  non-tonic degree's pad shows the dim green presence hint only for complete
+  voicings, while a tonic chord-root pad (degree 1 across octaves) shows dim
+  warm yellow when its complete current voicing is present and bright warm
+  yellow when absent (inactive); enter Steps and confirm ON/OFF adds/removes
+  exactly the current formula/inversion tones, leaves existing clip notes
+  untouched, and shows old voicings as dim blue-grey other notes.
 - [ ] **V20 — S1/S2 context and overlay blocking with formulas**: With S1
   and S2 in both Chords Select and the Scale/Key overlay, press S1/S2 in
   Drum Select, Melodic Notes Select, Steps mode, and with the overlay open.
@@ -772,6 +792,72 @@ a later ticket.
   report `F1Main: Scale/Key overlay is active; tap TYPE to exit`; formula
   and inversion state do not change in either case, and S1 LED continues to
   reflect the retained formula state.
+- [ ] **V21 — Melodic Notes tonic/root colour roles and precedence**: On
+  Track B in Melodic Notes Select with the Major scale and root C, confirm
+  default active pad 1 (degree 1) is bright green and other inactive
+  tonic/root degree-1 pads across octaves (pad 8 in the default 16-pad
+  window) are bright warm yellow; non-tonic in-scale pads are dim blue. Put a
+  tonic note (e.g. C4/root octave 4) at a step in the selected clip and
+  return to Select: that tonic pad is dim warm yellow when inactive; a
+  non-tonic pad whose note is in the clip is dim green while other non-tonic
+  pads stay dim blue. Select a tonic pad: active selection bright green
+  overrides the dim warm yellow presence colour; deselect/select another pad:
+  the tonic pad returns to dim warm yellow. Change root or scale and confirm
+  the active-selection pad 1 stays bright green, the new tonic pads across
+  octaves switch to bright/dim warm yellow, and any out-of-range pad stays
+  off. With a short/pentatonic scale, confirm the degree-1 pads at each
+  degree-cycle boundary (e.g. every 5th pad for pentatonic) are warm yellow
+  and active selection still wins.
+- [ ] **V22 — Melodic Chords tonic chord-root colours and voicing-aware
+  presence**: On Track B in Melodic Chords Select, confirm inactive tonic
+  chord-root pads (chord-root degree 1 across octaves, e.g. pads 1 and 8 in
+  the default window) are bright warm yellow when the current tonic chord is
+  not in the clip, non-tonic chord pads are dim blue, and unavailable
+  high-octave pads are off. Put a complete non-tonic chord (e.g. degree 2
+  triad) at a step anywhere in the clip (including beyond the first bar) and
+  confirm that pad is dim green when inactive; a partial chord is not dim
+  green. Put the complete current tonic chord at a step and confirm an
+  inactive tonic pad is dim warm yellow; select it and confirm active bright
+  green overrides. Press S1 and S2 to change formula/inversion: confirm
+  presence and tonic dim/bright warm yellow follow the new complete voicing
+  (root triad vs seventh vs inversion not present returns tonic pad to bright
+  warm yellow and non-tonic to dim blue). Put a complete first-inversion
+  tonic triad in the clip and select S2 inversion 1: inactive tonic pad is
+  dim warm yellow only when the complete current voicing matches.
+- [ ] **V23 — Overlay, Drum, and Steps colour regression**: Open the Scale/Key
+  overlay and confirm selected root pad bright warm yellow (`BRIGHT_WARM_YELLOW`),
+  other root pads 1-12 dim blue, pads 13-16 off. On Track A (Drum) confirm
+  populated active pad bright green, populated clip-present pads dim green,
+  populated other pads dim blue, empty rack pads off, and no warm-yellow
+  tonic colour appears. Enter Steps on Drum/Melodic Notes/Chords and confirm
+  precedence held pad cyan > playhead yellow > active-selection ON step
+  bright green > other/partial step notes dim blue-grey > empty step off; no
+  warm-yellow tonic colour leaks into Steps.
+- [ ] **V24 — Numeric display code transients**: Verify all code tables
+  against [control-framework.md](control-framework.md) section 7: entering
+  the overlay / cycling scales / switching banks flashes the 1-based global
+  scale catalog index `1`–`NN` (Main 1–9, Penta/Sym 10–16, Other from 17
+  when curated entries are present); pressing overlay root pads flashes root
+  codes `1`–`12`; S1 in Chords Select flashes formula index `1`–`8`
+  (scale-bound) or `1`–`15` (Chromatic); S2 flashes `1`, `2`, `0` and `0`
+  again after wrapping. Confirm each transient lasts ~0.8 s, latest value
+  wins and restarts the timer, the last value remains after expiry, the
+  display does not count running steps, and failed/blocked controls show
+  status-bar/log messages instead of numeric error codes. Confirm selecting
+  the already-active root or scale still flashes its code without rewriting
+  Live or resetting selection.
+- [ ] **V25 — V1 no-regression smoke on the final build**: Re-run the V1
+  checks in sections 0–12 after the V2 work and confirm no regressions or
+  Log.txt tracebacks: load/log/template/MIDI mode; Drum/Melodic/None mode
+  detection and track switching; Select pad audition via bridge and encoder
+  push; Steps silent toggle ON/OFF, empty-slot clip creation (one undo
+  group), existing-clip first-bar editing, held-step editing for
+  Velocity/Gate/Pitch/Nudge including ON-step restore; playhead highlight and
+  held-cyan precedence; encoder scroll/clamp; device context, banks, and
+  pickup; CAPTURE record/overdub/quantization restore and QUANT cycle; SYNC,
+  REVERSE undo grouping, state resets on track/clip/scale changes; transient
+  display keeping its last value while idle; and all listed status/error
+  messages including missing bridge/IAC routing.
 
 ## 14. Pending hardware/LOM confirmation record
 
@@ -795,6 +881,9 @@ setup guide §9:
 | V2 chord formula cycles/display indices/S1 LED in both families, S2 inversion | | |
 | V2 formula/inversion retention across TYPE/track/clip/root/scale and reload defaults | | |
 | V2 chord voicing bounds/inversion fallback, presence hints, Steps matching, unavailable pads | | |
+| V2 final role-based Melodic Notes/Chords pad colours, tonic bright/dim warm yellow, active precedence, overlay root selector, and Drum/Steps colour regression | | |
+| V2 numeric display code tables/transients (root 1–12, scale index, formula 1–8/1–15, inversion 0–2) match hardware and docs | | |
+| V1 no-regression smoke checks in sections 0–12 | | |
 | All other checklist failures | | |
 
 Checklist status: **NOT YET RUN on Live 12.1.11 with F1 hardware** (pending

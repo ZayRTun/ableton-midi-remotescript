@@ -8,14 +8,15 @@ blocked-control feedback, and numeric display codes. It applies to the
 > **Implementation status.** Ticket #16 delivered the control-framework
 > dispatch, button-release forwarding, TYPE tap/hold gesture, the Scale/Key
 > overlay with root-note selection, overlay colours, overlay modality, and
-> safe root-note writes. Ticket #17 adds the defensive Live scale catalog,
-> three scale banks, overlay encoder scale cycling, S3/S4 bank switching,
-> and safe scale-name writes. Ticket #18 adds the Harmonizer chord formula
-> selector for scale-bound and Chromatic scales, S1 formula cycling and LED,
-> S2 shared inversion, formula voicing, and formula/inversion-aware presence
-> hints and Steps matching. Final role-based pad colours for Melodic
-> Notes/Chords (warm-yellow tonic pads) remain a later ticket; current pad
-> colours keep the active/presence semantics below.
+> safe root-note writes. Ticket #17 delivered the defensive Live scale
+> catalog, three scale banks, overlay encoder scale cycling, S3/S4 bank
+> switching, and safe scale-name writes. Ticket #18 delivered the Harmonizer
+> chord formula selector for scale-bound and Chromatic scales, S1 formula
+> cycling and LED, S2 shared inversion, formula voicing, and
+> formula/inversion-aware presence hints and Steps matching. Ticket #19
+> delivers the final role-based pad colours for Melodic Notes/Chords
+> (warm-yellow tonic/root pads, dim warm yellow for present-but-inactive
+> tonics), the overlay root selector palette, and this quick reference.
 
 ## 1. Control layers
 
@@ -212,7 +213,8 @@ unrecognized or injected active scale belongs to Other.
   re-synchronizes its current bank and scale; the next user action renders
   the new state.
 - Overlay colours: selected root pad bright warm yellow
-  (`BRIGHT_YELLOW`), other root pads dim blue (`DIM_BLUE`), pads 13-16 off.
+  (`BRIGHT_WARM_YELLOW`), other root pads dim blue (`DIM_BLUE`), pads
+  13-16 off.
 - Exiting with no root or scale change restores the previous picker,
   selection, and pad colours.
 
@@ -339,7 +341,20 @@ intervals above the chord root):
 off for all other rows. `S2` keeps cycling root -> 1st -> 2nd -> root and
 shows `0`/`1`/`2`.
 
-### 7.5 Chord voicing rules
+### 7.5 Inversion display codes (S2 in Chords Select)
+
+| Code | Inversion | Voicing rule |
+|---:|---|---|
+| `0` | Root position | Notes in formula order as written |
+| `1` | First inversion | Lowest chord tone raised by an octave; collisions resolved by raising further octaves; falls back to root position if the raised voicing exceeds MIDI `0`-`127` |
+| `2` | Second inversion | Two lowest chord tones raised by octaves with collision resolution; falls back to root position if the raised voicing exceeds MIDI `0`-`127` |
+
+`S2` cycles `0` -> `1` -> `2` -> `0` and shows each new code transiently.
+The inversion is shared by both formula families and retained across TYPE,
+track, clip, root, and scale changes; it resets to `0` only on script reload.
+It is not shown outside Melodic Chords Select.
+
+### 7.6 Chord voicing rules
 
 - The 16 Chords pads are 16 consecutive scale-degree chord roots across
   octaves; short scales repeat their degree cycle. Pads whose root-position
@@ -360,33 +375,69 @@ shows `0`/`1`/`2`.
   Existing clip notes are never rewritten or transposed by formula,
   inversion, root, or scale changes.
 
-## 8. Pad colour role table (current)
+## 8. Pad colour roles and precedence
 
 Palette values are the verified F1 Indexed mappings in
-`F1Main/feedback.py`.
+`F1Main/feedback.py` (`PAD_COLOUR_MIDI_VALUES`). No arbitrary RGB values are
+used.
 
-| Role | Colour semantic | Where used |
-|---|---|---|
-| Inactive, available | `DIM_BLUE` | Select note/chord pads, drum pads, overlay other roots |
-| Clip presence, inactive | `DIM_GREEN` | Select note/chord pads and drum pads whose voice is present in clip |
-| Active selection | `BRIGHT_GREEN` | Select active note/chord/drum pad; Steps ON step |
-| Root selection | `BRIGHT_YELLOW` | Scale/Key overlay selected root pad |
-| Held step | `CYAN` | Steps held pad |
-| Playhead | `PLAYHEAD` | Steps current playing step |
-| Other/partial step notes | `DIM_BLUE_GREY` | Steps with notes for other voicings |
-| Off/unavailable | `OFF` | Empty pads, out-of-range pads, overlay pads 13-16 |
+### 8.1 Role precedence
 
-Active selection takes precedence over root and presence colours. Steps and
-Drum non-overlay colours keep their V1 meanings. Tonic/root-note colouring
-for Melodic Notes/Chords pads and the final V2 role palette are delivered in
-the final colour/docs ticket.
+For Melodic Select, role precedence is:
+
+**active selection > tonic/root > clip presence > normal in-scale > unavailable/off.**
+
+The active selection is always bright green and overrides tonic and presence
+colours. Tonic/root semantics use the scale degree number, not every pad that
+happens to share the root pitch class: a pad is tonic when its absolute scale
+degree has degree number `1` (across all octaves and degree cycles).
+
+- **Melodic Notes:** tonic/root pitch pads (scale degree 1 across octaves)
+  use bright warm yellow when inactive and not present in the clip; tonic
+  pads present in the clip but inactive use dim warm yellow; non-tonic
+  in-scale pads use dim blue; non-tonic clip-present pads use dim green;
+  out-of-range pads are off.
+- **Melodic Chords:** tonic chord-root pads (chord-root degree 1 across
+  octaves) use bright warm yellow when inactive and the complete current
+  tonic chord voicing is not in the clip; they use dim warm yellow when that
+  voicing is present but inactive; non-tonic chord pads use dim blue;
+  non-tonic chord pads whose complete current formula/inversion voicing is
+  present use dim green; unavailable pads are off.
+- **Scale/Key overlay root selector:** the selected root pad uses bright warm
+  yellow, the other root pads 1-12 use dim blue, and pads 13-16 are off.
+- **Drum Select and Steps:** colours and precedence are unchanged from V1.
+
+### 8.2 Semantic palette table
+
+| Role | Palette entry | Raw MIDI | Where used |
+|---|---|---:|---|
+| Off/unavailable | `OFF` | 0 | Empty pads, out-of-range or unavailable pads, overlay pads 13-16, empty Drum Rack pads |
+| Normal in-scale / inactive available | `DIM_BLUE` | 44 | Melodic non-tonic in-scale pads; Drum other populated pads; overlay non-selected root pads |
+| Non-tonic clip presence, inactive | `DIM_GREEN` | 28 | Melodic Notes non-tonic clip-present pads; Melodic Chords non-tonic pads with complete current voicing present; Drum populated present pads |
+| Tonic/root present, inactive | `DIM_WARM_YELLOW` | 16 | Melodic Notes tonic pads present in clip; Melodic Chords degree-1 chord-root pads with complete current voicing present |
+| Active selection / Steps ON | `BRIGHT_GREEN` | 30 | Select active note/chord/drum pad; Steps active selection ON step |
+| Reserved | `BRIGHT_WHITE` | 70 | Defined in palette; not emitted |
+| Tonic/root inactive, not present | `BRIGHT_WARM_YELLOW` | 18 | Melodic Notes tonic pads not in clip; Melodic Chords degree-1 chord-root pads without complete current voicing in clip; Scale/Key overlay selected root |
+| Held step | `CYAN` | 38 | Steps held pad |
+| Playhead | `PLAYHEAD` | 22 | Steps current playing step |
+| Other/partial step notes | `DIM_BLUE_GREY` | 68 | Steps with notes not matching the active selection |
+
+Steps precedence stays: held cyan > playhead > active ON bright green >
+other-notes dim blue-grey > off. Drum precedence stays: active populated
+voice bright green > populated present dim green > populated dim blue >
+empty off (an active empty pad stays off).
 
 ## 9. Verification
 
 The controller seam tests in `tests/test_control_framework.py` cover the TYPE
 gesture, overlay entry/exit and held-audition release, overlay root mapping,
 colours, codes, same-root no-op, failure/retry, external refresh, overlay
-modality, and clip-note preservation. `tests/test_scale_selection.py` covers
+modality, and clip-note preservation. `tests/test_pad_colours.py` covers the
+final role-based colour palette, Melodic Notes tonic/root and presence
+precedence, short-scale degree cycles, Melodic Chords tonic chord-root roles
+and current formula/inversion voicing presence, and active-selection
+precedence; `tests/test_midi_output.py` covers the Indexed MIDI palette
+mapping. `tests/test_scale_selection.py` covers
 overlay scale entry codes, encoder cycling with wrap, S3/S4 bank switching
 and empty-bank skipping, Other sorting, unknown active-scale injection,
 scale write failure/retry, successful scale reset with retained chord
