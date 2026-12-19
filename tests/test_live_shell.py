@@ -30,6 +30,18 @@ class F1MainShellTests(unittest.TestCase):
         reset_fake_framework()
         import F1Bridge
         import F1Main
+        from F1Bridge import bridge as bridge_module
+
+        self.bridge_module = bridge_module
+        self._original_coremidi = bridge_module.HelperMidiOutput
+        # Shell tests use the legacy Control Surface output seam (fake c_instance).
+        bridge_module.HelperMidiOutput = None
+        self.addCleanup(
+            setattr,
+            bridge_module,
+            "HelperMidiOutput",
+            self._original_coremidi,
+        )
 
         self.create_main = F1Main.create_instance
         self.create_bridge = F1Bridge.create_instance

@@ -220,3 +220,14 @@ def install_fake_framework():
     sys.modules["_Framework.ControlSurface"] = control_surface_mod
     sys.modules["_Framework.ButtonElement"] = button_mod
     sys.modules["_Framework.InputControlElement"] = input_mod
+
+
+def disable_f1bridge_coremidi(testcase):
+    """Force shell tests onto the FakeCInstance fallback MIDI output."""
+    from F1Bridge import bridge as bridge_module
+
+    original = bridge_module.HelperMidiOutput
+    bridge_module.HelperMidiOutput = None
+    testcase.addCleanup(
+        setattr, bridge_module, "HelperMidiOutput", original
+    )

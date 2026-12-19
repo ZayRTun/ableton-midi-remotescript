@@ -10,9 +10,8 @@ V1 implements the Controller Editor **Page 1 (Sequencer)**:
   MIDI clip slot (1/16 steps, first bar / 16 steps);
 - automatic Drum Rack / melodic / no-op mode detection from the selected track;
 - Select and Steps pad modes, live audition through a small in-Live note
-  bridge (`F1Bridge`), the macOS IAC Driver buses, and the `F1Relay`
-  timestamp bridge helper (Live ignores timestamp-0 IAC packets from
-  Control Surface outputs);
+  bridge (`F1Bridge`) with a bundled macOS CoreMIDI child helper (Live
+  ignores timestamp-0 IAC packets from Control Surface outputs);
 - device parameter banks via the four knobs and faders, held-step editing of
   Velocity/Gate/Pitch/Nudge, native Live record/overdub with quantization
   cycle, transport, undo, and playhead/display feedback.
@@ -68,9 +67,9 @@ precedence stay unchanged from V1.
 ## Packages and tests
 
 - `F1Main/` — main Sequencer page Remote Script.
-- `F1Bridge/` — tiny note-bridge Remote Script (Output = `IAC Driver (Bus 1)`).
-- `F1Relay/` — macOS CoreMIDI timestamp relay helper (re-stamps `Bus 1`
-  output onto `from_python`; install with `bash F1Relay/install_macos.sh`).
+- `F1Bridge/` — tiny note-bridge Remote Script. Build its bundled CoreMIDI
+  helper with `bash F1Bridge/build_helper.sh`; it sends notes to IAC
+  `from_python` with valid timestamps (the compiled binary is local).
 - `spikes/` — reference-only verification spikes (do not install them; remove
   any copies from the Live User Library as described in the setup guide).
 - Run the pure-Python unit tests with:

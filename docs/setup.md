@@ -24,16 +24,16 @@ and the [manual checklist](manual-verification-checklist.md).
 | Ableton Live | Live 12 Lite on macOS (target: Live 12.1.11; earlier spike on 12.1.10). |
 | Hardware | Native Instruments Traktor Kontrol F1 (mk1), connected and recognised by macOS. |
 | NI software | Controller Editor installed (needed to inspect/assign the Page 1 template). |
-| macOS MIDI | `IAC Driver` enabled with two ports in Audio MIDI Setup: `Bus 1` (F1Bridge output) and `from_python` (relay destination). |
-| Scripts | The two Remote Script packages in this repo (`F1Main`, `F1Bridge`) plus the macOS helper `F1Relay` (source in the repo). |
+| macOS MIDI | `IAC Driver` enabled with one port named `from_python` in Audio MIDI Setup. |
+| Scripts | The two Remote Script packages in this repo (`F1Main`, `F1Bridge`); `F1Bridge` includes a compiled macOS CoreMIDI child helper. |
 
 Live 12 Lite limits relevant to V1: **8 tracks, 16 scenes, 2 return tracks**;
 **no Max for Live** and **no Extensions SDK**. V1 does not need either — it
 uses one main Remote Script plus one tiny bridge Remote Script. Live's Control
 Surface output sends MIDI with CoreMIDI timestamp 0; Live ignores timestamp-0
-IAC packets, so the `F1Relay` helper re-stamps the bridge output onto a second
-IAC port with valid host timestamps. Live embeds Python 3.11 and loads user
-Remote Scripts as plain `.py` packages from
+IAC packets, so `F1Bridge` launches a bundled macOS CoreMIDI child helper that
+sends notes directly to IAC `from_python` with valid host timestamps. Live
+embeds Python 3.11 and loads user Remote Scripts as plain `.py` packages from
 `~/Music/Ableton/User Library/Remote Scripts/<Name>/`. There is no hot reload.
 Live allows up to six simultaneous Control Surface rows; V1/V2 use two.
 
@@ -56,19 +56,19 @@ Copy the **folders themselves** (including all `.py` files, not just
 `create_instance(c_instance)`. The folder names become the Control Surface
 names in Live and must be exactly `F1Main` and `F1Bridge`.
 
-Then install and start the macOS timestamp relay from the repository root:
+Before copying `F1Bridge`, build its bundled CoreMIDI child helper on macOS:
 
 ```
-bash F1Relay/install_macos.sh
+bash F1Bridge/build_helper.sh
 ```
 
-This compiles `F1Relay/f1_midi_relay.swift`, installs the binary in
-`~/Library/Application Support/F1Relay/f1-midi-relay`, creates the user
-LaunchAgent `~/Library/LaunchAgents/com.zayrtun.f1-midi-relay.plist` so it
-starts at login, and logs to `~/Library/Logs/f1-midi-relay.log`. The defaults
-forward from an IAC endpoint containing `Bus 1` to one containing
-`from_python`. To use different port names, run with environment overrides,
-for example `F1_RELAY_SOURCE='Bus 1' F1_RELAY_DEST='from_python' bash F1Relay/install_macos.sh`.
+This compiles `F1Bridge/helper/f1bridge_midi_helper.swift` into
+`F1Bridge/f1bridge-midi-helper` using `swiftc` (Xcode Command Line Tools).
+Copy the whole `F1Bridge` folder including that binary into the User Library.
+`F1Bridge` starts the helper as a child process when Live loads the script and
+stops it when the script disconnects; there is no LaunchAgent or separate
+install step. The helper defaults to an IAC destination containing
+`from_python`.
 
 Restart Live after installing or changing any script file (Live has no hot
 reload), or toggle the Control Surface row off and on in Preferences after a
@@ -99,9 +99,9 @@ be left in the Control Surface rows:
    - `F1Bsp`
    - `KontrolF1`
 3. Keep only the final two package folders and rows: `F1Main` (Input and
-   Output = the F1 port) and `F1Bridge` (Input = None, Output = IAC Bus 1).
-   The `F1Relay` helper is a separate macOS LaunchAgent, not a Control Surface
-   row or User Library package.
+   Output = the F1 port) and `F1Bridge` (Input = None, Output = None).
+   `F1Bridge` launches its own bundled CoreMIDI child helper automatically; no
+   extra Control Surface row or LaunchAgent is needed.
 4. Restart Live or toggle the remaining rows so the old scripts are unloaded.
 
 The `spikes/F1SpikeMain` and `spikes/F1SpikeBridge` folders in this repository
@@ -112,25 +112,22 @@ the old `KontrolF1` folder.
 
 ## 4. macOS IAC Driver setup
 
-The setup uses two IAC buses: `F1Bridge` sends to `Bus 1`; `F1Relay` listens
-to `Bus 1` and forwards the messages with valid host timestamps to
-`from_python`; Live receives track input only from `from_python`.
+The setup needs one IAC bus named `from_python`:
 
 1. Open **Audio MIDI Setup** → **Window → Show MIDI Studio**.
 2. Double-click **IAC Driver**.
 3. Ensure **Device is online** is checked.
-4. Ensure port **Bus 1** exists and add a second port named **from_python**
-   if it is absent (click `+` and rename it). Both ports are ports of the
-   same IAC Driver device. Live shows them as `IAC Driver (Bus 1)` and
-   `IAC Driver (from_python)`.
+4. Ensure a port named **from_python** exists (click `+` to add one and
+   rename it if needed). Live shows it as `IAC Driver (from_python)`.
+   An existing `Bus 1` port is no longer needed for F1Bridge and may be
+   removed or left unused.
 5. Recheck after macOS reboots if the IAC device was offline.
 
-Without the two online ports or the running `F1Relay` helper, `F1Bridge`
-still loads and logs notes, but they have no valid path into Live's tracks.
-Live ignores incoming IAC packets with timestamp 0, which is what
-`F1Bridge`'s Control Surface output emits; `F1Relay` fixes that by
-re-sending them to the non-Control-Surface `from_python` bus with fresh
-host timestamps.
+Without the online `from_python` port, `F1Bridge` logs a helper init error
+and falls back to Control Surface output, but Live still ignores those
+timestamp-0 packets and tracks receive nothing. `F1Bridge` normally fixes this
+by using its bundled child helper to send to `from_python` with valid host
+timestamps.
 
 ## 5. Ableton Live MIDI preferences
 
@@ -144,7 +141,7 @@ bridge by scanning Live's control surfaces for the `is_f1_note_bridge` flag):
 | Row | Control Surface | Input | Output |
 |---|---|---|---|
 | 1 | `F1Main` | F1 input port — `Traktor Kontrol F1 - 1 Input` (Live may display `Traktor Kontrol F1 (Input)` depending on the Controller Editor device name) | F1 output port — `Traktor Kontrol F1 - 1 Output` (or `Traktor Kontrol F1 (Output)`) |
-| 2 | `F1Bridge` | `None` | `IAC Driver (Bus 1)` |
+| 2 | `F1Bridge` | `None` | `None` |
 
 `F1Main` reads the F1 CCs on its Input port and sends all pad/button/display
 feedback through its Output port. `F1Bridge` has no controls of its own; its
@@ -153,18 +150,14 @@ Live.
 
 ### MIDI ports
 
-- **Input `IAC Driver (Bus 1)` → Track OFF.** `F1Bridge` sends here, but Live
-  must not consume this bus: its timestamp-0 packets break/are ignored by
-  Live's IAC input. `F1Relay` listens to this bus from outside Live.
 - **Input `IAC Driver (from_python)` → enable `Track` only.** This is the
-  receiving bus for the timestamp-corrected relay output. Use it as the
-  track's MIDI source in section 6.
-- **Leave all output routing unchecked** for both IAC ports (Track, Sync,
-  Remote, Clock off): `F1Bridge` owns `Bus 1` as a Control Surface output and
-  `F1Relay` owns the `from_python` destination.
+  receiving bus for the F1Bridge helper's timestamp-corrected notes. Use it
+  as the track's MIDI source in section 6.
+- **Leave all output routing unchecked** for IAC (Track, Sync, Remote, Clock
+  off). `F1Bridge`'s helper owns the `from_python` destination directly.
 - **Do not enable `Track` (or other remotes) on the F1 input port.** Pads
-  stay control-surface CCs; all audible notes go through the relay, so
-  Steps-mode pad presses cannot leak sounds and there is no double routing.
+  stay control-surface CCs; all audible notes go through the bridge helper,
+  so Steps-mode pad presses cannot leak sounds and there is no double routing.
   The F1 port is used only through the `F1Main` Control Surface row.
 - Leave other MIDI ports' Remote checkboxes off unless you deliberately use
   them; Live's six-slot Control Surface limit is shared.
@@ -181,8 +174,8 @@ Drum Rack, etc. — Lite includes these) and set:
 - **Arm**: enabled (the `CAPTURE` control also arms the selected track)
 - Track volume/output audible.
 
-Do not select `IAC Driver (Bus 1)` as the track's MIDI From; that is the
-relay's raw input bus and Live must leave its input Track unchecked.
+The F1Bridge helper targets the IAC destination containing `from_python`;
+use the same bus for the track's MIDI From.
 
 Select both the track and a Session clip slot before playing the F1.
 
@@ -1056,7 +1049,7 @@ if the hardware/Live differs.
 | 7 | V2 Live scale catalog, banks, and scale-name write | Catalog read tries `Song.get_all_scales_ordered()` then `Live.Song.get_all_scales_ordered()`, normalizes name/interval pairs, keeps first duplicate, drops malformed entries, and falls back to the built-in catalog when missing/failing/empty. Chromatic is synthesized when absent; unknown active scales are injected into Other. `Song.scale_name` is written and read back through `LomLiveBackend.set_song_scale_name`. Overlay encoder cycles within the current bank with wrap, `S3`/`S4` cycle banks skipping empty banks and selecting the first scale; entry and changes show 1-based global scale index codes; failed writes report `SCALE_WRITE_FAILED_MESSAGE` and keep the overlay open. | On Live 12.1.11, confirm the catalog method name/available return shape, that the normalized bank ordering and index code table match the scales Live exposes, that overlay entry/encoder/S3/S4 write `Song.scale_name` and `Song.scale_intervals` follows, that successful changes reset the picker while retaining chord formula/inversion and leave clip notes unchanged, that same-scale selection is a no-op, and that external scale changes keep an open overlay synchronized. | If the LOM call spelling/return shape differs, adjust `LomLiveBackend._raw_scale_catalog` / normalization in `F1Main/backend.py` and `F1Main/scale.py`; if `Song.scale_name` write/readback differs, adjust `LomLiveBackend.set_song_scale_name`; update the code table and checklist if Live's catalog contents differ. |
 | 8 | V2 Harmonizer chord formulas with S1/S2 | Scale-bound formulas (1–8) for non-Chromatic scales and fixed-semitone Chromatic formulas (1–15) for 12-semitone scales; separate retained formula indices per family, shared inversion 0–2; S1 cycles with wrap and shows 1-based index; S2 cycles root/1st/2nd; S1 LED bright for seventh/extended formulas; 16 pads are consecutive scale-degree roots across octaves; formula/inversion drive active voicing, presence hints, bridge audition, and Steps matching, with MIDI 0–127 voicing validation, collision resolution, root fallback, and unavailable pads off. | On Live 12.1.11/F1, verify S1 display indices and wrap in both families, S1 LED bright/off exactly per the formula tables, S2 inversion numbers and auditions, retention across TYPE/track/clip/root/scale changes and reset on reload, presence hints requiring the complete current voicing, Steps add/remove matching the current formula/inversion, high-pad unavailability/selection fallback, and that formula/inversion changes leave existing clip pitches untouched. | If formula offsets/order or LED rows differ from `F1Main/scale.py`, update the tables and controller tests; if MIDI-bound voicing/fallback or active-selection fallback needs adjustment, update `Scale.chord_voicing_with_formula` or `SequencerController._refresh_active_chord_voicing` and the checklist. |
 | 9 | V2 final role-based Melodic pad colours | Precedence active selection > tonic/root > clip presence > normal in-scale > unavailable/off. Melodic Notes tonic degree-1 pads: bright warm yellow (`BRIGHT_WARM_YELLOW=18`) when not in clip, dim warm yellow (`DIM_WARM_YELLOW=16`) when present and inactive; non-tonic in-scale `DIM_BLUE=44`, non-tonic present `DIM_GREEN=28`. Melodic Chords tonic chord-root degree-1 pads bright/dim warm yellow by complete current tonic voicing presence; non-tonic pads `DIM_BLUE`/`DIM_GREEN` by complete current formula/inversion voicing presence; unavailable off. Overlay selected root `BRIGHT_WARM_YELLOW`, other roots `DIM_BLUE`, pads 13–16 off. Drum and Steps colours/precedence unchanged. | On Live 12.1.11/F1 hardware, verify every role visually in Melodic Notes and Chords across octaves (tonic pads 1 and 8 in the default window, warm yellow bright/dim), active selection always bright green over tonic and presence, non-tonic clip-present notes/chords dim green, partial chord voicings not dim green, tonic present-in-clip dim warm yellow, formula/inversion changes repainting tonic/presence hints, overlay root selector colours, and that Drum/Steps colours and precedence are unchanged. | If a semantic colour appears wrong, confirm `LED On = For MIDI In` and `Color Mode = Indexed`, then update `PAD_COLOUR_MIDI_VALUES` in `F1Main/feedback.py` and section 7.4; if tonic degree detection or precedence differs from the role table, update `SequencerController._melodic_pad_colour`, `_chord_pad_colour`, `_overlay_pad_colour`, or `_is_tonic_degree` and the controller tests. |
-| 10 | F1Relay timestamp bridge (macOS) | Live ignores IAC packets with CoreMIDI timestamp 0; `F1Bridge`'s Control Surface output emits timestamp 0. `F1Relay` listens to IAC `Bus 1` with CoreMIDI, forwards every packet with `mach_absolute_time()` timestamp to IAC `from_python`; Input Bus 1 Track is OFF and Input from_python Track is ON in Live. | On macOS Live 12, confirm `F1Relay` LaunchAgent is running, log shows forwarding, and Select pad audition reaches the armed track via `from_python`; test restart/login survival and that `F1Bridge note on/off` matches audible notes. | Reinstall with `bash F1Relay/install_macos.sh`; adjust endpoint names with `F1_RELAY_SOURCE` / `F1_RELAY_DEST`; update docs/setup.md and checklist. |
+| 10 | F1Bridge CoreMIDI child helper (macOS) | Live ignores IAC packets with CoreMIDI timestamp 0; `F1Bridge` launches its bundled `f1bridge-midi-helper` child process (built with `swiftc`) and writes 3-byte notes to its stdin. The helper sends to IAC destination `from_python` with `mach_absolute_time()` timestamps; Live Input `IAC Driver (from_python)` Track ON supplies track input. F1Bridge Control Surface Output is `None`. | On macOS Live 12, confirm `F1Bridge: helper output ready -> IAC Driver from_python` in Log.txt, Select pad audition reaches the armed track via `from_python`, helper exits when F1Bridge disconnects, and missing destination shows the fallback log without crashing. | Rebuild with `bash F1Bridge/build_helper.sh`; adjust `DEFAULT_IAC_DESTINATION` in `F1Bridge/bridge.py` and the helper argument/default in `F1Bridge/helper/f1bridge_midi_helper.swift` if port names change; update docs/setup.md and checklist. |
 
 ## 10. Troubleshooting
 
@@ -1078,10 +1071,10 @@ if the hardware/Live differs.
 |---|---|---|
 | `F1Main` / `F1Bridge` missing from Control Surface dropdown | Folder copied to wrong path, package structure wrong (no `__init__.py`), or Live not restarted. | Verify `~/Music/Ableton/User Library/Remote Scripts/F1Main/__init__.py` and `F1Bridge/__init__.py`; restart Live. Ensure you copied the folders, not their contents. |
 | Log has Python traceback after loading | Partial copy, old mixed files, or Python incompatibility. | Recopy all files of both packages from the repo, remove spikes/old scripts (`AAA_KF1_SEQ`, `F1Bsp`, `KontrolF1`), restart Live. Live 12 uses Python 3.11; the packages use standard Python 3 syntax. |
-| `F1Main: F1Bridge control surface not found; pad audition will be silent` | `F1Bridge` row absent/disabled/wrong Output, or bridge package missing/not loaded. | Add/enable row 2: `F1Bridge`, Input = None, Output = `IAC Driver (Bus 1)`; confirm `F1Bridge loaded` in Log.txt; toggle row off/on. Selection/display/step editing still work without the bridge. |
-| Nothing sounds in Select/record | Missing bridge, IAC ports offline/not both present, F1Relay not running, wrong input Track routing, target track not routed/armed/audible, or F1 bridge row output wrong. | Check in order: `F1Bridge loaded` and `F1Bridge note on/off` lines in Log.txt → `F1Relay` LaunchAgent running and `~/Library/Logs/f1-midi-relay.log` shows `forwarding 'Bus 1' -> 'from_python'` → Audio MIDI Setup IAC Driver online with both `Bus 1` and `from_python` → Live Inputs: `IAC Driver (Bus 1)` **Track OFF**, `IAC Driver (from_python)` **Track ON** → target track MIDI From `IAC Driver (from_python)` / All Channels, Monitor In, Armed, instrument loaded, volume up → F1Bridge Output = `IAC Driver (Bus 1)`. |
-| `F1Bridge note on/off` is logged, but the track receives nothing | Live ignores timestamp-0 IAC packets; if `F1Relay` is stopped, the raw `Bus 1` packets are ignored, or Input `from_python` Track is off/track MIDI From is wrong. | Confirm `launchctl print gui/$(id -u)/com.zayrtun.f1-midi-relay` shows running, and `~/Library/Logs/f1-midi-relay.log` shows forwarding on the expected port names. Reinstall with `bash F1Relay/install_macos.sh` if needed. Keep Input `IAC Driver (Bus 1)` Track OFF, Input `IAC Driver (from_python)` Track ON, and track MIDI From `IAC Driver (from_python)`/All Ins. Do not send track input directly from `Bus 1`. |
-| Notes emitted but no sound; or F1 pad presses produce no behaviour at all | IAC missing/routing vs Controller Editor channel/CC mismatch. | If Log.txt shows `F1Bridge note on`, the script is emitting; verify the F1Relay route above (`Bus 1` raw → `from_python` timestamp-corrected). If F1 actions don't change state or log, check F1 is in MIDI mode (SHIFT LED), Page 1 active, all controls on MIDI channel 13 (zero-based 12), and CCs match section 7.2; verify with an external MIDI monitor. `F1Main` only registers its mapped CCs. |
+| `F1Main: F1Bridge control surface not found; pad audition will be silent` | `F1Bridge` row absent/disabled, bridge package missing/not loaded, or helper missing. | Add/enable row 2: `F1Bridge`, Input = None, Output = None; confirm `F1Bridge loaded` in Log.txt; toggle row off/on. Selection/display/step editing still work without the bridge. |
+| Nothing sounds in Select/record | Missing bridge, IAC `from_python` offline, F1Bridge helper not built/found, wrong input Track routing, target track not routed/armed/audible. | Check in order: `F1Bridge loaded` and `F1Bridge note on/off` lines in Log.txt → log contains `F1Bridge: helper output ready -> IAC Driver from_python` (rebuild helper with `bash F1Bridge/build_helper.sh` if missing/failed) → Audio MIDI Setup IAC Driver online with port `from_python` → Live Input `IAC Driver (from_python)` Track ON → target track MIDI From `IAC Driver (from_python)` / All Channels, Monitor In, Armed, instrument loaded, volume up → F1Bridge Control Surface Input/Output both None. |
+| `F1Bridge note on/off` is logged, but the track receives nothing | F1Bridge helper failed/not running or wrong IAC destination, or Input `from_python` Track is off / track MIDI From is wrong. | Check Log.txt for `F1Bridge: helper init failed` or `helper output unavailable`; confirm `F1Bridge/f1bridge-midi-helper` exists and is executable, rebuild with `bash F1Bridge/build_helper.sh`, and confirm IAC port `from_python` exists. Keep Input `IAC Driver (from_python)` Track ON and track MIDI From `IAC Driver (from_python)`/All Ins. |
+| Notes emitted but no sound; or F1 pad presses produce no behaviour at all | Helper/IAC routing vs Controller Editor channel/CC mismatch. | If Log.txt shows `F1Bridge note on`, the script is emitting; verify the helper route above (`F1Bridge` → helper → IAC `from_python` with valid timestamp). If F1 actions don't change state or log, check F1 is in MIDI mode (SHIFT LED), Page 1 active, all controls on MIDI channel 13 (zero-based 12), and CCs match section 7.2; verify with an external MIDI monitor. `F1Main` only registers its mapped CCs. |
 | Wrong control triggers / controls swapped | Controller Editor template CC/channel mismatch or old template/page active. | Compare each control in section 7.2 with Controller Editor and MIDI monitor; remember Page 1 vs Page 2 and SHIFT. If you intentionally change CCs, update `F1Main/control_map.py` (and `F1Main/midi_translation.py`/tests as needed). |
 | Pad LEDs don't follow the script (fixed colours, all off, or wrong colour) | `LED On` not `For MIDI In`, or Color Mode not `Indexed`, or palette/dim bits mismatch on hardware. | Set pads `LED On = For MIDI In`, `Color Mode = Indexed`. Palette/dim values in section 7.4 are the verified Indexed mappings in `F1Main/feedback.py`; if a role looks wrong on hardware, confirm the LED/Color Mode settings, then measure and update `PAD_COLOUR_MIDI_VALUES`. Ensure the F1 input/output in the Control Surface row are the F1 ports (feedback is sent on the row's Output). |
 | Button LEDs wrong | Button `LED On` not `For MIDI In`, or button LED polarity/config differs. | Set `LED On = For MIDI In` on BROWSE, TYPE, CAPTURE, SYNC, S1. TYPE is off in Notes, bright in Chords, and dim in the Scale/Key overlay. S1 is bright when the active chord formula includes a seventh or extended harmony, off otherwise. Buttons without script LED state (S2/S3/S4/QUANT/REVERSE/SIZE/encoder push) receive OFF (0) from the script; leave their `LED On` unconfigured if you want fixed LEDs. |

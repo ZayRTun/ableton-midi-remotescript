@@ -10,12 +10,13 @@
 
 ## How to run
 
-1. Complete setup guide sections 2–7: install `F1Main`/`F1Bridge`, run
-   `F1Relay/install_macos.sh`, remove spikes and old scripts, enable IAC
-   Driver ports `Bus 1` and `from_python`, configure the two Control Surface
-   rows and MIDI ports (Input Bus 1 Track OFF, Input from_python Track ON),
-   prepare the target track from `IAC Driver (from_python)`, and set up the
-   Controller Editor Page 1 template (channel 13, pads Indexed, button LEDs).
+1. Complete setup guide sections 2–7: install `F1Main`/`F1Bridge` (build
+   `F1Bridge`'s helper with `bash F1Bridge/build_helper.sh`), remove spikes
+   and old scripts, enable IAC Driver port `from_python`, configure the two
+   Control Surface rows (`F1Main` F1 ports; `F1Bridge` Input/Output None) and
+   MIDI ports (Input from_python Track ON), prepare the target track from
+   `IAC Driver (from_python)`, and set up the Controller Editor Page 1
+   template (channel 13, pads Indexed, button LEDs).
 2. Put the F1 in **MIDI mode** (SHIFT + BROWSE; SHIFT LED lit). Keep
    Controller Editor closed (or ensure it leaves the F1 in MIDI mode) while
    testing.
@@ -45,15 +46,14 @@
 - [ ] **L1 — Load without errors**: Load `F1Main` and `F1Bridge`; select
   Track A. Expected: Log.txt contains `F1Main loaded` and `F1Bridge loaded`
   and **no Python traceback**; status bar briefly shows both loaded
-  messages; no old spike/2024 script rows or log entries. Also confirm the
-  `F1Relay` LaunchAgent is running and `~/Library/Logs/f1-midi-relay.log`
-  shows forwarding `Bus 1` → `from_python`.
+  messages; no old spike/2024 script rows or log entries. Also confirm
+  Log.txt contains `F1Bridge: helper output ready -> IAC Driver from_python`
+  and no `helper init failed` line.
 - [ ] **L2 — Only final rows/scripts active**: Control Surface rows contain
   only `F1Main` (Input/Output = F1 ports) and `F1Bridge` (Input = None,
-  Output = `IAC Driver (Bus 1)`), with Input `IAC Driver (Bus 1)` Track OFF
-  and Input `IAC Driver (from_python)` Track ON. Expected: no
-  `F1SpikeMain`, `F1SpikeBridge`, `AAA_KF1_SEQ`, `F1Bsp`, or `KontrolF1`
-  rows/folders in the User Library, and the F1Relay LaunchAgent is active.
+  Output = None), with Input `IAC Driver (from_python)` Track ON. Expected:
+  no `F1SpikeMain`, `F1SpikeBridge`, `AAA_KF1_SEQ`, `F1Bsp`, or `KontrolF1`
+  rows/folders in the User Library, and no extra relay LaunchAgent.
 - [ ] **L3 — Template channel 13 / CC map** (MIDI monitor, if available):
   With F1 in MIDI mode, press/touch each control and confirm status byte
   `0xBC` (channel 13) and CC numbers:
@@ -603,16 +603,14 @@
   sound and no `F1Bridge note on` lines; Steps toggles still create/remove
   notes with no audition; encoder push silent; CAPTURE toggles but records no
   notes. Re-enable `F1Bridge` row (and reload if needed): notes sound again.
-- [ ] **X4 — Missing relay / routing**: Keep `F1Bridge` loaded, but stop the
-  F1Relay LaunchAgent (`launchctl bootout gui/$(id -u)/com.zayrtun.f1-midi-relay`),
-  or disable Input `IAC Driver (from_python)` Track in Live Preferences, or
-  take `from_python` offline in Audio MIDI Setup. Expected: `F1Bridge`
-  still emits notes in Log.txt, but the target track receives nothing/no
-  sound; no script crash or false error. Restoring F1Relay (or reinstalling
-  with `bash F1Relay/install_macos.sh`) and Input from_python Track fixes
-  sound and recording. Never use `IAC Driver (Bus 1)` as track MIDI From or
-  enable its Input Track: timestamp-0 packets from F1Bridge are ignored by
-  Live and must go through F1Relay.
+- [ ] **X4 — Missing helper / routing**: Keep `F1Bridge` loaded, but stop or
+  rename `F1Bridge/f1bridge-midi-helper` (then reload F1Bridge), or disable
+  Input `IAC Driver (from_python)` Track in Live Preferences, or take
+  `from_python` offline in Audio MIDI Setup. Expected: log shows
+  `helper init failed` / `helper output unavailable` (or `F1Bridge` notes
+  emitted but target track receives nothing/no sound); no script crash.
+  Restoring the helper (`bash F1Bridge/build_helper.sh` and reload) and
+  Input from_python Track fixes sound and recording.
 - [ ] **X5 — Missing context device/invalid device state**: On Track A
   active pad with no chain/device, or Track B with no blue-hand device
   selected, move K1–K4/F1–F4 or press S3/S4. Expected: `NO_CONTEXT_DEVICE`

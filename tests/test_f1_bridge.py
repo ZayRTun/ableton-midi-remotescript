@@ -10,45 +10,130 @@ from tests.fakes.live import FakeSong
 install_fake_framework()
 
 
+class FakeHelperMidiOutput:
+    instances = []
+
+    def __init__(self, helper_path, destination_substring):
+        self.helper_path = helper_path
+        self.destination_substring = destination_substring
+        self.destination_name = "IAC Driver " + destination_substring
+        self.messages = []
+        FakeHelperMidiOutput.instances.append(self)
+
+    def send_message(self, message):
+        self.messages.append(tuple(message))
+
+
 class F1BridgeShellTests(unittest.TestCase):
     def setUp(self):
         reset_fake_framework()
+        FakeHelperMidiOutput.instances = []
         import F1Bridge
+        from F1Bridge import bridge as bridge_module
 
+        self.bridge_module = bridge_module
+        self.original_coremidi = bridge_module.HelperMidiOutput
         self.create_instance = F1Bridge.create_instance
         self.c_instance = FakeCInstance(FakeSong())
-        self.bridge = self.create_instance(self.c_instance)
+
+    def tearDown(self):
+        self.bridge_module.HelperMidiOutput = self.original_coremidi
 
     def test_bridge_marks_itself_for_discovery(self):
-        self.assertTrue(self.bridge.is_f1_note_bridge)
+        self.bridge_module.HelperMidiOutput = None
+        bridge = self.create_instance(self.c_instance)
+        self.assertTrue(bridge.is_f1_note_bridge)
 
-    def test_send_note_on_and_off_use_output_port(self):
-        self.bridge.send_note_on(60, velocity=100, channel=0)
-        self.bridge.send_note_off(60, channel=0)
+    def test_helper_output_is_used_when_available(self):
+        self.bridge_module.HelperMidiOutput = FakeHelperMidiOutput
+        bridge = self.create_instance(self.c_instance)
 
-        self.assertEqual(self.c_instance.sent_midi, [(0x90, 60, 100), (0x80, 60, 0)])
+        self.assertEqual(len(FakeHelperMidiOutput.instances), 1)
+        output = FakeHelperMidiOutput.instances[0]
+        self.assertEqual(output.destination_substring, "from_python")
 
-    def test_send_note_on_respects_channel_and_clamps_values(self):
-        self.bridge.send_note_on(200, velocity=200, channel=2)
-        self.bridge.send_note_on(-5, velocity=0, channel=1)
+        bridge.send_note_on(60, velocity=100, channel=0)
+        bridge.send_note_off(60, channel=0)
 
         self.assertEqual(
-            self.c_instance.sent_midi,
+            output.messages,
+            [(0x90, 60, 100), (0x80, 60, 0)],
+        )
+        self.assertEqual(self.c_instance.sent_midi, [])
+
+    def test_helper_output_respects_channel_and_clamps_values(self):
+        self.bridge_module.HelperMidiOutput = FakeHelperMidiOutput
+        bridge = self.create_instance(self.c_instance)
+        output = FakeHelperMidiOutput.instances[0]
+
+        bridge.send_note_on(200, velocity=200, channel=2)
+        bridge.send_note_on(-5, velocity=0, channel=1)
+
+        self.assertEqual(
+            output.messages,
             [(0x92, 127, 127), (0x91, 0, 1)],
         )
 
-    def test_send_note_schedules_fixed_duration_note_off(self):
-        self.bridge.send_note(62, velocity=90, channel=0, duration=0.25)
+    def test_helper_send_note_schedules_fixed_duration_note_off(self):
+        self.bridge_module.HelperMidiOutput = FakeHelperMidiOutput
+        bridge = self.create_instance(self.c_instance)
+        output = FakeHelperMidiOutput.instances[0]
+
+        bridge.send_note(62, velocity=90, channel=0, duration=0.25)
+
+        self.assertEqual(output.messages, [(0x90, 62, 90)])
+        self.assertEqual(len(bridge._tasks.tasks), 1)
+
+        bridge._tasks.run_all()
+
+        self.assertEqual(
+            output.messages,
+            [(0x90, 62, 90), (0x80, 62, 0)],
+        )
+        self.assertEqual(self.c_instance.sent_midi, [])
+
+    def test_falls_back_to_control_surface_output_when_coremidi_unavailable(self):
+        self.bridge_module.HelperMidiOutput = None
+        bridge = self.create_instance(self.c_instance)
+
+        bridge.send_note_on(60, velocity=100, channel=0)
+        bridge.send_note_off(60, channel=0)
+
+        self.assertEqual(
+            self.c_instance.sent_midi,
+            [(0x90, 60, 100), (0x80, 60, 0)],
+        )
+
+    def test_send_note_schedules_fixed_duration_note_off_on_fallback(self):
+        self.bridge_module.HelperMidiOutput = None
+        bridge = self.create_instance(self.c_instance)
+
+        bridge.send_note(62, velocity=90, channel=0, duration=0.25)
 
         self.assertEqual(self.c_instance.sent_midi, [(0x90, 62, 90)])
-        self.assertEqual(len(self.bridge._tasks.tasks), 1)
+        self.assertEqual(len(bridge._tasks.tasks), 1)
 
-        self.bridge._tasks.run_all()
+        bridge._tasks.run_all()
 
         self.assertEqual(
             self.c_instance.sent_midi,
             [(0x90, 62, 90), (0x80, 62, 0)],
         )
+
+    def test_coremidi_init_failure_logs_and_falls_back(self):
+        class FailingHelperMidiOutput:
+            def __init__(self, helper_path, destination_substring):
+                raise RuntimeError("no IAC destination")
+
+        self.bridge_module.HelperMidiOutput = FailingHelperMidiOutput
+        bridge = self.create_instance(self.c_instance)
+
+        self.assertIn(
+            "F1Bridge: helper init failed: no IAC destination",
+            self.c_instance.logs,
+        )
+        bridge.send_note_on(64, velocity=100, channel=0)
+        self.assertEqual(self.c_instance.sent_midi, [(0x90, 64, 100)])
 
 
 if __name__ == "__main__":

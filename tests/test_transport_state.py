@@ -36,6 +36,7 @@ from F1Main.events import (
 from F1Main.feedback import LedState, PadColour
 from F1Main.midi_translation import translate_cc
 from tests.fakes.framework import (
+    disable_f1bridge_coremidi,
     FakeCInstance,
     install_fake_framework,
     reset_fake_framework,
@@ -906,6 +907,7 @@ class TransportShellTests(unittest.TestCase):
         reset_fake_framework()
         import F1Bridge
         import F1Main
+        disable_f1bridge_coremidi(self)
 
         self.create_main = F1Main.create_instance
         self.create_bridge = F1Bridge.create_instance
