@@ -6,7 +6,7 @@ from F1Main.controller import (
     MISSING_BRIDGE_MESSAGE,
     STEP_EDIT_FAILED_MESSAGE,
 )
-from F1Main.events import ButtonPress, EncoderDelta, PadPress, PadRelease
+from F1Main.events import ButtonPress, ButtonRelease, EncoderDelta, PadPress, PadRelease
 from F1Main.feedback import PadColour
 from F1Main.midi_translation import translate_cc
 from tests.fakes.live import (
@@ -67,6 +67,7 @@ def setup_mode(mode):
 def prepare_picker(controller, chords):
     if chords:
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
 
 class SizeParameterCycleTests(unittest.TestCase):
@@ -86,6 +87,7 @@ class SizeParameterCycleTests(unittest.TestCase):
         song, track = melodic_song()
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         codes = []
         for _ in range(4):
@@ -272,6 +274,7 @@ class VelocityParameterTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         enter_steps(controller)
 
         controller.handle(PadPress(index=0))
@@ -490,6 +493,7 @@ class PitchParameterTests(unittest.TestCase):
                     song=song, bridge=bridge
                 )
                 controller.handle(ButtonPress(name="TYPE"))
+                controller.handle(ButtonRelease(name="TYPE"))
                 self.assertEqual(
                     controller.active_selection.notes, initial
                 )
@@ -518,6 +522,7 @@ class PitchParameterTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="S1"))
         controller.handle(ButtonPress(name="S2"))
         self.assertEqual(controller.active_selection.notes, (64, 67, 71, 72))

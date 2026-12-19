@@ -655,6 +655,55 @@ class FakeLomBackendTests(unittest.TestCase):
         song.view.selected_track = None
         self.assertIsNone(backend.selected_device())
 
+    def test_backend_set_song_root_note_writes_and_reads_back(self):
+        song = FakeSong(root_note=0)
+        backend = FakeLomBackend(song)
+        calls = []
+        song.add_root_note_listener(lambda: calls.append(song.root_note))
+
+        self.assertTrue(backend.set_song_root_note(5))
+        self.assertEqual(song.root_note, 5)
+        self.assertEqual(calls, [5])
+
+    def test_backend_set_song_root_note_rejects_invalid_values(self):
+        song = FakeSong(root_note=3)
+        backend = FakeLomBackend(song)
+        calls = []
+        song.add_root_note_listener(lambda: calls.append(song.root_note))
+
+        for value in (-1, 12, 13, None, True, False, 2.5, "2", object()):
+            with self.subTest(value=value):
+                self.assertFalse(backend.set_song_root_note(value))
+        self.assertEqual(song.root_note, 3)
+        self.assertEqual(calls, [])
+
+    def test_backend_set_song_root_note_reports_setter_and_readback_failures(self):
+        class FailingRootSong(FakeSong):
+            @property
+            def root_note(self):
+                return self._root_note
+
+            @root_note.setter
+            def root_note(self, value):
+                raise RuntimeError("root write blocked")
+
+        class IgnoringRootSong(FakeSong):
+            @property
+            def root_note(self):
+                return self._root_note
+
+            @root_note.setter
+            def root_note(self, value):
+                pass
+
+        failing = FailingRootSong(root_note=4)
+        self.assertFalse(FakeLomBackend(failing).set_song_root_note(7))
+        self.assertEqual(failing.root_note, 4)
+
+        ignoring = IgnoringRootSong(root_note=4)
+        self.assertFalse(FakeLomBackend(ignoring).set_song_root_note(7))
+        self.assertEqual(ignoring.root_note, 4)
+
     def test_song_scale_listeners_fire_when_scale_changes(self):
         song = FakeSong()
         calls = []

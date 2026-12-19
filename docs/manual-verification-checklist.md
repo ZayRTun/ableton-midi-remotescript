@@ -1,4 +1,4 @@
-# Manual End-to-End Verification Checklist — Kontrol F1 Sequencer V1
+# Manual End-to-End Verification Checklist — Kontrol F1 Sequencer V1/V2
 
 > **Status: pending human execution on Ableton Live 12.1.11 with F1 hardware.**
 > This checklist cannot be executed in the development environment (no Live or
@@ -179,13 +179,14 @@
 
 ## 4. Select mode — Melodic Chords (Track B)
 
-- [ ] **C1 — TYPE toggles Notes ↔ Chords**: In Melodic Select, press TYPE.
-  Expected: TYPE LED lights; **all 16 pads** present diatonic chords in
-  scale-degree order across octaves (pads 1–7 = degrees I–vii in the first
-  octave, pads 8–14 = degrees 1–7 in the next octave, etc.; invalid
-  out-of-range chords off); default degree-1 triad bright green; others dim
-  blue; display unchanged until a pad press. Press TYPE again: TYPE LED off
-  and Notes picker returns.
+- [ ] **C1 — TYPE tap toggles Notes ↔ Chords**: In Melodic Select, tap TYPE
+  (press and release before 0.5 s). Expected: TYPE LED lights; **all 16
+  pads** present diatonic chords in scale-degree order across octaves
+  (pads 1–7 = degrees I–vii in the first octave, pads 8–14 = degrees 1–7 in
+  the next octave, etc.; invalid out-of-range chords off); default
+  degree-1 triad bright green; others dim blue; display unchanged until a
+  pad press. Tap TYPE again: TYPE LED off and Notes picker returns. Holding
+  TYPE for 0.5 s instead opens the Scale/Key overlay (V1–V10 below).
 - [ ] **C2 — Chord audition (held together)**: In Chords, press and hold a
   chord pad. Expected: all chord tones sound together (Log.txt shows a
   Note On for every chord tone, velocity 100, channel 0), hold until
@@ -222,11 +223,11 @@
   chord-degree cycle across octaves (out-of-range pads off), wrapped
   triads/sevenths have distinct ascending pitches, inversions remain MIDI
   0–127 safe and distinct, and no crash.
-- [ ] **C9 — TYPE no-op outside Melodic Select**: Press TYPE on a Drum Rack
-  track and in Steps mode. Expected: picker mode does not change, status/log
-  reports `F1Main: TYPE requires Melodic Select mode`; TYPE LED reflects the
-  retained Melodic picker state (off in Drum; retained state in Steps while
-  picker is Chords).
+- [ ] **C9 — TYPE no-op outside Melodic Select**: Tap and hold TYPE on a
+  Drum Rack track and in Steps mode. Expected: picker mode does not change,
+  no overlay opens, status/log reports `F1Main: TYPE requires Melodic Select
+  mode`; TYPE LED reflects the retained Melodic picker state (off in Drum;
+  retained state in Steps while picker is Chords).
 
 ## 5. Steps mode (Drum, Melodic Notes, Chords)
 
@@ -546,10 +547,11 @@
   dot; no letters; bank numbers intended `01`–`NN` (script sends 1–NN);
   display CC 43 output works. Record any mismatch (setup guide §9 item 1/5).
 - [ ] **F6 — Button LEDs**: Confirm BROWSE bright in Steps/off in Select;
-  TYPE bright in Chords/off in Notes (retained on entering Steps); S1 bright
-  with 7th/off; CAPTURE bright while recording/off; SYNC bright while
-  playing/off, following external transport. S2/S3/S4/QUANT/REVERSE/SIZE/
-  encoder push LEDs are sent OFF (0) when configured For MIDI In.
+  TYPE off in Notes, bright in Chords, dim in the Scale/Key overlay
+  (retained on entering Steps); S1 bright with 7th/off; CAPTURE bright while
+  recording/off; SYNC bright while playing/off, following external
+  transport. S2/S3/S4/QUANT/REVERSE/SIZE/encoder push LEDs are sent OFF (0)
+  when configured For MIDI In.
 - [ ] **F7 — Pad palette/colour mapping (pending hardware confirmation)**:
   Confirm `Color Mode = Indexed`, `LED On = For MIDI In`, then observe every
   semantic state: active bright green, presence dim green, other valid dim
@@ -589,9 +591,9 @@
   active pad with no chain/device, or Track B with no blue-hand device
   selected, move K1–K4/F1–F4 or press S3/S4. Expected: `NO_CONTEXT_DEVICE`
   / `NO_BANK_MESSAGE` status/log; no parameter writes; no crash.
-- [ ] **X6 — TYPE/S1/S2/CAPTURE misuse**: Press TYPE in Drum/Steps, S1/S2
-  outside Melodic Chords Select, CAPTURE in Steps. Expected: respective
-  status/log messages (`TYPE_UNAVAILABLE_MESSAGE`,
+- [ ] **X6 — TYPE/S1/S2/CAPTURE misuse**: Tap or hold TYPE in Drum/Steps,
+  S1/S2 outside Melodic Chords Select, CAPTURE in Steps. Expected:
+  respective status/log messages (`TYPE_UNAVAILABLE_MESSAGE`,
   `MODIFIER_UNAVAILABLE_MESSAGE`, `RECORD_STEPS_MODE_MESSAGE`); no state
   changes/unintended edits; no crash.
 - [ ] **X7 — Empty/no active selection**: Empty Drum Rack (16 slots, no
@@ -614,7 +616,66 @@
   record it (slot changes may then need a scene/track refresh or a follow-up
   refresh trigger per setup guide section 9 item 5).
 
-## 13. Pending hardware/LOM confirmation record
+## 13. V2 control framework and Scale/Key overlay (Track B)
+
+These checks exercise the ticket #16 overlay and control ownership. Scale
+banks/catalog cycling and chord formulas are added by later tickets.
+
+- [ ] **V1 — TYPE tap/hold gesture**: On Track B in Melodic Select, press
+  TYPE briefly (<0.5 s) and release. Expected: the picker toggles only on
+  release (press alone does not toggle); TYPE LED follows Notes off / Chords
+  bright. Press and hold TYPE for at least 0.5 s. Expected: the Scale/Key
+  overlay opens once while held, TYPE LED becomes dim, and releasing after
+  the hold keeps the overlay open without toggling again.
+- [ ] **V2 — Overlay held-audition release**: Hold a valid note or chord pad
+  so it auditions through `F1Bridge`, keep it held, and hold TYPE for 0.5 s
+  to enter the overlay. Expected: all held notes receive Note Off, no note
+  stays stuck, and releasing the pad does not send a second Note Off.
+- [ ] **V3 — Overlay root pads, codes, and colours**: In the overlay press
+  pads 1–12 in Select order. Expected: pad 1 writes C (root code `1`), pad 2
+  C#/Db (`2`), through pad 12 B (`12`); display flashes the root code
+  transiently; selected root pad is bright warm yellow, all other root pads
+  are dim blue; pads 13–16 are off and pressing them changes nothing.
+- [ ] **V4 — Overlay same-root no-op**: With an active root already set,
+  press its overlay pad again. Expected: the root code flashes, Live is not
+  rewritten, the picker/active selection is not reset, and the overlay stays
+  open.
+- [ ] **V5 — Overlay root write resets picker without editing clip notes**:
+  Put notes in the selected MIDI clip, move the active selection away from
+  degree 1 (and in Chords set S1/S2 voicing if desired), enter the overlay,
+  and press a different root pad. Expected: Live's `Song.root_note` updates;
+  the overlay stays open; Melodic Notes resets to the octave-3 new root and
+  Chords resets to the degree-1 chord with retained seventh/inversion; pad
+  colours and presence hints update; every existing clip note keeps its
+  exact pitch/start/duration.
+- [ ] **V6 — Overlay root write failure (if reproducible)**: Block or fail
+  `Song.root_note` writes (or simulate in a test environment) and press a
+  different root pad. Expected: status/log
+  `F1Main: failed to set song root note`; Live and F1 root/selection state
+  stay unchanged; overlay stays open for retry; no clip notes change.
+- [ ] **V7 — Overlay modality: blocked controls**: With the overlay open,
+  press BROWSE, SIZE, S1, S2, and encoder push, and press pads 13–16.
+  Expected: each blocked button reports
+  `F1Main: Scale/Key overlay is active; tap TYPE to exit`, changes no
+  page/step/parameter/selection/voicing state, and opens no clip edits; pads
+  13–16 are inert.
+- [ ] **V8 — Overlay live controls and placeholders**: With the overlay open,
+  use SYNC, CAPTURE, QUANT, REVERSE, knobs K1–K4, and faders F1–F4.
+  Expected: all remain live and the overlay stays open. Turn the encoder and
+  press S3/S4. Expected: safe no-ops until the scale-bank ticket (no
+  selection scroll, no device bank change, no display change, no note).
+- [ ] **V9 — Overlay TYPE exit restores state**: Move the picker selection
+  away from degree 1, enter the overlay without changing root, then tap
+  TYPE briefly. Expected: overlay closes, previous Notes/Chords picker and
+  active selection return, TYPE LED returns to Notes off / Chords bright.
+  Holding TYPE in the overlay does nothing.
+- [ ] **V10 — External root change while overlay open**: With the overlay
+  open, change Live's global root note externally (or via a test harness)
+  and trigger refresh. Expected: the overlay stays open, the new root pad is
+  bright warm yellow, other root pads dim blue, and the picker resets to
+  degree 1 at the new root.
+
+## 14. Pending hardware/LOM confirmation record
 
 Record findings from the Live 12.1.11 run here and adjust code/docs per
 setup guide §9:
@@ -628,6 +689,8 @@ setup guide §9:
 | Existing-clip CAPTURE overdub behavior | | |
 | `RecordingQuantization` enum member names / set-restore | | |
 | `highlighted_clip_slot` observer availability / slot-change refresh | | |
+| V2 TYPE hold timing (~0.5 s) and button-release CC forwarding | | |
+| V2 overlay root pad map/colours/codes and `Song.root_note` write/readback | | |
 | All other checklist failures | | |
 
 Checklist status: **NOT YET RUN on Live 12.1.11 with F1 hardware** (pending

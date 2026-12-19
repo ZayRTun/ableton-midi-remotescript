@@ -28,6 +28,7 @@ from .device_controls import (
 from .display import DISPLAY_TRANSIENT_SECONDS, DisplayState
 from .events import (
     ButtonPress,
+    ButtonRelease,
     EncoderDelta,
     FaderValue,
     KnobValue,
@@ -89,6 +90,16 @@ NO_DRUM_VOICES_MESSAGE = "F1Main: Drum Rack has no populated pads"
 EMPTY_DRUM_PAD_MESSAGE = "F1Main: drum pad is empty"
 NO_ACTIVE_SELECTION_MESSAGE = "F1Main: no active selection"
 TYPE_UNAVAILABLE_MESSAGE = "F1Main: TYPE requires Melodic Select mode"
+OVERLAY_ACTIVE_MESSAGE = (
+    "F1Main: Scale/Key overlay is active; tap TYPE to exit"
+)
+ROOT_WRITE_FAILED_MESSAGE = "F1Main: failed to set song root note"
+TYPE_HOLD_SECONDS = 0.5
+OVERLAY_ROOT_PAD_COUNT = 12
+OVERLAY_BLOCKED_BUTTONS = frozenset(
+    ("BROWSE", "SIZE", "S1", "S2", "ENCODER_PUSH")
+)
+OVERLAY_PLACEHOLDER_BUTTONS = frozenset(("S3", "S4"))
 MODIFIER_UNAVAILABLE_MESSAGE = (
     "F1Main: S1/S2 require Melodic Chords Select mode"
 )
@@ -121,6 +132,11 @@ class MelodicPickerMode(Enum):
     CHORDS = "chords"
 
 
+class OverlayMode(Enum):
+    NONE = "none"
+    SCALE_KEY = "scale_key"
+
+
 class SequencerController:
     def __init__(
         self, backend, bridge=None, surface=None, log_message=None, clock=None
@@ -130,12 +146,16 @@ class SequencerController:
         self._surface = surface if surface is not None else NullSurfaceOutput()
         self._log_message = log_message if log_message is not None else (lambda message: None)
         clock = clock if clock is not None else time.monotonic
+        self._clock = clock
         self._display = DisplayState(self._surface, clock)
         self._recording_session = RecordingSession(backend)
         self._device_controls = DeviceControls(backend)
         self._track_mode = TrackMode.NONE
         self._pad_mode = PadMode.SELECT
         self._picker_mode = MelodicPickerMode.NOTES
+        self._overlay_mode = OverlayMode.NONE
+        self._type_pressed_at = None
+        self._type_hold_triggered = False
         self._chord_sevenths = False
         self._chord_inversion = 0
         self._drum_pad_by_note = {}
@@ -185,6 +205,10 @@ class SequencerController:
     @property
     def picker_mode(self) -> MelodicPickerMode:
         return self._picker_mode
+
+    @property
+    def overlay_mode(self) -> OverlayMode:
+        return self._overlay_mode
 
     @property
     def active_selection(self):
@@ -254,13 +278,15 @@ class SequencerController:
 
     def handle(self, event) -> None:
         if isinstance(event, PadPress):
-            self._on_pad_press(event.index)
+            self._dispatch_pad_press(event.index)
         elif isinstance(event, PadRelease):
-            self._on_pad_release(event.index)
+            self._dispatch_pad_release(event.index)
         elif isinstance(event, ButtonPress):
-            self._on_button_press(event.name)
+            self._dispatch_button_press(event.name)
+        elif isinstance(event, ButtonRelease):
+            self._dispatch_button_release(event.name)
         elif isinstance(event, EncoderDelta):
-            self._on_encoder_turn(event.delta)
+            self._dispatch_encoder_turn(event.delta)
         elif isinstance(event, KnobValue):
             self._on_knob_value(event.index, event.value)
         elif isinstance(event, FaderValue):
@@ -270,6 +296,7 @@ class SequencerController:
 
     def tick(self) -> None:
         """Refresh playback feedback and display expiry without resetting selection."""
+        self._update_type_hold()
         observed_mode = safe_call(self._backend.selected_track_mode)
         if (
             isinstance(observed_mode, TrackMode)
@@ -299,6 +326,11 @@ class SequencerController:
         self._removed_step_target = None
         self._track_mode = self._current_track_mode()
         mode_changed = self._track_mode is not mode_before
+        if (
+            self._overlay_mode is OverlayMode.SCALE_KEY
+            and self._track_mode is not TrackMode.MELODIC
+        ):
+            self._overlay_mode = OverlayMode.NONE
         if (
             self._track_mode is TrackMode.DRUM
             and self._armed_step_parameter is StepParameter.PITCH
@@ -528,6 +560,8 @@ class SequencerController:
         return None
 
     def _pad_colour_for(self, index: int) -> PadColour:
+        if self._overlay_mode is OverlayMode.SCALE_KEY:
+            return self._overlay_pad_colour(index)
         if self._track_mode is TrackMode.MELODIC:
             if self._picker_mode is MelodicPickerMode.CHORDS:
                 return self._chord_pad_colour(index)
@@ -546,6 +580,22 @@ class SequencerController:
                 return PadColour.DIM_GREEN
             return PadColour.DIM_BLUE
         return PadColour.OFF
+
+    def _overlay_pad_colour(self, index: int) -> PadColour:
+        if not 0 <= index < OVERLAY_ROOT_PAD_COUNT:
+            return PadColour.OFF
+        if index == self._current_root_pitch_class():
+            return PadColour.BRIGHT_YELLOW
+        return PadColour.DIM_BLUE
+
+    def _current_root_pitch_class(self) -> int:
+        if self._scale is not None:
+            return self._scale.root_note
+        raw = safe_call(self._backend.song_root_note, default=0)
+        try:
+            return int(raw) % 12
+        except (TypeError, ValueError):
+            return 0
 
     def _melodic_pad_colour(self, index: int) -> PadColour:
         note = self._melodic_note_at(index)
@@ -684,12 +734,126 @@ class SequencerController:
         self._refresh_sync_led()
 
     def _type_led_state(self) -> LedState:
+        if self._overlay_mode is OverlayMode.SCALE_KEY:
+            return LedState.DIM
         if (
             self._track_mode is TrackMode.MELODIC
             and self._picker_mode is MelodicPickerMode.CHORDS
         ):
             return LedState.BRIGHT
         return LedState.OFF
+
+    def _dispatch_pad_press(self, index: int) -> None:
+        if self._overlay_mode is OverlayMode.SCALE_KEY:
+            self._on_overlay_pad_press(index)
+            return
+        self._on_pad_press(index)
+
+    def _dispatch_pad_release(self, index: int) -> None:
+        if self._overlay_mode is OverlayMode.SCALE_KEY:
+            return
+        self._on_pad_release(index)
+
+    def _dispatch_button_press(self, name: str) -> None:
+        if name == "TYPE":
+            self._on_type_press()
+            return
+        if self._overlay_mode is OverlayMode.SCALE_KEY:
+            self._on_overlay_button_press(name)
+            return
+        self._on_button_press(name)
+
+    def _dispatch_button_release(self, name: str) -> None:
+        if name == "TYPE":
+            self._on_type_release()
+
+    def _dispatch_encoder_turn(self, delta: int) -> None:
+        if self._overlay_mode is OverlayMode.SCALE_KEY:
+            return
+        self._on_encoder_turn(delta)
+
+    def _in_melodic_select(self) -> bool:
+        return (
+            self._track_mode is TrackMode.MELODIC
+            and self._pad_mode is PadMode.SELECT
+        )
+
+    def _now(self) -> float:
+        return safe_float(self._clock, default=0.0)
+
+    def _on_type_press(self) -> None:
+        if self._type_pressed_at is not None:
+            return
+        if self._overlay_mode is OverlayMode.SCALE_KEY or self._in_melodic_select():
+            self._type_pressed_at = self._now()
+            self._type_hold_triggered = False
+            return
+        self._report_status(TYPE_UNAVAILABLE_MESSAGE)
+
+    def _on_type_release(self) -> None:
+        if self._type_pressed_at is None:
+            return
+        self._update_type_hold()
+        was_pressed = self._type_pressed_at is not None
+        hold_triggered = self._type_hold_triggered
+        self._type_pressed_at = None
+        self._type_hold_triggered = False
+        if not was_pressed or hold_triggered:
+            return
+        if self._overlay_mode is OverlayMode.SCALE_KEY:
+            self._exit_overlay()
+        elif self._in_melodic_select():
+            self._toggle_picker_mode()
+        else:
+            self._report_status(TYPE_UNAVAILABLE_MESSAGE)
+
+    def _update_type_hold(self) -> None:
+        if self._type_pressed_at is None or self._type_hold_triggered:
+            return
+        if self._now() < self._type_pressed_at + TYPE_HOLD_SECONDS:
+            return
+        self._type_hold_triggered = True
+        if self._overlay_mode is OverlayMode.SCALE_KEY:
+            return
+        if self._in_melodic_select():
+            self._enter_overlay()
+        else:
+            self._report_status(TYPE_UNAVAILABLE_MESSAGE)
+
+    def _enter_overlay(self) -> None:
+        if self._overlay_mode is OverlayMode.SCALE_KEY or not self._in_melodic_select():
+            return
+        self.release_all()
+        self._overlay_mode = OverlayMode.SCALE_KEY
+        self._render_pads()
+        self._render_button_leds()
+
+    def _exit_overlay(self) -> None:
+        if self._overlay_mode is not OverlayMode.SCALE_KEY:
+            return
+        self._overlay_mode = OverlayMode.NONE
+        self._render_pads()
+        self._render_button_leds()
+
+    def _on_overlay_pad_press(self, index: int) -> None:
+        if not 0 <= index < OVERLAY_ROOT_PAD_COUNT:
+            return
+        if index == self._current_root_pitch_class():
+            self._show_display(index + 1)
+            return
+        if not safe_bool(self._backend.set_song_root_note, index):
+            self._report_status(ROOT_WRITE_FAILED_MESSAGE)
+            return
+        self._refresh_state()
+        self._show_display(index + 1)
+
+    def _on_overlay_button_press(self, name: str) -> None:
+        if name in OVERLAY_PLACEHOLDER_BUTTONS:
+            return
+        if name in OVERLAY_BLOCKED_BUTTONS:
+            self._report_status(OVERLAY_ACTIVE_MESSAGE)
+            return
+        self._on_button_press(name)
 
     def _on_pad_press(self, index: int) -> None:
         if not 0 <= index < PAD_COUNT:
@@ -754,8 +918,6 @@ class SequencerController:
             self._toggle_recording()
         elif name == "QUANT":
             self._cycle_record_quantization()
-        elif name == "TYPE":
-            self._toggle_picker_mode()
         elif name == "S3":
             self._change_bank(-1)
         elif name == "S4":

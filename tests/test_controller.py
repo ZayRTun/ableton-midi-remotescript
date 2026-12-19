@@ -17,6 +17,7 @@ from F1Main.controller import (
 )
 from F1Main.events import (
     ButtonPress,
+    ButtonRelease,
     EncoderDelta,
     FaderValue,
     KnobValue,
@@ -1423,6 +1424,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.notes, (60,))
 
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
         self.assertEqual(controller.button_led("TYPE"), LedState.BRIGHT)
@@ -1438,6 +1440,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(15), PadColour.DIM_BLUE)
 
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         self.assertEqual(controller.picker_mode, MelodicPickerMode.NOTES)
         self.assertEqual(controller.button_led("TYPE"), LedState.OFF)
@@ -1454,6 +1457,7 @@ class ChordsPickerTests(unittest.TestCase):
         controller, surface, logs, backend = build_controller(song=song)
 
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         self.assertEqual(controller.picker_mode, MelodicPickerMode.NOTES)
         self.assertEqual(controller.button_led("TYPE"), LedState.OFF)
@@ -1464,10 +1468,12 @@ class ChordsPickerTests(unittest.TestCase):
         song, track = melodic_song(root_note=0)
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
         self.assertEqual(controller.pad_mode, PadMode.STEPS)
 
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         self.assertEqual(controller.pad_mode, PadMode.STEPS)
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
@@ -1481,6 +1487,7 @@ class ChordsPickerTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         expected_triads = [
             (60, 64, 67), (62, 65, 69), (64, 67, 71), (65, 69, 72),
@@ -1530,6 +1537,7 @@ class ChordsPickerTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         self.assertEqual(controller.active_selection.notes, (62, 66, 69))
         controller.handle(PadPress(index=1))
@@ -1565,6 +1573,7 @@ class ChordsPickerTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         expected_pentatonic = [
             (60, 64, 69), (62, 67, 72), (64, 69, 74), (67, 72, 76),
@@ -1590,6 +1599,7 @@ class ChordsPickerTests(unittest.TestCase):
             song=three_note_song, bridge=bridge
         )
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         expected_three = [
             (60, 67, 76), (64, 72, 79), (67, 76, 84),
             (72, 79, 88), (76, 84, 91), (79, 88, 96),
@@ -1623,6 +1633,7 @@ class ChordsPickerTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         controller.handle(PadPress(index=3))
 
@@ -1656,6 +1667,7 @@ class ChordsPickerTests(unittest.TestCase):
             song=song, bridge=None
         )
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         controller.handle(PadPress(index=5))
         controller.handle(PadRelease(index=5))
@@ -1688,6 +1700,7 @@ class ChordsPickerTests(unittest.TestCase):
         )
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         # Active degree 1 overrides its own presence hint.
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
@@ -1713,6 +1726,7 @@ class ChordsPickerTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(PadPress(index=1))  # degree 2 triad: 62, 65, 69
         controller.handle(PadRelease(index=1))
         controller.handle(ButtonPress(name="BROWSE"))
@@ -1749,6 +1763,7 @@ class ChordsPickerTests(unittest.TestCase):
         )
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         # Degree 2 is present anywhere in the clip, matching clip-wide hints.
         self.assertEqual(controller.pad_colour(1), PadColour.DIM_GREEN)
@@ -1759,6 +1774,7 @@ class ChordsPickerTests(unittest.TestCase):
         song, track = melodic_song(root_note=0)
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         self.assertEqual(controller.active_selection.notes, (60, 64, 67))
         controller.handle(EncoderDelta(delta=1))
@@ -1797,6 +1813,7 @@ class ChordsPickerTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
 
         controller.handle(PadPress(index=1))  # step 2 at beat 0.25
@@ -1845,6 +1862,7 @@ class ChordsPickerTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
 
         controller.handle(PadPress(index=0))  # step 1 chord ON
@@ -1880,6 +1898,7 @@ class ChordsPickerTests(unittest.TestCase):
         )
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
 
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
@@ -1908,6 +1927,7 @@ class ChordsPickerTests(unittest.TestCase):
         )
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
 
         controller.handle(PadPress(index=0))
@@ -2008,6 +2028,7 @@ class EncoderNavigationTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
 
         self.assertEqual(controller.active_selection.notes, (60, 64, 67))
@@ -2040,6 +2061,7 @@ class EncoderNavigationTests(unittest.TestCase):
         )
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
 
         self.assertEqual(controller.active_selection.notes, (60, 64, 69))
@@ -2130,6 +2152,7 @@ class EncoderNavigationTests(unittest.TestCase):
                 )
                 if picker_mode == "chords":
                     controller.handle(ButtonPress(name="TYPE"))
+                    controller.handle(ButtonRelease(name="TYPE"))
                 controller.handle(ButtonPress(name="BROWSE"))
                 initial_notes = controller.active_selection.notes
 
@@ -2246,6 +2269,7 @@ class EncoderPushAuditionTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         controller.handle(ButtonPress(name="ENCODER_PUSH"))
         self.assertEqual(

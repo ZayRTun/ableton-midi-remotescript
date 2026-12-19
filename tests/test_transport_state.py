@@ -25,6 +25,7 @@ from F1Main.controller import (
 )
 from F1Main.events import (
     ButtonPress,
+    ButtonRelease,
     EncoderDelta,
     FaderValue,
     KnobValue,
@@ -268,6 +269,7 @@ class UndoGroupingTests(unittest.TestCase):
         seed_notes(track, 0, [])
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
         song.clear_undo_log()
 
@@ -325,6 +327,7 @@ class UndoGroupingTests(unittest.TestCase):
         song, track, device = melodic_device_song()
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(PadPress(index=0))
         controller.handle(ButtonPress(name="SIZE"))
@@ -623,6 +626,7 @@ class StateResetTests(unittest.TestCase):
         song.select_track(first_track)
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(PadPress(index=2))
         self.assertEqual(controller.active_selection.pad_index, 2)
         controller.handle(PadRelease(index=2))
@@ -736,6 +740,7 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         display_before = controller.display_value
 
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
 
         self.assertEqual(controller.picker_mode, MelodicPickerMode.NOTES)
         self.assertEqual(controller.display_value, display_before)
@@ -748,6 +753,7 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         self.assertEqual(controller.picker_mode, MelodicPickerMode.NOTES)
         self.assertIn(TYPE_UNAVAILABLE_MESSAGE, logs)
         self.assertIn(TYPE_UNAVAILABLE_MESSAGE, surface.status_messages)
@@ -765,6 +771,7 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         song, track, device = melodic_device_song()
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
         displays_before = list(surface.displays)
         controller.handle(ButtonPress(name="S1"))
