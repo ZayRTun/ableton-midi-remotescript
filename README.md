@@ -24,8 +24,13 @@ and unknown active-scale injection), three scale banks (Main,
 Pentatonic/Blues/Symmetric, Other) with 1-based global scale index codes,
 overlay encoder scale cycling with wrap-around, S3/S4 bank switching,
 and safe Live scale-name writes with failure/retry and external-change
-synchronization. Later V2 stages add chord formulas and final pad colour
-roles.
+synchronization. V2 stage 3 adds the Harmonizer chord formula selector:
+scale-bound formulas (Triad, Seventh, Ninth, Sus4, Fifth, Third, 1-4-7,
+Octave) and Chromatic fixed-semitone formulas (Major through Trichord), with
+S1 formula cycling/display/LED, S2 shared inversion, retained formula family
+indices, MIDI-safe 16-pad voicing/inversion fallback, and formula-aware
+audition, presence hints, and Steps add/remove matching. Final role-based
+pad colours (warm-yellow tonic pads) remain a later V2 stage.
 
 ## Documentation
 
@@ -38,8 +43,9 @@ roles.
 - [V1 Sequencer page specification](docs/specs/kontrol-f1-sequencer-v1.md)
 - [Control framework and quick reference](docs/control-framework.md) —
   control ownership matrix, TYPE tap/hold rules, Scale/Key overlay, scale
-  catalog/bank ordering and numeric scale index codes, blocked controls,
-  and numeric display code tables.
+  catalog/bank ordering and numeric scale index codes, chord formula tables
+  and indices, blocked controls, pad colour roles, and numeric display code
+  tables.
 - [Ableton 12 Lite + F1/X1 feasibility research](docs/research/ableton12-lite-ni-kontrol-feasibility.md)
 
 ## Packages and tests

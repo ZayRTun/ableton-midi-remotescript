@@ -10,9 +10,12 @@ blocked-control feedback, and numeric display codes. It applies to the
 > overlay with root-note selection, overlay colours, overlay modality, and
 > safe root-note writes. Ticket #17 adds the defensive Live scale catalog,
 > three scale banks, overlay encoder scale cycling, S3/S4 bank switching,
-> and safe scale-name writes. Chord formulas arrive in a later V2 ticket. In
-> Chords Select, S1 still toggles the diatonic seventh until the formula
-> selector replaces it.
+> and safe scale-name writes. Ticket #18 adds the Harmonizer chord formula
+> selector for scale-bound and Chromatic scales, S1 formula cycling and LED,
+> S2 shared inversion, formula voicing, and formula/inversion-aware presence
+> hints and Steps matching. Final role-based pad colours for Melodic
+> Notes/Chords (warm-yellow tonic pads) remain a later ticket; current pad
+> colours keep the active/presence semantics below.
 
 ## 1. Control layers
 
@@ -34,8 +37,8 @@ The F1 has one owner for each control in each state:
   bright in Steps and off in Select.
 - **Select page:** pads choose and audition; the encoder scrolls the active
   selection; `TYPE` tap toggles Notes and Chords, and `TYPE` hold opens the
-  Scale/Key overlay; `S1` toggles the chord seventh (later: chord formula);
-  `S2` cycles chord inversion.
+  Scale/Key overlay; `S1` cycles the chord formula with wrap-around in
+  Chords and shows its 1-based formula index; `S2` cycles chord inversion.
 - **Steps page:** pads toggle steps; a held pad plus encoder edits the armed
   step parameter; encoder with no held step scrolls the selection; `TYPE`,
   `S1`, and `S2` remain unavailable with their existing status messages.
@@ -57,7 +60,7 @@ not available from Drum Select or from Steps mode.
 | BROWSE | Toggle to Steps | Toggle to Steps | Toggle to Select | Blocked with status |
 | TYPE tap | Unavailable status | Toggle Notes <-> Chords | Unavailable status | Exit overlay |
 | TYPE hold | Unavailable status | Open overlay | Unavailable status | No further action |
-| S1 | Unavailable status | Chord seventh toggle (later: formula); unavailable in Notes | Unavailable status | Blocked with status |
+| S1 | Unavailable status | Chord formula cycle with wrap; unavailable in Notes | Unavailable status | Blocked with status |
 | S2 | Unavailable status | Inversion cycle in Chords; unavailable in Notes | Unavailable status | Blocked with status |
 | S3/S4 | Device bank -/+ | Device bank -/+ | Device bank -/+ | Scale bank -/+ (skip empty banks, select first scale) |
 | SIZE | Armed step parameter | Armed step parameter | Armed step parameter | Blocked with status |
@@ -85,7 +88,13 @@ state separate:
   the active scale name, the active scale's bank, and the overlay's current
   bank index. The overlay opens in the active scale's bank and re-synchronizes
   its bank when Live reports an external scale change.
-- Chord modifier state: seventh flag and inversion (`0`, `1`, `2`).
+- Chord formula state: separate retained formula indices for the
+  scale-bound family (8 formulas, default Triad) and Chromatic family
+  (15 formulas, default Major), plus shared inversion (`0`, `1`, `2`,
+  default root). The active family is derived from the active scale:
+  intervals `0`-`11` select Chromatic, other scales select scale-bound.
+  Formula indices and inversion are retained across TYPE, track, clip,
+  root, and scale changes, and reset only when the script reloads.
 - TYPE gesture state: press timestamp, hold threshold (`TYPE_HOLD_SECONDS =
   0.5`), and whether the hold already fired.
 
@@ -191,8 +200,8 @@ unrecognized or injected active scale belongs to Other.
   back the value. Success refreshes the controller from Live, resets the
   Melodic picker window to the octave-3 root and the default selection
   (scale root in Notes, degree-1 chord in Chords), and re-renders pads, LEDs,
-  and presence hints. Chord seventh/inversion state is retained and existing
-  clip notes are never transposed or rewritten.
+  and presence hints. Chord formula family indices and shared inversion are
+  retained and existing clip notes are never transposed or rewritten.
 - A failed root write reports
   `F1Main: failed to set song root note`. A failed scale write reports
   `F1Main: failed to set song scale name`. Both leave Live and the F1
@@ -275,6 +284,7 @@ Selecting the already-active scale still shows its code.
 |---|---|---|
 | Select pad press or encoder scroll (Drum) | `1`-`16` | Local pad number in the 16-pad window |
 | Select pad press or encoder scroll (Melodic) | `1`-`N` | Scale degree of the note or chord root |
+| `S1` in Chords Select | `1`-`8` or `1`-`15` | 1-based formula index within the active family (scale-bound 1-8, Chromatic 1-15); wraps to `1` |
 | `S2` in Chords Select | `0`, `1`, `2` | Chord inversion: root, first, second |
 | `SIZE` | `1`, `2`, `3`, `4` | Armed step parameter: Velocity, Gate/Length, Pitch (Melodic only), Nudge |
 | `QUANT` | `0`, `4`, `8`, `108`, `16`, `116`, `32` | Off, 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32 |
@@ -282,9 +292,73 @@ Selecting the already-active scale still shows its code.
 | Overlay scale entry, scale cycle, bank switch | `1`-`NN` | 1-based global scale catalog index |
 | Held-step edit | Parameter value | Velocity 0-127, Gate 1-16, Pitch degree 1-N, Nudge 0-99 |
 
-Chord formula family indices (S1 in Chords Select) will be added to this
-quick reference with the chord-formula ticket. Until then, `S1` in Chords
-Select toggles the diatonic seventh.
+### 7.4 Chord formula indices (S1 in Chords Select)
+
+`S1` cycles the active family's formulas in the order below with
+wrap-around and shows the 1-based formula index transiently (scale-bound
+`1`-`8`; Chromatic `1`-`15`). Each family retains its own selected index;
+inversion is shared. A fresh script load starts on scale-bound `1 Triad` and
+Chromatic `1 Major` with inversion `0`.
+
+Scale-bound formulas (offsets are scale degrees above the chord root; `N`
+is the scale degree count):
+
+| Index | Formula | Offsets | S1 LED |
+|---:|---|---|---|
+| 1 | Triad | `0, 2, 4` | Off |
+| 2 | Seventh | `0, 2, 4, 6` | Bright |
+| 3 | Ninth | `0, 2, 4, 6, 8` | Bright |
+| 4 | Sus4 | `0, 3, 4` | Off |
+| 5 | Fifth | `0, 4` | Off |
+| 6 | Third | `0, 2` | Off |
+| 7 | 1-4-7 | `0, 3, 6` | Bright |
+| 8 | Octave | `0, N` | Off |
+
+Chromatic formulas (scale intervals `0`-`11`; offsets are fixed semitone
+intervals above the chord root):
+
+| Index | Formula | Offsets | S1 LED |
+|---:|---|---|---|
+| 1 | Major | `0, 4, 7` | Off |
+| 2 | Minor | `0, 3, 7` | Off |
+| 3 | Sus4 | `0, 5, 7` | Off |
+| 4 | Major 7 | `0, 4, 7, 11` | Bright |
+| 5 | Minor 7 | `0, 3, 7, 10` | Bright |
+| 6 | Dominant 7 | `0, 4, 7, 10` | Bright |
+| 7 | Dominant 9 | `0, 4, 7, 10, 14` | Bright |
+| 8 | Minor 7b5 | `0, 3, 6, 10` | Bright |
+| 9 | Diminished 7 | `0, 3, 6, 9` | Bright |
+| 10 | Augmented | `0, 4, 8` | Off |
+| 11 | Octave | `0, 12` | Off |
+| 12 | Perfect 4 | `0, 5` | Off |
+| 13 | Perfect 5 | `0, 7` | Off |
+| 14 | Quartal | `0, 5, 10, 15` | Bright |
+| 15 | Trichord | `0, 5, 11` | Off |
+
+`S1` LED is bright exactly for the seventh/extended rows marked Bright and
+off for all other rows. `S2` keeps cycling root -> 1st -> 2nd -> root and
+shows `0`/`1`/`2`.
+
+### 7.5 Chord voicing rules
+
+- The 16 Chords pads are 16 consecutive scale-degree chord roots across
+  octaves; short scales repeat their degree cycle. Pads whose root-position
+  voicing cannot fit MIDI `0`-`127` are unavailable/off.
+- Formula notes are strictly ascending and duplicate-free. Inversion `1`
+  raises the lowest chord tone by an octave; inversion `2` raises the two
+  lowest chord tones by an octave, resolving collisions by raising further
+  octaves. If the raised voicing cannot fit MIDI `0`-`127`, the voicing
+  falls back to root position. If root position itself is outside range,
+  the pad is unavailable/off.
+- Changing formula or inversion keeps the active pad index when its new
+  voicing is valid, otherwise falls back to pad `0` when valid, otherwise
+  clears the active selection. Pressing an unavailable chord pad reports
+  `F1Main: no active selection` and does not audition or change selection.
+- The active chord voicing, pad colours/presence hints (complete current
+  voicing at a step anywhere in the selected clip), bridge audition, and
+  Steps add/remove matching all use the current formula and inversion.
+  Existing clip notes are never rewritten or transposed by formula,
+  inversion, root, or scale changes.
 
 ## 8. Pad colour role table (current)
 
@@ -316,13 +390,21 @@ modality, and clip-note preservation. `tests/test_scale_selection.py` covers
 overlay scale entry codes, encoder cycling with wrap, S3/S4 bank switching
 and empty-bank skipping, Other sorting, unknown active-scale injection,
 scale write failure/retry, successful scale reset with retained chord
-modifiers and untouched clip notes, arbitrary interval counts, and external
+formula/inversion state and untouched clip notes, arbitrary interval counts,
+and external
 scale synchronization. The MIDI translation and shell seams cover button
 release forwarding and scale-listener refresh
 (`tests/test_midi_translation.py`, `tests/test_live_shell.py`).
 `tests/test_fake_live.py` covers scale catalog retrieval, normalization,
 duplicates, malformed entries, fallback, Chromatic synthesis, safe
-scale-name writes, and root write validation/readback. Manual Live 12.1.11 /
+scale-name writes, and root write validation/readback. `tests/test_chord_modifiers.py`
+covers both formula families' exact order/offsets, 1-based display indices,
+S1 wrap and LED rule, S2 inversion cycle, separate family index and shared
+inversion retention across TYPE/track/clip/root/scale changes, reload
+defaults, 16-pad consecutive-degree roots and short scales, MIDI-bound
+voicing/inversion fallback and unavailable-pad status, presence hints,
+Steps add/remove matching, and S1/S2 unavailability. Manual Live 12.1.11 /
 F1 hardware verification for the TYPE hold threshold, overlay gesture, scale
-banks/codes, scale writes, root colours, and display codes is listed in the
+banks/codes, scale writes, root colours, chord formulas, voicing/presence,
+and display codes is listed in the
 [manual verification checklist](manual-verification-checklist.md).
