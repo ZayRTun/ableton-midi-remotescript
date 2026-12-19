@@ -479,6 +479,11 @@ class ScaleCatalog:
                 return index
         return None
 
+    def unknown_bank_index(self):
+        if self.bank_entries(OTHER_BANK):
+            return OTHER_BANK
+        return self.first_nonempty_bank()
+
     def next_nonempty_bank(self, bank_index, delta):
         count = len(self.banks)
         if count == 0:

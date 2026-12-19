@@ -53,6 +53,7 @@ from .scale import (
     MAX_CHORD_INVERSION,
     MIDI_MAX_NOTE,
     MIDI_MIN_NOTE,
+    build_scale_catalog,
     resolve_scale,
 )
 from .step_editing import (
@@ -94,12 +95,12 @@ OVERLAY_ACTIVE_MESSAGE = (
     "F1Main: Scale/Key overlay is active; tap TYPE to exit"
 )
 ROOT_WRITE_FAILED_MESSAGE = "F1Main: failed to set song root note"
+SCALE_WRITE_FAILED_MESSAGE = "F1Main: failed to set song scale name"
 TYPE_HOLD_SECONDS = 0.5
 OVERLAY_ROOT_PAD_COUNT = 12
 OVERLAY_BLOCKED_BUTTONS = frozenset(
     ("BROWSE", "SIZE", "S1", "S2", "ENCODER_PUSH")
 )
-OVERLAY_PLACEHOLDER_BUTTONS = frozenset(("S3", "S4"))
 MODIFIER_UNAVAILABLE_MESSAGE = (
     "F1Main: S1/S2 require Melodic Chords Select mode"
 )
@@ -164,6 +165,9 @@ class SequencerController:
         self._clip_notes_full = ()
         self._clip_pitches = frozenset()
         self._scale = None
+        self._scale_name = ""
+        self._scale_catalog = None
+        self._overlay_bank_index = None
         self._melodic_window_start = 0
         self._melodic_min_degree = 0
         self._melodic_max_degree = 0
@@ -356,6 +360,9 @@ class SequencerController:
             scale_changed = self._refresh_scale(track_changed or mode_changed)
         else:
             self._scale = None
+            self._scale_name = ""
+            self._scale_catalog = None
+            self._overlay_bank_index = None
             self._scale_signature = None
             self._melodic_window_start = 0
             self._melodic_min_degree = 0
@@ -394,6 +401,19 @@ class SequencerController:
             lambda: tuple(self._backend.song_scale_intervals()), default=()
         )
         scale_name = safe_call(self._backend.song_scale_name, default="")
+        raw_catalog = safe_call(
+            lambda: tuple(self._backend.scale_catalog() or ()), default=()
+        )
+        if not isinstance(raw_catalog, tuple):
+            raw_catalog = ()
+        self._scale_name = scale_name if isinstance(scale_name, str) else ""
+        self._scale_catalog = build_scale_catalog(
+            raw_catalog,
+            active_name=self._scale_name,
+            active_intervals=intervals,
+        )
+        if self._overlay_mode is OverlayMode.SCALE_KEY:
+            self._sync_overlay_bank()
         signature = (root_note, scale_name, intervals)
         changed = signature != self._scale_signature or self._scale is None
         self._scale_signature = signature
@@ -769,6 +789,7 @@ class SequencerController:
 
     def _dispatch_encoder_turn(self, delta: int) -> None:
         if self._overlay_mode is OverlayMode.SCALE_KEY:
+            self._on_overlay_encoder_turn(delta)
             return
         self._on_encoder_turn(delta)
 
@@ -825,8 +846,12 @@ class SequencerController:
             return
         self.release_all()
         self._overlay_mode = OverlayMode.SCALE_KEY
+        self._sync_overlay_bank()
         self._render_pads()
         self._render_button_leds()
+        code = self._current_scale_code()
+        if code is not None:
+            self._show_display(code)
 
     def _exit_overlay(self) -> None:
         if self._overlay_mode is not OverlayMode.SCALE_KEY:
@@ -847,8 +872,81 @@ class SequencerController:
         self._refresh_state()
         self._show_display(index + 1)
 
+    def _sync_overlay_bank(self) -> None:
+        catalog = self._scale_catalog
+        if catalog is None:
+            self._overlay_bank_index = None
+            return
+        bank_index = catalog.bank_index_for(self._scale_name)
+        if bank_index is None:
+            bank_index = catalog.unknown_bank_index()
+        self._overlay_bank_index = bank_index
+
+    def _current_scale_code(self) -> int | None:
+        catalog = self._scale_catalog
+        if catalog is None:
+            return None
+        return catalog.global_index(self._scale_name)
+
+    def _on_overlay_encoder_turn(self, delta: int) -> None:
+        if delta == 0:
+            return
+        catalog = self._scale_catalog
+        if catalog is None:
+            return
+        bank_index = self._overlay_bank_index
+        if bank_index is None:
+            self._sync_overlay_bank()
+            bank_index = self._overlay_bank_index
+        entries = catalog.bank_entries(bank_index)
+        if not entries:
+            return
+        match = catalog.find(self._scale_name)
+        if match is not None and match[2] == bank_index:
+            current_position = match[3]
+        else:
+            current_position = -1 if delta > 0 else 0
+        target_position = (current_position + int(delta)) % len(entries)
+        self._select_overlay_scale(entries[target_position])
+
+    def _switch_overlay_bank(self, delta: int) -> None:
+        catalog = self._scale_catalog
+        if catalog is None:
+            return
+        current = self._overlay_bank_index
+        if current is None:
+            current = catalog.bank_index_for(self._scale_name)
+            if current is None:
+                current = catalog.unknown_bank_index()
+        target_bank = catalog.next_nonempty_bank(current, delta)
+        if target_bank is None:
+            return
+        first = catalog.first_in_bank(target_bank)
+        if first is None:
+            return
+        self._select_overlay_scale(first)
+
+    def _select_overlay_scale(self, scale) -> None:
+        active_key = self._scale_name.strip().casefold()
+        if active_key and active_key == scale.name.casefold():
+            code = self._current_scale_code()
+            if code is not None:
+                self._show_display(code)
+            return
+        if not safe_bool(self._backend.set_song_scale_name, scale.name):
+            self._report_status(SCALE_WRITE_FAILED_MESSAGE)
+            return
+        self._refresh_state()
+        code = self._current_scale_code()
+        if code is not None:
+            self._show_display(code)
+
     def _on_overlay_button_press(self, name: str) -> None:
-        if name in OVERLAY_PLACEHOLDER_BUTTONS:
+        if name == "S3":
+            self._switch_overlay_bank(-1)
+            return
+        if name == "S4":
+            self._switch_overlay_bank(1)
             return
         if name in OVERLAY_BLOCKED_BUTTONS:
             self._report_status(OVERLAY_ACTIVE_MESSAGE)

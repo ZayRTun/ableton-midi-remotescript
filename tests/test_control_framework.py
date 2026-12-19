@@ -553,7 +553,7 @@ class OverlayModalityTests(unittest.TestCase):
         self.assertEqual(_clip_note_snapshot(slot), notes_before)
         self.assertEqual(bridge.events, [])
 
-    def test_overlay_encoder_and_s3_s4_placeholders_do_not_fall_through(self):
+    def test_overlay_encoder_and_s3_s4_change_scales_not_device_bank(self):
         song, track, device = melodic_device_song(
             device=make_device("Drift", parameter_count=16, value=0.5)
         )
@@ -565,22 +565,28 @@ class OverlayModalityTests(unittest.TestCase):
         controller.handle(ButtonPress(name="S4"))
         self.assertEqual(controller.bank_number, 2)
         _enter_overlay(controller, clock)
-        controller.handle(ButtonPress(name="S3"))
-        controller.handle(ButtonPress(name="S4"))
-        selection_before = controller.active_selection
-        display_before = controller.display_value
+        self.assertEqual(controller.display_value, 1)
         surface.displays.clear()
         bridge.events.clear()
 
         controller.handle(EncoderDelta(delta=1))
-        controller.handle(EncoderDelta(delta=-1))
 
+        self.assertEqual(song.scale_name, "Minor")
+        self.assertEqual(controller.display_value, 2)
         self.assertEqual(controller.bank_number, 2)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
-        self.assertEqual(controller.active_selection, selection_before)
-        self.assertEqual(controller.display_value, display_before)
-        self.assertEqual(surface.displays, [])
+        self.assertEqual(surface.displays, [2])
         self.assertEqual(bridge.events, [])
+
+        controller.handle(ButtonPress(name="S3"))
+        self.assertEqual(song.scale_name, "Major Pentatonic")
+        self.assertEqual(controller.display_value, 10)
+        self.assertEqual(controller.bank_number, 2)
+
+        controller.handle(ButtonPress(name="S4"))
+        self.assertEqual(song.scale_name, "Major")
+        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(controller.bank_number, 2)
 
         _tap_type(controller)
         controller.handle(ButtonPress(name="S4"))
