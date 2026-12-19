@@ -7,10 +7,11 @@ every generated picker note stays within MIDI 0..127.
 """
 
 from dataclasses import dataclass
+from enum import Enum
 
 MAJOR_SCALE_INTERVALS = (0, 2, 4, 5, 7, 9, 11)
-CHORD_TRIAD_OFFSETS = (0, 2, 4)
-CHORD_SEVENTH_OFFSETS = (0, 2, 4, 6)
+CHROMATIC_SCALE_NAME = "Chromatic"
+CHROMATIC_SCALE_INTERVALS = tuple(range(12))
 MAX_CHORD_INVERSION = 2
 PICKER_NOTE_COUNT = 16
 BASE_OCTAVE = 3
@@ -18,6 +19,82 @@ MIN_OCTAVE = 0
 MAX_OCTAVE = 8
 MIDI_MIN_NOTE = 0
 MIDI_MAX_NOTE = 127
+
+
+class ChordFormulaFamily(Enum):
+    SCALE_BOUND = "scale_bound"
+    CHROMATIC = "chromatic"
+
+
+@dataclass(frozen=True)
+class ChordFormula:
+    """Chord formula offsets above a chord root.
+
+    Scale-bound offsets count scale degrees and ``None`` means the scale's
+    degree count N. Chromatic offsets are fixed semitone intervals.
+    """
+
+    name: str
+    offsets: tuple[int | None, ...]
+    semitone_offsets: bool = False
+    extended: bool = False
+
+
+SCALE_BOUND_CHORD_FORMULAS = (
+    ChordFormula("Triad", (0, 2, 4)),
+    ChordFormula("Seventh", (0, 2, 4, 6), extended=True),
+    ChordFormula("Ninth", (0, 2, 4, 6, 8), extended=True),
+    ChordFormula("Sus4", (0, 3, 4)),
+    ChordFormula("Fifth", (0, 4)),
+    ChordFormula("Third", (0, 2)),
+    ChordFormula("1-4-7", (0, 3, 6), extended=True),
+    ChordFormula("Octave", (0, None)),
+)
+CHROMATIC_CHORD_FORMULAS = (
+    ChordFormula("Major", (0, 4, 7), semitone_offsets=True),
+    ChordFormula("Minor", (0, 3, 7), semitone_offsets=True),
+    ChordFormula("Sus4", (0, 5, 7), semitone_offsets=True),
+    ChordFormula(
+        "Major 7", (0, 4, 7, 11), semitone_offsets=True, extended=True
+    ),
+    ChordFormula(
+        "Minor 7", (0, 3, 7, 10), semitone_offsets=True, extended=True
+    ),
+    ChordFormula(
+        "Dominant 7", (0, 4, 7, 10), semitone_offsets=True, extended=True
+    ),
+    ChordFormula(
+        "Dominant 9", (0, 4, 7, 10, 14), semitone_offsets=True, extended=True
+    ),
+    ChordFormula(
+        "Minor 7b5", (0, 3, 6, 10), semitone_offsets=True, extended=True
+    ),
+    ChordFormula(
+        "Diminished 7", (0, 3, 6, 9), semitone_offsets=True, extended=True
+    ),
+    ChordFormula("Augmented", (0, 4, 8), semitone_offsets=True),
+    ChordFormula("Octave", (0, 12), semitone_offsets=True),
+    ChordFormula("Perfect 4", (0, 5), semitone_offsets=True),
+    ChordFormula("Perfect 5", (0, 7), semitone_offsets=True),
+    ChordFormula(
+        "Quartal", (0, 5, 10, 15), semitone_offsets=True, extended=True
+    ),
+    ChordFormula("Trichord", (0, 5, 11), semitone_offsets=True),
+)
+
+
+def chord_formula_family(scale) -> ChordFormulaFamily:
+    if scale is not None and scale.is_chromatic:
+        return ChordFormulaFamily.CHROMATIC
+    return ChordFormulaFamily.SCALE_BOUND
+
+
+def chord_formulas_for_family(
+    family: ChordFormulaFamily,
+) -> tuple[ChordFormula, ...]:
+    if family is ChordFormulaFamily.CHROMATIC:
+        return CHROMATIC_CHORD_FORMULAS
+    return SCALE_BOUND_CHORD_FORMULAS
 
 
 def normalize_scale_intervals(raw_intervals) -> tuple[int, ...]:
@@ -54,6 +131,10 @@ class Scale:
     @property
     def degree_count(self) -> int:
         return len(self.intervals)
+
+    @property
+    def is_chromatic(self) -> bool:
+        return self.intervals == CHROMATIC_SCALE_INTERVALS
 
     def _degree_to_midi(self, absolute_degree: int) -> int:
         length = len(self.intervals)
@@ -137,56 +218,44 @@ class Scale:
         moved = self.transpose_pitches((pitch,), delta)
         return None if moved is None else moved[0]
 
-    def chord_notes(
-        self, degree_index: int, octave: int, degree_offsets=CHORD_TRIAD_OFFSETS
+    def _resolve_formula_offsets(
+        self, formula: ChordFormula
     ) -> tuple[int, ...]:
-        """Return chord notes for a 0-based scale degree across octaves.
-
-        ``degree_offsets`` count scale degrees above the chord root (0, 2, 4
-        for a diatonic triad) and wrap modulo the scale length. Absolute
-        degree k maps to base + 12 * (k // N) + intervals[k % N], which is
-        strictly increasing in k, so wrapped chords never repeat a pitch.
-        """
-        base_degree = (octave + 2) * len(self.intervals)
-        start = degree_index % len(self.intervals)
+        if formula.semitone_offsets:
+            return tuple(int(offset) for offset in formula.offsets)
         return tuple(
-            self._degree_to_midi(base_degree + start + offset)
-            for offset in degree_offsets
+            self.degree_count if offset is None else int(offset)
+            for offset in formula.offsets
         )
 
-    def degree_midi(self, absolute_degree: int) -> int:
-        return self._degree_to_midi(int(absolute_degree))
+    def formula_chord_notes(
+        self, degree_index: int, formula: ChordFormula
+    ) -> tuple[int, ...] | None:
+        """Root-position chord notes for a formula rooted at a degree."""
+        degree = int(degree_index)
+        offsets = self._resolve_formula_offsets(formula)
+        if formula.semitone_offsets:
+            root = self._degree_to_midi(degree)
+            notes = tuple(root + offset for offset in offsets)
+        else:
+            notes = tuple(
+                self._degree_to_midi(degree + offset)
+                for offset in offsets
+            )
+        if any(
+            note < MIDI_MIN_NOTE or note > MIDI_MAX_NOTE for note in notes
+        ):
+            return None
+        return notes
 
-    def degree_number(self, absolute_degree: int) -> int:
-        return int(absolute_degree) % len(self.intervals) + 1
-
-    def degree_bounds(self) -> tuple[int, int]:
-        """Lowest and highest absolute scale-degree index in MIDI 0..127."""
-        positions = []
-        for pitch in range(MIDI_MIN_NOTE, MIDI_MAX_NOTE + 1):
-            position = self._absolute_degree_position(pitch)
-            if position is not None:
-                positions.append(position)
-        if not positions:
-            return (0, 0)
-        return (min(positions), max(positions))
-
-    def chord_voicing_at_degree(
+    def chord_voicing_with_formula(
         self,
-        absolute_degree: int,
-        sevenths: bool = False,
+        degree_index: int,
+        formula: ChordFormula,
         inversion: int = 0,
     ) -> tuple[int, ...] | None:
-        """Diatonic chord rooted at an absolute scale-degree index.
-
-        Returns ``None`` when any chord tone would fall outside MIDI 0..127.
-        """
-        offsets = CHORD_SEVENTH_OFFSETS if sevenths else CHORD_TRIAD_OFFSETS
-        notes = tuple(
-            self._degree_to_midi(int(absolute_degree) + offset)
-            for offset in offsets
-        )
-        if any(note < MIDI_MIN_NOTE or note > MIDI_MAX_NOTE for note in notes):
+        notes = self.formula_chord_notes(degree_index, formula)
+        if notes is None:
             return None
         return self._apply_inversion(notes, inversion)
 
@@ -210,25 +279,22 @@ class Scale:
         result.sort()
         return tuple(result)
 
-    def chord_voicing(
-        self,
-        degree_index: int,
-        octave: int,
-        sevenths: bool = False,
-        inversion: int = 0,
-    ) -> tuple[int, ...]:
-        """Return the chord voicing for a degree with 7th and inversion applied.
+    def degree_midi(self, absolute_degree: int) -> int:
+        return self._degree_to_midi(int(absolute_degree))
 
-        Inversions raise the lowest tone(s) by an octave and re-sort ascending.
-        If a raised tone collides with another chord tone (possible on short
-        scales), it is raised further octaves until unique. If any tone would
-        exceed MIDI 127, the chord falls back to its root-position voicing at
-        the selected octave, so every voicing stays ascending, duplicate-free
-        and within MIDI 0..127.
-        """
-        offsets = CHORD_SEVENTH_OFFSETS if sevenths else CHORD_TRIAD_OFFSETS
-        notes = self.chord_notes(degree_index, octave, offsets)
-        return self._apply_inversion(notes, inversion)
+    def degree_number(self, absolute_degree: int) -> int:
+        return int(absolute_degree) % len(self.intervals) + 1
+
+    def degree_bounds(self) -> tuple[int, int]:
+        """Lowest and highest absolute scale-degree index in MIDI 0..127."""
+        positions = []
+        for pitch in range(MIDI_MIN_NOTE, MIDI_MAX_NOTE + 1):
+            position = self._absolute_degree_position(pitch)
+            if position is not None:
+                positions.append(position)
+        if not positions:
+            return (0, 0)
+        return (min(positions), max(positions))
 
     def octave_bounds(self) -> tuple[int, int]:
         base_root = _root_midi_at_octave(self.root_note, BASE_OCTAVE)
@@ -262,8 +328,6 @@ def resolve_scale(raw_root_note, raw_intervals) -> Scale:
     return Scale(root_note=root_note, intervals=MAJOR_SCALE_INTERVALS)
 
 
-CHROMATIC_SCALE_NAME = "Chromatic"
-CHROMATIC_SCALE_INTERVALS = tuple(range(12))
 SCALE_BANK_COUNT = 3
 MAIN_BANK = 0
 PENTATONIC_BANK = 1

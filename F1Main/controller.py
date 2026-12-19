@@ -53,7 +53,10 @@ from .scale import (
     MAX_CHORD_INVERSION,
     MIDI_MAX_NOTE,
     MIDI_MIN_NOTE,
+    ChordFormulaFamily,
     build_scale_catalog,
+    chord_formula_family,
+    chord_formulas_for_family,
     resolve_scale,
 )
 from .step_editing import (
@@ -157,7 +160,10 @@ class SequencerController:
         self._overlay_mode = OverlayMode.NONE
         self._type_pressed_at = None
         self._type_hold_triggered = False
-        self._chord_sevenths = False
+        self._chord_formula_indices = {
+            ChordFormulaFamily.SCALE_BOUND: 0,
+            ChordFormulaFamily.CHROMATIC: 0,
+        }
         self._chord_inversion = 0
         self._drum_pad_by_note = {}
         self._drum_populated_notes = ()
@@ -539,17 +545,21 @@ class SequencerController:
         if self._scale is None or not 0 <= index < PAD_COUNT:
             return None
         degree = self._melodic_window_start + index
-        notes = self._scale.chord_voicing_at_degree(
-            degree,
-            sevenths=self._chord_sevenths,
-            inversion=self._chord_inversion,
-        )
+        notes = self._chord_voicing_at_degree(degree)
         if notes is None:
             return None
         return ActiveSelection(
             notes=notes,
             pad_index=index,
             display_code=self._scale.degree_number(degree),
+        )
+
+    def _chord_voicing_at_degree(self, degree: int):
+        if self._scale is None:
+            return None
+        formula = self._current_chord_formula()
+        return self._scale.chord_voicing_with_formula(
+            degree, formula, self._chord_inversion
         )
 
     def _selection_at(self, index: int):
@@ -561,14 +571,7 @@ class SequencerController:
         if self._scale is None:
             return False
         if self._picker_mode is MelodicPickerMode.CHORDS:
-            return (
-                self._scale.chord_voicing_at_degree(
-                    degree,
-                    sevenths=self._chord_sevenths,
-                    inversion=self._chord_inversion,
-                )
-                is not None
-            )
+            return self._chord_voicing_at_degree(degree) is not None
         note = self._scale.degree_midi(degree)
         return MIDI_MIN_NOTE <= note <= MIDI_MAX_NOTE
 
@@ -725,9 +728,7 @@ class SequencerController:
             LedState.BRIGHT if self._pad_mode is PadMode.STEPS else LedState.OFF
         )
         self._button_leds["TYPE"] = self._type_led_state()
-        self._button_leds["S1"] = (
-            LedState.BRIGHT if self._chord_sevenths else LedState.OFF
-        )
+        self._button_leds["S1"] = self._s1_led_state()
         self._button_leds["CAPTURE"] = (
             LedState.BRIGHT
             if self._recording_session.recording
@@ -762,6 +763,15 @@ class SequencerController:
         ):
             return LedState.BRIGHT
         return LedState.OFF
+
+    def _s1_led_state(self) -> LedState:
+        if self._scale is None:
+            return LedState.OFF
+        return (
+            LedState.BRIGHT
+            if self._current_chord_formula().extended
+            else LedState.OFF
+        )
 
     def _dispatch_pad_press(self, index: int) -> None:
         if self._overlay_mode is OverlayMode.SCALE_KEY:
@@ -1021,7 +1031,7 @@ class SequencerController:
         elif name == "S4":
             self._change_bank(1)
         elif name == "S1":
-            self._toggle_chord_seventh()
+            self._cycle_chord_formula()
         elif name == "S2":
             self._cycle_chord_inversion()
         elif name == "SIZE":
@@ -1077,14 +1087,26 @@ class SequencerController:
             and self._picker_mode is MelodicPickerMode.CHORDS
         )
 
-    def _toggle_chord_seventh(self) -> None:
+    def _chord_formula_family(self) -> ChordFormulaFamily:
+        return chord_formula_family(self._scale)
+
+    def _current_chord_formula(self):
+        family = self._chord_formula_family()
+        formulas = chord_formulas_for_family(family)
+        return formulas[self._chord_formula_indices[family] % len(formulas)]
+
+    def _cycle_chord_formula(self) -> None:
         if not self._in_chords_submode():
             self._report_status(MODIFIER_UNAVAILABLE_MESSAGE)
             return
-        self._chord_sevenths = not self._chord_sevenths
+        family = self._chord_formula_family()
+        formulas = chord_formulas_for_family(family)
+        index = (self._chord_formula_indices[family] + 1) % len(formulas)
+        self._chord_formula_indices[family] = index
         self._refresh_active_chord_voicing()
         self._render_pads()
         self._render_button_leds()
+        self._show_display(index + 1)
 
     def _cycle_chord_inversion(self) -> None:
         if not self._in_chords_submode():
@@ -1100,11 +1122,12 @@ class SequencerController:
     def _refresh_active_chord_voicing(self) -> None:
         current = self._active_selection
         pad_index = current.pad_index if current is not None else 0
+        if not 0 <= pad_index < PAD_COUNT:
+            pad_index = 0
         selection = self._chord_selection(pad_index)
         if selection is None:
-            selection = self._selection_at(0)
-        if selection is not None:
-            self._active_selection = selection
+            selection = self._chord_selection(0)
+        self._active_selection = selection
 
     def _toggle_picker_mode(self) -> None:
         if (

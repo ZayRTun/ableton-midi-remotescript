@@ -592,7 +592,7 @@ class ArbitraryIntervalSelectionTests(unittest.TestCase):
 
         _tap_type(controller)
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
-        self.assertEqual(controller.active_selection.notes, (60, 62, 64))
+        self.assertEqual(controller.active_selection.notes, (60, 64, 67))
 
         controller.handle(ButtonPress(name="BROWSE"))
         self.assertEqual(controller.pad_mode, PadMode.STEPS)
@@ -600,7 +600,7 @@ class ArbitraryIntervalSelectionTests(unittest.TestCase):
         controller.handle(PadRelease(index=0))
         self.assertEqual(
             [(note.pitch, note.start_time) for note in track.clip_slots[0].clip.notes],
-            [(60, 0.0), (62, 0.0), (64, 0.0)],
+            [(60, 0.0), (64, 0.0), (67, 0.0)],
         )
 
         controller.handle(ButtonPress(name="BROWSE"))
