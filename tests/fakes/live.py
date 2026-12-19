@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from enum import IntEnum
 
 from F1Main.backend import LomLiveBackend
+from F1Main.scale import normalize_scale_catalog
 
 
 class RecordingQuantization(IntEnum):
@@ -552,25 +553,10 @@ class FakeSong:
         catalog = self.scale_catalog
         if not catalog:
             return False
-        try:
-            iterator = list(catalog)
-        except Exception:
-            return False
-        for entry in iterator:
-            if isinstance(entry, dict):
-                name = entry.get("name")
-                intervals = entry.get("intervals")
-            elif isinstance(entry, (tuple, list)) and len(entry) >= 2:
-                name, intervals = entry[0], entry[1]
-            else:
-                name = getattr(entry, "name", None)
-                intervals = getattr(entry, "intervals", None)
-            if name != scale_name:
+        for entry in normalize_scale_catalog(catalog):
+            if entry.name != scale_name:
                 continue
-            try:
-                self._scale_intervals = list(intervals)
-            except Exception:
-                return False
+            self._scale_intervals = list(entry.intervals)
             return True
         return False
 

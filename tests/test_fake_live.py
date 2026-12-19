@@ -891,6 +891,24 @@ class LiveScaleCatalogAdapterTests(unittest.TestCase):
             ),
         )
 
+    def test_scale_catalog_deduplicates_names_case_insensitively(self):
+        song = FakeSong(
+            scale_catalog=[
+                ("Major", [0, 2, 4, 5, 7, 9, 11]),
+                ("major", [0, 2, 3]),
+                ("Chromatic", range(12)),
+            ]
+        )
+        backend = FakeLomBackend(song)
+
+        self.assertEqual(
+            backend.scale_catalog(),
+            (
+                ("Major", (0, 2, 4, 5, 7, 9, 11)),
+                ("Chromatic", tuple(range(12))),
+            ),
+        )
+
     def test_scale_catalog_synthesizes_chromatic_when_missing(self):
         song = FakeSong(
             scale_catalog=[

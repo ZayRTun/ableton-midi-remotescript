@@ -49,7 +49,7 @@ The F1 has one owner for each control in each state:
   and selecting the first scale in the destination bank; `TYPE` tap exits;
   `TYPE` hold has no further action. Transport, capture, quantize, undo,
   knobs, and faders stay live. `BROWSE`, `SIZE`, `S1`, `S2`, and encoder
-  push are blocked. Encoder push is inert before auditioning.
+  push are blocked and report the overlay-active status message.
 
 The overlay opens only from Melodic Select, in either Notes or Chords. It is
 not available from Drum Select or from Steps mode.
@@ -114,6 +114,11 @@ Event dispatch routes each event through the active page/overlay rules:
 - Refresh: re-reads Live and keeps the overlay open while still in Melodic
   mode, including after external scale/root changes, and rebuilds the scale
   catalog and synchronized overlay bank.
+- Tick: besides playback feedback and TYPE hold timing, the shell's periodic
+  tick polls Live's root note, scale name, and scale intervals in Melodic
+  mode. An external change takes the same refresh/reset path as an explicit
+  refresh and keeps an open overlay synchronized, so detection does not
+  depend on optional Song scale listeners.
 
 ## 4. TYPE tap and hold rules
 
@@ -148,8 +153,8 @@ Catalog normalization rules:
   sorted, duplicate-free list of integer 12-TET intervals in `0`-`11` that
   includes `0`. Arrays that are unsorted, contain duplicates, miss `0`, or
   contain non-integers are malformed.
-- Keep the first occurrence of duplicate names and discard malformed
-  entries.
+- Keep the first occurrence of duplicate names (case-insensitive,
+  preserving the first spelling) and discard malformed entries.
 - If the normalized result is empty, use the built-in fallback catalog. The
   fallback contains Chromatic and every Main and Pentatonic/Blues/Symmetric
   bank scale with standard intervals.
@@ -202,16 +207,19 @@ unrecognized or injected active scale belongs to Other.
   Melodic picker window to the octave-3 root and the default selection
   (scale root in Notes, degree-1 chord in Chords), and re-renders pads, LEDs,
   and presence hints. Chord formula family indices and shared inversion are
-  retained and existing clip notes are never transposed or rewritten.
+  retained and existing clip notes are never transposed or rewritten. On
+  very short scales the octave-3 root stays the window start and default
+  pad 0; pads whose notes fall outside MIDI `0`-`127` are off and
+  unavailable.
 - A failed root write reports
   `F1Main: failed to set song root note`. A failed scale write reports
   `F1Main: failed to set song scale name`. Both leave Live and the F1
   scale/root and selection state unchanged and keep the overlay open for
   retry; no attempted code is shown.
-- External Live scale or root changes observed through listeners or refresh
-  apply the same reset behavior. If the overlay is open it stays open and
-  re-synchronizes its current bank and scale; the next user action renders
-  the new state.
+- External Live scale or root changes observed through Live scale
+  listeners, an explicit refresh, or the periodic tick poll apply the same
+  reset behavior. If the overlay is open it stays open and re-synchronizes
+  its current bank and scale; the next user action renders the new state.
 - Overlay colours: selected root pad bright warm yellow
   (`BRIGHT_WARM_YELLOW`), other root pads dim blue (`DIM_BLUE`), pads
   13-16 off.
@@ -431,8 +439,9 @@ empty off (an active empty pad stays off).
 
 The controller seam tests in `tests/test_control_framework.py` cover the TYPE
 gesture, overlay entry/exit and held-audition release, overlay root mapping,
-colours, codes, same-root no-op, failure/retry, external refresh, overlay
-modality, and clip-note preservation. `tests/test_pad_colours.py` covers the
+colours, codes, same-root no-op, failure/retry, refresh and tick-driven
+external root changes, overlay modality, and clip-note preservation.
+`tests/test_pad_colours.py` covers the
 final role-based colour palette, Melodic Notes tonic/root and presence
 precedence, short-scale degree cycles, Melodic Chords tonic chord-root roles
 and current formula/inversion voicing presence, and active-selection
@@ -440,11 +449,12 @@ precedence; `tests/test_midi_output.py` covers the Indexed MIDI palette
 mapping. `tests/test_scale_selection.py` covers
 overlay scale entry codes, encoder cycling with wrap, S3/S4 bank switching
 and empty-bank skipping, Other sorting, unknown active-scale injection,
-scale write failure/retry, successful scale reset with retained chord
-formula/inversion state and untouched clip notes, arbitrary interval counts,
-and external
-scale synchronization. The MIDI translation and shell seams cover button
-release forwarding and scale-listener refresh
+case-insensitive duplicate scale merging, scale write failure/retry,
+successful scale reset with retained chord
+formula/inversion state and untouched clip notes, short-scale reset with
+off out-of-range pads, arbitrary interval counts, and refresh/tick-driven
+external scale synchronization. The MIDI translation and shell seams cover
+button release forwarding and scale-listener plus tick-poll refresh
 (`tests/test_midi_translation.py`, `tests/test_live_shell.py`).
 `tests/test_fake_live.py` covers scale catalog retrieval, normalization,
 duplicates, malformed entries, fallback, Chromatic synthesis, safe

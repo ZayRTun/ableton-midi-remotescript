@@ -450,9 +450,12 @@ def normalize_scale_catalog(raw_entries):
     try:
         for raw in raw_entries:
             entry = _catalog_entry(raw)
-            if entry is None or entry.name in seen:
+            if entry is None:
                 continue
-            seen.add(entry.name)
+            key = entry.name.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
             result.append(entry)
     except Exception:
         return tuple(result)
@@ -477,10 +480,6 @@ def ensure_chromatic_scale(entries):
     )
 
 
-def fallback_scale_catalog():
-    return FALLBACK_SCALE_DEFINITIONS
-
-
 def normalize_live_scale_catalog(raw_entries):
     entries = normalize_scale_catalog(raw_entries)
     if not entries:
@@ -491,10 +490,6 @@ def normalize_live_scale_catalog(raw_entries):
 @dataclass(frozen=True)
 class ScaleCatalog:
     banks: tuple[tuple[ScaleDefinition, ...], ...]
-
-    @property
-    def entries(self):
-        return tuple(entry for bank in self.banks for entry in bank)
 
     def _positions(self):
         global_index = 0
@@ -548,6 +543,27 @@ class ScaleCatalog:
             return OTHER_BANK
         return self.first_nonempty_bank()
 
+    def active_bank_index(self, name):
+        bank_index = self.bank_index_for(name)
+        if bank_index is None:
+            return self.unknown_bank_index()
+        return bank_index
+
+    def next_scale(self, bank_index, current_name, delta):
+        entries = self.bank_entries(bank_index)
+        if not entries:
+            return None
+        delta = int(delta)
+        if delta == 0:
+            return None
+        match = self.find(current_name)
+        if match is not None and match[2] == int(bank_index):
+            current_position = match[3]
+        else:
+            current_position = -1 if delta > 0 else 0
+        target_position = (current_position + delta) % len(entries)
+        return entries[target_position]
+
     def next_nonempty_bank(self, bank_index, delta):
         count = len(self.banks)
         if count == 0:
@@ -557,10 +573,6 @@ class ScaleCatalog:
         try:
             current = int(bank_index) % count
         except (TypeError, ValueError):
-            return self.first_nonempty_bank()
-        if delta == 0:
-            if self.banks[current]:
-                return current
             return self.first_nonempty_bank()
         direction = 1 if delta > 0 else -1
         candidate = current

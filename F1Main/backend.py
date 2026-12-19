@@ -1201,9 +1201,6 @@ class LomLiveBackend:
         entries = normalize_live_scale_catalog(self._raw_scale_catalog())
         return tuple((entry.name, entry.intervals) for entry in entries)
 
-    def song_scale_catalog(self) -> tuple[tuple[str, tuple[int, ...]], ...]:
-        return self.scale_catalog()
-
     def set_song_scale_name(self, scale_name: str) -> bool:
         if not isinstance(scale_name, str):
             return False

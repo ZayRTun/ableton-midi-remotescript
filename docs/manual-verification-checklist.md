@@ -697,10 +697,12 @@ root selector palette).
   Holding TYPE in the overlay does nothing.
 - [ ] **V10 — External root/scale change while overlay open**: With the
   overlay open, change Live's global root note externally (or via a test
-  harness) and trigger refresh. Expected: the overlay stays open, the new
+  harness) and trigger refresh or wait for the ~50 ms playback poll, which
+  must also detect the change when Song scale listeners are unavailable.
+  Expected: the overlay stays open, the new
   root pad is bright warm yellow, other root pads dim blue, and the picker
   resets to degree 1 at the new root. Then change Live's global scale
-  externally and refresh. Expected: the overlay stays open, its current bank
+  externally and refresh or wait for the playback poll. Expected: the overlay stays open, its current bank
   follows the newly active scale, and the next encoder/S3/S4 action renders
   the synchronized state.
 - [ ] **V11 — Overlay scale entry code**: On Track B in Melodic Select,

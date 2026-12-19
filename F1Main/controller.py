@@ -221,6 +221,10 @@ class SequencerController:
         return self._overlay_mode
 
     @property
+    def _overlay_active(self) -> bool:
+        return self._overlay_mode is OverlayMode.SCALE_KEY
+
+    @property
     def active_selection(self):
         return self._active_selection
 
@@ -314,6 +318,13 @@ class SequencerController:
         ):
             self._refresh_state()
             return
+        if (
+            self._track_mode is TrackMode.MELODIC
+            and self._scale_signature is not None
+            and self._observed_scale_signature() != self._scale_signature
+        ):
+            self._refresh_state()
+            return
         previous_playhead = self._playhead_step
         self._refresh_playback_state()
         self._refresh_sync_led()
@@ -337,7 +348,7 @@ class SequencerController:
         self._track_mode = self._current_track_mode()
         mode_changed = self._track_mode is not mode_before
         if (
-            self._overlay_mode is OverlayMode.SCALE_KEY
+            self._overlay_active
             and self._track_mode is not TrackMode.MELODIC
         ):
             self._overlay_mode = OverlayMode.NONE
@@ -401,24 +412,30 @@ class SequencerController:
         self._refresh_display()
         self._report_refresh_errors()
 
-    def _refresh_scale(self, reset_window: bool) -> bool:
+    def _observed_scale_signature(self):
         root_note = safe_call(self._backend.song_root_note, default=0)
         intervals = safe_call(
             lambda: tuple(self._backend.song_scale_intervals()), default=()
         )
         scale_name = safe_call(self._backend.song_scale_name, default="")
+        if not isinstance(scale_name, str):
+            scale_name = ""
+        return (root_note, scale_name, intervals)
+
+    def _refresh_scale(self, reset_window: bool) -> bool:
+        root_note, scale_name, intervals = self._observed_scale_signature()
         raw_catalog = safe_call(
             lambda: tuple(self._backend.scale_catalog() or ()), default=()
         )
         if not isinstance(raw_catalog, tuple):
             raw_catalog = ()
-        self._scale_name = scale_name if isinstance(scale_name, str) else ""
+        self._scale_name = scale_name
         self._scale_catalog = build_scale_catalog(
             raw_catalog,
             active_name=self._scale_name,
             active_intervals=intervals,
         )
-        if self._overlay_mode is OverlayMode.SCALE_KEY:
+        if self._overlay_active:
             self._sync_overlay_bank()
         signature = (root_note, scale_name, intervals)
         changed = signature != self._scale_signature or self._scale is None
@@ -468,9 +485,7 @@ class SequencerController:
         if self._scale is None:
             return 0
         lowest = self._melodic_min_degree
-        highest = max(
-            lowest, self._melodic_max_degree - (PAD_COUNT - 1)
-        )
+        highest = max(lowest, self._melodic_max_degree)
         return max(lowest, min(highest, int(start)))
 
     def _refresh_clip_state(self) -> None:
@@ -583,7 +598,7 @@ class SequencerController:
         return None
 
     def _pad_colour_for(self, index: int) -> PadColour:
-        if self._overlay_mode is OverlayMode.SCALE_KEY:
+        if self._overlay_active:
             return self._overlay_pad_colour(index)
         if self._track_mode is TrackMode.MELODIC:
             if self._picker_mode is MelodicPickerMode.CHORDS:
@@ -773,7 +788,7 @@ class SequencerController:
         self._refresh_sync_led()
 
     def _type_led_state(self) -> LedState:
-        if self._overlay_mode is OverlayMode.SCALE_KEY:
+        if self._overlay_active:
             return LedState.DIM
         if (
             self._track_mode is TrackMode.MELODIC
@@ -792,13 +807,13 @@ class SequencerController:
         )
 
     def _dispatch_pad_press(self, index: int) -> None:
-        if self._overlay_mode is OverlayMode.SCALE_KEY:
+        if self._overlay_active:
             self._on_overlay_pad_press(index)
             return
         self._on_pad_press(index)
 
     def _dispatch_pad_release(self, index: int) -> None:
-        if self._overlay_mode is OverlayMode.SCALE_KEY:
+        if self._overlay_active:
             return
         self._on_pad_release(index)
 
@@ -806,7 +821,7 @@ class SequencerController:
         if name == "TYPE":
             self._on_type_press()
             return
-        if self._overlay_mode is OverlayMode.SCALE_KEY:
+        if self._overlay_active:
             self._on_overlay_button_press(name)
             return
         self._on_button_press(name)
@@ -816,7 +831,7 @@ class SequencerController:
             self._on_type_release()
 
     def _dispatch_encoder_turn(self, delta: int) -> None:
-        if self._overlay_mode is OverlayMode.SCALE_KEY:
+        if self._overlay_active:
             self._on_overlay_encoder_turn(delta)
             return
         self._on_encoder_turn(delta)
@@ -833,7 +848,7 @@ class SequencerController:
     def _on_type_press(self) -> None:
         if self._type_pressed_at is not None:
             return
-        if self._overlay_mode is OverlayMode.SCALE_KEY or self._in_melodic_select():
+        if self._overlay_active or self._in_melodic_select():
             self._type_pressed_at = self._now()
             self._type_hold_triggered = False
             return
@@ -849,7 +864,7 @@ class SequencerController:
         self._type_hold_triggered = False
         if not was_pressed or hold_triggered:
             return
-        if self._overlay_mode is OverlayMode.SCALE_KEY:
+        if self._overlay_active:
             self._exit_overlay()
         elif self._in_melodic_select():
             self._toggle_picker_mode()
@@ -862,7 +877,7 @@ class SequencerController:
         if self._now() < self._type_pressed_at + TYPE_HOLD_SECONDS:
             return
         self._type_hold_triggered = True
-        if self._overlay_mode is OverlayMode.SCALE_KEY:
+        if self._overlay_active:
             return
         if self._in_melodic_select():
             self._enter_overlay()
@@ -870,7 +885,7 @@ class SequencerController:
             self._report_status(TYPE_UNAVAILABLE_MESSAGE)
 
     def _enter_overlay(self) -> None:
-        if self._overlay_mode is OverlayMode.SCALE_KEY or not self._in_melodic_select():
+        if self._overlay_active or not self._in_melodic_select():
             return
         self.release_all()
         self._overlay_mode = OverlayMode.SCALE_KEY
@@ -882,7 +897,7 @@ class SequencerController:
             self._show_display(code)
 
     def _exit_overlay(self) -> None:
-        if self._overlay_mode is not OverlayMode.SCALE_KEY:
+        if not self._overlay_active:
             return
         self._overlay_mode = OverlayMode.NONE
         self._render_pads()
@@ -905,10 +920,9 @@ class SequencerController:
         if catalog is None:
             self._overlay_bank_index = None
             return
-        bank_index = catalog.bank_index_for(self._scale_name)
-        if bank_index is None:
-            bank_index = catalog.unknown_bank_index()
-        self._overlay_bank_index = bank_index
+        self._overlay_bank_index = catalog.active_bank_index(
+            self._scale_name
+        )
 
     def _current_scale_code(self) -> int | None:
         catalog = self._scale_catalog
@@ -926,16 +940,10 @@ class SequencerController:
         if bank_index is None:
             self._sync_overlay_bank()
             bank_index = self._overlay_bank_index
-        entries = catalog.bank_entries(bank_index)
-        if not entries:
+        target = catalog.next_scale(bank_index, self._scale_name, delta)
+        if target is None:
             return
-        match = catalog.find(self._scale_name)
-        if match is not None and match[2] == bank_index:
-            current_position = match[3]
-        else:
-            current_position = -1 if delta > 0 else 0
-        target_position = (current_position + int(delta)) % len(entries)
-        self._select_overlay_scale(entries[target_position])
+        self._select_overlay_scale(target)
 
     def _switch_overlay_bank(self, delta: int) -> None:
         catalog = self._scale_catalog
@@ -943,9 +951,7 @@ class SequencerController:
             return
         current = self._overlay_bank_index
         if current is None:
-            current = catalog.bank_index_for(self._scale_name)
-            if current is None:
-                current = catalog.unknown_bank_index()
+            current = catalog.active_bank_index(self._scale_name)
         target_bank = catalog.next_nonempty_bank(current, delta)
         if target_bank is None:
             return
