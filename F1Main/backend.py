@@ -338,6 +338,36 @@ def _is_drum_rack_device(device) -> bool:
     )
 
 
+def _iter_device_tree(devices, _seen=None, _depth=0):
+    """Yield devices and any devices nested inside their rack chains.
+
+    Drum Rack presets can live inside an Instrument Rack chain, so mode and
+    pad detection must inspect nested devices rather than only the selected
+    track's top-level device list.
+    """
+    if _depth > 16:
+        return
+    if _seen is None:
+        _seen = set()
+    for device in devices or ():
+        identity = id(device)
+        if identity in _seen:
+            continue
+        _seen.add(identity)
+        yield device
+        try:
+            chains = list(getattr(device, "chains", None) or ())
+        except Exception:
+            chains = ()
+        for chain in chains:
+            try:
+                nested = list(getattr(chain, "devices", None) or ())
+            except Exception:
+                nested = ()
+            for child in _iter_device_tree(nested, _seen, _depth + 1):
+                yield child
+
+
 def _drum_pad_is_populated(pad) -> bool:
     chains = getattr(pad, "chains", None)
     if chains is None:
@@ -514,7 +544,7 @@ class LomLiveBackend:
         if track is None or not getattr(track, "has_midi_input", False):
             return TrackMode.NONE
         devices = list(getattr(track, "devices", ()) or ())
-        if any(_is_drum_rack_device(device) for device in devices):
+        if any(_is_drum_rack_device(device) for device in _iter_device_tree(devices)):
             return TrackMode.DRUM
         if devices:
             return TrackMode.MELODIC
@@ -528,7 +558,7 @@ class LomLiveBackend:
             devices = getattr(track, "devices", ()) or ()
         except Exception:
             return None
-        for device in devices:
+        for device in _iter_device_tree(devices):
             if _is_drum_rack_device(device):
                 return device
         return None

@@ -5,6 +5,7 @@ from unittest import mock
 
 from F1Main.backend import ClipKind, ClipNote, ClipNoteUpdate, TrackMode
 from tests.fakes.live import (
+    FakeChain,
     FakeDevice,
     FakeDeviceParameter,
     FakeDrumPad,
@@ -132,6 +133,32 @@ class FakeLomBackendTests(unittest.TestCase):
         self.assertEqual(backend.selected_track_mode(), TrackMode.NONE)
         song.select_track(empty_track)
         self.assertEqual(backend.selected_track_mode(), TrackMode.NONE)
+
+    def test_drum_rack_nested_inside_rack_is_detected_as_drum_mode(self):
+        inner_rack = make_drum_rack((36, 40))
+        outer_rack = FakeDevice(name="808 Boom Kit")
+        outer_rack.chains = [FakeChain(devices=[inner_rack])]
+        track = FakeTrack(name="Drums", devices=[outer_rack])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLomBackend(song)
+
+        self.assertEqual(backend.selected_track_mode(), TrackMode.DRUM)
+        self.assertEqual(
+            [slot.note for slot in backend.drum_pads() if slot.populated],
+            [36, 40],
+        )
+
+    def test_rack_without_drum_rack_stays_melodic(self):
+        inner = FakeDevice(name="Drift")
+        outer = FakeDevice(name="Instrument Rack")
+        outer.chains = [FakeChain(devices=[inner])]
+        track = FakeTrack(name="Synth", devices=[outer])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLomBackend(song)
+
+        self.assertEqual(backend.selected_track_mode(), TrackMode.MELODIC)
 
     def test_make_drum_rack_models_sixteen_visible_pads(self):
         rack = make_drum_rack((36, 40), empty_notes=(38,))
