@@ -455,9 +455,11 @@ class FakeSong:
         root_note=0,
         scale_name="Major",
         scale_intervals=None,
+        scale_catalog=None,
     ):
         self._root_note = int(root_note)
         self._scale_name = str(scale_name)
+        self.scale_catalog = scale_catalog
         self._scale_intervals = list(
             scale_intervals
             if scale_intervals is not None
@@ -541,7 +543,41 @@ class FakeSong:
     @scale_name.setter
     def scale_name(self, value):
         self._scale_name = value
+        intervals_changed = self._apply_scale_catalog_intervals(value)
         self._notify_scale_listeners("scale_name")
+        if intervals_changed:
+            self._notify_scale_listeners("scale_intervals")
+
+    def _apply_scale_catalog_intervals(self, scale_name):
+        catalog = self.scale_catalog
+        if not catalog:
+            return False
+        try:
+            iterator = list(catalog)
+        except Exception:
+            return False
+        for entry in iterator:
+            if isinstance(entry, dict):
+                name = entry.get("name")
+                intervals = entry.get("intervals")
+            elif isinstance(entry, (tuple, list)) and len(entry) >= 2:
+                name, intervals = entry[0], entry[1]
+            else:
+                name = getattr(entry, "name", None)
+                intervals = getattr(entry, "intervals", None)
+            if name != scale_name:
+                continue
+            try:
+                self._scale_intervals = list(intervals)
+            except Exception:
+                return False
+            return True
+        return False
+
+    def get_all_scales_ordered(self):
+        if self.scale_catalog is None:
+            return []
+        return self.scale_catalog
 
     @property
     def scale_intervals(self):
