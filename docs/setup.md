@@ -162,7 +162,7 @@ Select both the track and a Session clip slot before playing the F1.
 | Audio track (or track without MIDI input) | **None** | Safe no-op; status/log message. |
 
 Mode re-evaluates when the selected track changes, when the selected track's
-device list changes (detected on the 20 ms playback poll and on refresh), and
+device list changes (detected on the 50 ms fallback playback poll and on refresh), and
 on scale/root changes. Default active selection: lowest populated Drum Rack
 pad (Drum; if no pad is populated there is no active selection until the
 encoder cycles onto a pad), scale root / degree 1 (Melodic Notes), or
@@ -762,10 +762,13 @@ transient values.
   clip actually playing. Stopped transport, non-playing/empty slot, audio
   clip, or audio/empty track show no playhead highlight. Select mode never
   shows the playhead colour.
-- **Polling and LED updates**: `F1Main` adds a `_Framework` looping task every
-  20 ms (`PLAYBACK_POLL_INTERVAL = 0.02`) that calls
-  `SequencerController.tick()` to update playback, SYNC LED, display expiry,
-  and to detect track-mode changes; the task is killed on `disconnect()`.
+- **Event-driven updates + fallback poll**: `F1Main` registers a
+  `Song.current_song_time` listener (when available) that calls
+  `SequencerController.tick()` on each time update, so playhead movement is
+  driven by Live's transport updates rather than by a timer alone. A 50 ms
+  `_Framework` looping task (`PLAYBACK_POLL_INTERVAL = 0.05`) remains as a
+  fallback for mode changes, SYNC LED, display transient expiry, and
+  environments without the listener; both are cleaned up on `disconnect()`.
   `_render_pads()` only sends CCs for pads whose colour actually changed, so
   a playhead step transition sends two pad CCs (old step, new step) instead
   of all 16. Track/clip-slot refresh hooks, scale listeners, and the
@@ -786,7 +789,7 @@ transient values.
 - **SYNC** (CC 12) toggles Live's transport: `Song.start_playing()` when
   stopped, `Song.stop_playing()` when playing. SYNC LED is bright while
   `Song.is_playing` and off while stopped. The LED follows external transport
-  changes on every playback poll (20 ms) and via the
+  changes on every playback poll (50 ms fallback) and via the
   `Song.is_playing` listener when Live provides one. A failed backend call
   is a safe no-op with `TRANSPORT_FAILED_MESSAGE` logged/shown.
 - **REVERSE** (CC 15) calls `Song.undo()`. After a successful undo the

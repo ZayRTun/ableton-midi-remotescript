@@ -19,7 +19,7 @@ from .events import Refresh
 from .midi_output import F1MidiOutput
 from .midi_translation import translate_cc
 
-PLAYBACK_POLL_INTERVAL = 0.02
+PLAYBACK_POLL_INTERVAL = 0.05
 
 
 class F1Main(ControlSurface):
@@ -43,9 +43,11 @@ class F1Main(ControlSurface):
         self._scale_listeners = []
         self._view_listeners = []
         self._transport_listeners = []
+        self._song_time_listeners = []
         self._observe_scale()
         self._observe_view()
         self._observe_transport()
+        self._observe_song_time()
         self.request_rebuild_midi_map()
         self.log_message("F1Main loaded controls=%d" % len(self.controls))
         self.show_message("F1Main loaded")
@@ -202,11 +204,41 @@ class F1Main(ControlSurface):
                 pass
         self._transport_listeners = []
 
+    def _observe_song_time(self):
+        song = self.song()
+        callback = self._on_current_song_time_changed
+        add_listener = getattr(song, "add_current_song_time_listener", None)
+        remove_listener = getattr(
+            song, "remove_current_song_time_listener", None
+        )
+        if not callable(add_listener) or not callable(remove_listener):
+            return
+        try:
+            add_listener(callback)
+            self._song_time_listeners.append((remove_listener, callback))
+        except Exception:
+            self.log_message(
+                "F1Main: could not observe Song.current_song_time"
+            )
+
+    def _on_current_song_time_changed(self, *args):
+        if self._controller is not None:
+            self._controller.tick()
+
+    def _remove_song_time_listeners(self):
+        for remove_listener, callback in self._song_time_listeners:
+            try:
+                remove_listener(callback)
+            except Exception:
+                pass
+        self._song_time_listeners = []
+
     def disconnect(self):
         self._stop_playback_poll()
         self._remove_scale_listeners()
         self._remove_view_listeners()
         self._remove_transport_listeners()
+        self._remove_song_time_listeners()
         if self._controller is not None:
             self._controller.release_all()
             self._controller = None

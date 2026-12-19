@@ -460,7 +460,7 @@
 - [ ] **T1 — SYNC toggle + LED**: Press SYNC while stopped. Expected: Live
   song starts playing; SYNC LED bright. Press again while playing: playback
   stops; SYNC LED off. Start/stop from Live's own transport controls:
-  SYNC LED follows within ~20 ms (and immediately if the transport listener
+  SYNC LED follows within ~50 ms (and immediately if the transport listener
   is available). No error logged; if backend fails, a safe no-op status
   `F1Main: failed to toggle Song transport` is shown.
 - [ ] **T2 — REVERSE undo of empty-slot step ON**: On an empty MIDI slot in
@@ -493,7 +493,7 @@
   restored; audio/empty enters safe None mode.
 - [ ] **T7 — Track type change re-evaluates mode**: Load/remove a Drum Rack
   on the selected MIDI track (or remove its instrument) while F1Main is
-  loaded. Expected: within the next refresh/20 ms poll, mode and pads update
+  loaded. Expected: within the next refresh/fallback poll, mode and pads update
   appropriately (Drum↔Melodic↔None); no crash or stale pad colours.
 - [ ] **T8 — Clip-slot change on same track**: In Steps on a MIDI track,
   change the selected clip slot (e.g. different scene's slot) while a step

@@ -535,6 +535,25 @@ class PlaybackShellTests(unittest.TestCase):
             [message[2] for message in self._pad_colour_messages()],
         )
 
+    def test_song_time_listener_updates_playhead_without_poll_tick(self):
+        main = self._create_with_bridge()
+        self._enter_steps(main)
+        self.song.start_playing()
+        self.slot.is_playing = True
+        self.slot.clip.playing_position = 0.25
+        self.main_c_instance.sent_midi.clear()
+
+        self.song.current_song_time = 0.25
+
+        self.assertIn(
+            (
+                0xBC,
+                control_map.PAD_CCS[1],
+                PAD_COLOUR_MIDI_VALUES[PadColour.PLAYHEAD],
+            ),
+            self.main_c_instance.sent_midi,
+        )
+
     def test_disconnect_stops_poll_task(self):
         main = self._create_with_bridge()
         self._enter_steps(main)
@@ -550,6 +569,7 @@ class PlaybackShellTests(unittest.TestCase):
         self.assertTrue(poll_task.is_killed)
 
         self.slot.clip.playing_position = 0.25
+        self.song.current_song_time = 0.25
         main._tasks.run_all()
         self.assertEqual(self.main_c_instance.sent_midi, [])
 

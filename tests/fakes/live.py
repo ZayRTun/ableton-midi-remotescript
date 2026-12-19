@@ -476,7 +476,8 @@ class FakeSong:
         self._is_playing_listeners = []
         self._session_record = False
         self.midi_recording_quantization = RecordingQuantization.SIXTEENTH
-        self.current_song_time = 0.0
+        self._current_song_time = 0.0
+        self._current_song_time_listeners = []
         self.undo_calls = 0
         self.begin_undo_step_calls = 0
         self.end_undo_step_calls = 0
@@ -506,6 +507,23 @@ class FakeSong:
     def remove_is_playing_listener(self, callback):
         if callback in self._is_playing_listeners:
             self._is_playing_listeners.remove(callback)
+
+    @property
+    def current_song_time(self):
+        return self._current_song_time
+
+    @current_song_time.setter
+    def current_song_time(self, value):
+        self._current_song_time = float(value)
+        for callback in list(self._current_song_time_listeners):
+            callback()
+
+    def add_current_song_time_listener(self, callback):
+        self._current_song_time_listeners.append(callback)
+
+    def remove_current_song_time_listener(self, callback):
+        if callback in self._current_song_time_listeners:
+            self._current_song_time_listeners.remove(callback)
 
     @property
     def root_note(self):
