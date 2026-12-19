@@ -1,8 +1,8 @@
 # Setup and User Guide: Kontrol F1 Sequencer Remote Scripts (V1/V2)
 
 This is the complete setup and behaviour guide for the **V1 Sequencer page**
-and the V2 control framework / Scale/Key overlay of the Kontrol F1 MIDI
-Remote Scripts: Ableton Live 12 Lite on macOS with one Native Instruments
+and the V2 control framework, Scale/Key overlay, scale banks, and chord
+formulas of the Kontrol F1 MIDI Remote Scripts: Ableton Live 12 Lite on macOS with one Native Instruments
 Traktor Kontrol F1 (mk1).
 
 Related documents:
@@ -204,7 +204,7 @@ faders are absolute CCs; the encoder turn is relative/endless.
 | SIZE | 17 | Button, Momentary | Cycles armed step parameter (Velocity/Gate/Pitch/Nudge); display flashes code. |
 | BROWSE | 18 | Button, Momentary | Toggles Select ↔ Steps; LED bright in Steps. |
 | Pads 1–16 | 20–35 | Pad, Momentary | 4×4 grid; LED On = For MIDI In, Color Mode = Indexed. Physical rows top→bottom: 32–35, 28–31, 24–27, 20–23. Select order is bottom-left → top-right (pad 1 = CC 20, pad 16 = CC 35); Steps order is top-left → bottom-right (step 1 = CC 32, step 16 = CC 23). In the Scale/Key overlay pads 1–12 select roots C–B and pads 13–16 are off/inert. |
-| Bottom row S1–S4 (STOP 1–4) | 37–40 | Button, Momentary | S1 = chord 7th toggle (later V2 stage: chord formula); S2 = inversion cycle; S3 = bank −; S4 = bank +. In the Scale/Key overlay S3/S4 switch scale banks cyclically, skipping empty banks and selecting the first scale in the target bank. |
+| Bottom row S1–S4 (STOP 1–4) | 37–40 | Button, Momentary | S1 = chord formula cycle (scale-bound 1–8, Chromatic 1–15; LED bright for seventh/extended formulas); S2 = inversion cycle (root/1st/2nd, display 0/1/2); S3 = bank −; S4 = bank +. In the Scale/Key overlay S3/S4 switch scale banks cyclically, skipping empty banks and selecting the first scale in the target bank. |
 | Encoder push | 41 | Button, Momentary | Auditions the active selection (short note/chord/drum hit); blocked with status in the Scale/Key overlay. |
 | Encoder turn | 42 | CC, relative/endless | 1–63 = clockwise/next; 65–127 = counter-clockwise/previous (`value − 128`); 0/64 = no move. In the Scale/Key overlay it cycles scales within the current bank with wrap-around. |
 | 7-segment display | 43 | Output / display value CC | Script sends CC 43 values on channel 13 (`0xB0 | 12 = 0xBC`). Confirm display assignment on hardware. |
@@ -322,7 +322,7 @@ whose LED state the script drives need **LED On = `For MIDI In`**:
 | TYPE | Off in Melodic Notes, bright in Melodic Chords, dim while the Scale/Key overlay is active (reflects retained picker mode otherwise). |
 | CAPTURE | Bright while recording, off otherwise. |
 | SYNC | Bright while `Song.is_playing`, off otherwise (follows external transport changes too). |
-| S1 | Bright while the chord 7th flag is enabled, off otherwise. |
+| S1 | Bright when the active chord formula includes a seventh or extended harmony (scale-bound Seventh, Ninth, 1-4-7; Chromatic Major 7, Minor 7, Dominant 7, Dominant 9, Minor 7b5, Diminished 7, Quartal), off otherwise. |
 | S2, S3, S4, QUANT, REVERSE, SIZE, encoder push | No LED state in V1; the script sends OFF (0) to every mapped button's CC on each render, so only enable `For MIDI In` on these if you want them script-forced dark. |
 
 At minimum configure `LED On = For MIDI In` on BROWSE, TYPE, CAPTURE, SYNC,
@@ -361,6 +361,7 @@ Numeric codes sent by the script:
 | QUANT press | `0`, `4`, `8`, `108`, `16`, `116`, `32` | Quantization: `0` Off, `4` 1/4, `8` 1/8, `108` 1/8T (`08`+dot = `8•`), `16` 1/16, `116` 1/16T (`16`+dot), `32` 1/32. Default is `16`. |
 | Overlay root pad 1–12 | `1`–`12` | Selected root pitch code: 1 C, 2 C#/Db, 3 D, 4 D#/Eb, 5 E, 6 F, 7 F#/Gb, 8 G, 9 G#/Ab, 10 A, 11 A#/Bb, 12 B. Selecting the active root still shows its code. |
 | Overlay entry / scale selection / S3/S4 bank switch | `1`–`NN` | 1-based global scale catalog index in the ordered banks (Main, then Pentatonic/Blues/Symmetric, then Other sorted case-insensitively). With the fallback or full curated Live catalog: 1 Major, 2 Minor, 3 Dorian, 4 Phrygian, 5 Lydian, 6 Mixolydian, 7 Locrian, 8 Harmonic Minor, 9 Melodic Minor, 10 Major Pentatonic, 11 Minor Pentatonic, 12 Minor Blues, 13 Whole Tone, 14 Half-whole Diminished, 15 Whole-half Diminished, 16 Chromatic; Other scales follow from 17. Selecting the active scale still shows its code. See [control-framework.md](control-framework.md) section 7.2. |
+| S1 press (Chords Select only) | `1`–`8` or `1`–`15` | 1-based chord formula index in the active family: scale-bound `1` Triad … `8` Octave; Chromatic `1` Major … `15` Trichord. Wraps to `1`; see section 8.4 and [control-framework.md](control-framework.md) section 7.4. |
 | S2 press (Chords Select only) | `1`, `2`, `0` | New inversion after cycling: first press `1`, second `2`, third wraps to `0` (root). |
 | Select pad press / encoder selection cycle | `1`–`16` or `1`–`N` | Drum pad number `1`–`16` (local to the 16-pad window); melodic note scale degree `1`–`N` (usually `1`–`7`); chord root degree `1`–`N`. |
 | S3/S4 outside the overlay | `1`–`NN` | Device parameter bank number (intended as two-digit `01`–`NN`); script sends integer 1–NN. |
@@ -461,46 +462,91 @@ mode and in Steps mode (tap or hold reports `TYPE_UNAVAILABLE_MESSAGE`) and
 retains the current picker mode. Releasing TYPE after a hold has no further
 action.
 
-- Chords are built from Live's global scale: the triad for a scale degree d
-  uses absolute scale degrees d, d+2, and d+4, wrapping across octaves; the
-  seventh adds d+6. Live root/scale changes update the chords.
+- Chord formulas come from the active scale family. A scale is **Chromatic**
+  when its intervals are the 12-semitone scale `0`–`11`; every other scale
+  uses the **scale-bound** family. Live root/scale changes update the chords
+  without transposing existing clip notes.
+- **Scale-bound formulas** use scale-degree offsets above the chord root
+  (`N` is the scale degree count):
+
+  | S1 index | Formula | Offsets | S1 LED |
+  |---:|---|---|---|
+  | 1 | Triad | `0, 2, 4` | Off |
+  | 2 | Seventh | `0, 2, 4, 6` | Bright |
+  | 3 | Ninth | `0, 2, 4, 6, 8` | Bright |
+  | 4 | Sus4 | `0, 3, 4` | Off |
+  | 5 | Fifth | `0, 4` | Off |
+  | 6 | Third | `0, 2` | Off |
+  | 7 | 1-4-7 | `0, 3, 6` | Bright |
+  | 8 | Octave | `0, N` | Off |
+
+- **Chromatic formulas** use fixed semitone offsets above the chord root:
+
+  | S1 index | Formula | Offsets | S1 LED |
+  |---:|---|---|---|
+  | 1 | Major | `0, 4, 7` | Off |
+  | 2 | Minor | `0, 3, 7` | Off |
+  | 3 | Sus4 | `0, 5, 7` | Off |
+  | 4 | Major 7 | `0, 4, 7, 11` | Bright |
+  | 5 | Minor 7 | `0, 3, 7, 10` | Bright |
+  | 6 | Dominant 7 | `0, 4, 7, 10` | Bright |
+  | 7 | Dominant 9 | `0, 4, 7, 10, 14` | Bright |
+  | 8 | Minor 7b5 | `0, 3, 6, 10` | Bright |
+  | 9 | Diminished 7 | `0, 3, 6, 9` | Bright |
+  | 10 | Augmented | `0, 4, 8` | Off |
+  | 11 | Octave | `0, 12` | Off |
+  | 12 | Perfect 4 | `0, 5` | Off |
+  | 13 | Perfect 5 | `0, 7` | Off |
+  | 14 | Quartal | `0, 5, 10, 15` | Bright |
+  | 15 | Trichord | `0, 5, 11` | Off |
+
 - All **16 pads** present 16 consecutive chord roots in scale-degree order
   across octaves: pads 1–7 are degrees I–vii in the window's first octave,
   pads 8–14 continue degrees 1–7 in the next octave, and so on. Short scales
   (N < 7) simply repeat their degree cycle across the 16 pads. Pads whose
-  chord would exceed MIDI 0–127 are off.
-- Default active selection in Chords sub-mode is the degree-1 triad at the
-  octave-3 root. Pressing a chord pad selects the whole chord, shows its
-  root scale degree `1`–`N` on the display, and auditions all chord tones
-  together through the bridge: Note On (velocity 100) for each tone on press,
-  Note Off for each tone on release. Missing bridge still allows
-  selection/display.
-- Pad colours: active chord bright green; pads whose complete current voicing
-  appears anywhere in the selected clip (full clip range, not only the first
-  bar) dim green presence hint; other valid pads dim blue; out-of-range pads
-  off.
+  root-position voicing cannot fit within MIDI 0–127 are unavailable/off.
+- Default active selection in Chords sub-mode is the degree-1 chord at the
+  octave-3 root using the retained current formula and inversion. Pressing a
+  chord pad selects the whole chord, shows its root scale degree `1`–`N` on
+  the display, and auditions all chord tones together through the bridge:
+  Note On (velocity 100) for each tone on press, Note Off for each tone on
+  release. Missing bridge still allows selection/display. Pressing an
+  unavailable chord pad reports `F1Main: no active selection` and does not
+  audition or change selection.
+- Pad colours: active chord bright green; pads whose complete current
+  formula/inversion voicing appears anywhere in the selected clip (full clip
+  range, not only the first bar) dim green presence hint; other valid pads
+  dim blue; out-of-range/unavailable pads off.
 - Encoder turn moves the active chord root by whole scale degrees across the
   full range, scrolling the 16-pad window by degrees to keep it visible; the
-  display shows the new root degree. The selected seventh/inversion apply to
-  every pad.
-- **S1 (STOP 1, CC 37)** toggles a diatonic seventh for the chord picker:
-  triad ↔ degrees d, d+2, d+4, d+6 (wrapping, ascending, duplicate-free).
-  S1 LED is bright while seventh is enabled and off otherwise.
-- **S2 (STOP 2, CC 38)** cycles chord inversion root → 1st → 2nd → root and
-  briefly shows the new number on the display (`1`, `2`, then `0` when
-  wrapping back). First inversion raises the lowest chord tone by an octave;
-  second inversion raises the two lowest chord tones by an octave; resulting
-  notes are re-sorted ascending. If a raised tone would collide with another
-  chord tone on a very short scale, it is raised further octaves until unique.
-  If any tone would exceed MIDI 127, the chord falls back to its root-position
-  voicing at the selected octave, keeping every note ascending,
-  duplicate-free, and within MIDI 0–127. S2 has no LED state requirement.
-- Seventh and inversion state apply to every degree chord and are retained
-  when leaving/re-entering Chords Select (and on track/mode changes); they
-  affect the active chord, its Select-mode press audition, presence
-  hints, and Steps matching. Switching voicing changes only the active
-  selection and never rewrites existing clip steps, so a step matches/removes
-  only the current voicing's notes.
+  display shows the new root degree. The selected formula and inversion apply
+  to every pad.
+- **S1 (STOP 1, CC 37)** cycles the active family's chord formula with
+  wrap-around and flash-shows its 1-based formula index (`1`–`8` scale-bound,
+  `1`–`15` Chromatic). The scale-bound and Chromatic families retain separate
+  formula indices; the fresh-script defaults are scale-bound `1 Triad` and
+  Chromatic `1 Major`. S1 LED is bright when the current formula has a
+  seventh or extended harmony (the Bright rows in the tables above) and off
+  otherwise.
+- **S2 (STOP 2, CC 38)** cycles the shared chord inversion root → 1st → 2nd
+  → root and briefly shows the new number on the display (`1`, `2`, then `0`
+  when wrapping back). First inversion raises the lowest chord tone by an
+  octave; second inversion raises the two lowest chord tones by an octave;
+  resulting notes are re-sorted ascending. If a raised tone would collide with
+  another chord tone on a short scale, it is raised further octaves until
+  unique. If any tone would exceed MIDI 127, the chord falls back to its
+  root-position voicing at the selected octave, keeping every note ascending,
+  duplicate-free, and within MIDI 0–127. If root position is outside range,
+  that pad is unavailable/off. S2 has no LED state requirement.
+- Formula indices and inversion are retained across TYPE Notes/Chords
+  toggles, track and clip changes, and root/scale changes (switching families
+  restores the target family's retained formula index); they reset only when
+  the script reloads. Changing formula/inversion keeps the active pad index
+  when its new voicing is valid, else falls back to pad 1 when valid, else
+  clears the active selection. They affect the active chord, its Select-mode
+  press audition, pad presence hints, and Steps matching. Changing voicing
+  never rewrites existing clip notes or steps, so a step matches/removes only
+  the current voicing's notes.
 - S1 and S2 are no-ops outside Chords Select (Drum mode, Melodic Notes
   sub-mode, and Steps mode) and report `MODIFIER_UNAVAILABLE_MESSAGE`; in
   particular S2 shows no inversion number there.
@@ -676,7 +722,7 @@ held.
 |---|---|---|
 | Velocity | 0–127, default 100 | All target notes get the raw MIDI velocity (`±1` per tick, clamped). Display raw value 0–127 (100–127 appear as `00`–`27` + dot on F1 hardware). |
 | Gate/Length | 1–16 steps, default 1 | Duration = steps × 0.25 beat (`±1` step per tick, clamped). Display steps `1`–`16`. Current steps derived by rounding `duration / 0.25` and clamping to 1–16. |
-| Pitch | scale degrees; default offset 0 | **Melodic only**; skipped/unavailable in Drum. Moves the held step's note or all chord tones by one scale degree per tick, staying in Live's global scale. For chords every tone and the chord root are transposed diatonically; the scale-degree mapping is strictly increasing, so tones stay distinct and ascending (including seventh/inversion voicings). Movement **clamps at the MIDI 0–127 boundary**: an out-of-range move stops at the furthest common scale-degree shift that keeps every moved tone (and root) inside MIDI 0–127, so notes stay in scale with no out-of-range MIDI notes. Display resulting scale degree of the note/chord root `1`–`7` (or `1`–`N`). |
+| Pitch | scale degrees; default offset 0 | **Melodic only**; skipped/unavailable in Drum. Moves the held step's note or all chord tones by one scale degree per tick, staying in Live's global scale. For chords every tone and the chord root are transposed diatonically; the scale-degree mapping is strictly increasing, so tones stay distinct and ascending (including formula/inversion voicings). Movement **clamps at the MIDI 0–127 boundary**: an out-of-range move stops at the furthest common scale-degree shift that keeps every moved tone (and root) inside MIDI 0–127, so notes stay in scale with no out-of-range MIDI notes. Display resulting scale degree of the note/chord root `1`–`7` (or `1`–`N`). |
 | Nudge | 0–99 (% of one step), default 0 | `start_time = step_start + (nudge / 100) × 0.25` beat; 0 = on grid, 99 = delayed 99% of a step (`±1` per tick, clamped). Display `0`–`99`. The nudged note remains in its step's ownership window (`99%` is below the `0.25 − 0.001` cell end), so its pad stays ON and pressing it again toggles it OFF normally. |
 
 New step notes always start with Velocity 100, Gate 1 step (0.25 beat),
@@ -849,7 +895,7 @@ transient values.
 - **Scale/root changes** refresh the Melodic picker, reset the window to the
   octave-3 root, and return to the default selection (scale root or Chords
   degree 1). Existing clip notes are never transposed or rewritten. Chord
-  seventh/inversion state is retained. If the Scale/Key overlay is open when
+  formula family indices and shared inversion are retained. If the Scale/Key overlay is open when
   an external root or scale change arrives, it stays open and synchronizes
   its current bank and scale to the new Live state.
 - All no-op/error feedback goes through one helper: log with `log_message`,
@@ -877,8 +923,8 @@ display code tables are documented in
   through the safe backend operation. Success refreshes the controller from
   Live, resets the picker window to the octave-3 root and the default
   selection (scale root in Notes, degree-1 chord in Chords), and re-renders
-  pads, LEDs, and presence hints; chord seventh/inversion state is retained
-  and existing clip notes are untouched. Selecting the already-active root
+  pads, LEDs, and presence hints; chord formula family indices and shared
+  inversion are retained and existing clip notes are untouched. Selecting the already-active root
   shows its code without writing Live or resetting selection. A failed write
   reports `ROOT_WRITE_FAILED_MESSAGE`, leaves state unchanged, keeps the
   overlay open, and allows retry.
@@ -912,8 +958,8 @@ display code tables are documented in
   picker. A different scale writes Live's `Song.scale_name` through the safe
   backend operation and refreshes from Live; success resets the picker
   window to the octave-3 root and default selection, re-renders pads, LEDs,
-  and presence hints, retains chord seventh/inversion state, and never
-  changes existing clip notes. A failed write reports
+  and presence hints, retains chord formula family indices and shared
+  inversion, and never changes existing clip notes. A failed write reports
   `SCALE_WRITE_FAILED_MESSAGE`, leaves Live and the F1 scale/selection state
   unchanged, and keeps the overlay open for retry. External Live scale
   changes apply the same reset and, if the overlay is open, keep it open and
@@ -928,7 +974,7 @@ display code tables are documented in
 
 ## 9. Pending hardware verification items (Live 12.1.11)
 
-The scripts load and 360 pure-Python unit tests pass outside Live, but the
+The scripts load and 366 pure-Python unit tests pass outside Live, but the
 following hardware/Live 12.1.11 details must be confirmed in the manual run.
 Each lists where to adjust code if the hardware/Live differs.
 
@@ -940,7 +986,8 @@ Each lists where to adjust code if the hardware/Live differs.
 | 4 | Live 12.1.11 `RecordingQuantization` enum names | `Live.Song.RecordingQuantization` (fallback `Live.RecordingQuantization`, then type of current value) with aliases in `LIVE_RECORDING_QUANTIZATION_ALIASES` and documented order `Off`, `1/4`, `1/8`, `1/8T`, `1/8+1/8T`, `1/16`, `1/16T`, `1/16+1/16T`, `1/32`. | Set QUANT choices while recording and confirm Live's `midi_recording_quantization` follows; Record OFF restores the previous value (including `1/8+1/8T` / `1/16+1/16T` if set before). Check Log.txt for errors. | Inspect the runtime enum member names in Live 12.1.11 and add correct alias spellings to `LIVE_RECORDING_QUANTIZATION_ALIASES` in `F1Main/backend.py` (and update the order only if Live's order differs). |
 | 5 | Additional hardware observations | Display formats values 0–99 literally and 100–127 as `00`–`27` + dot; bank display sends integer 1–NN; `Song.view.add_highlighted_clip_slot_listener` / `highlighted_clip_slot` observer is attempted at startup. | Confirm display formatting for 100–127 (QUANT `108`/`116`, velocity 100–127) and bank numbers; watch Log.txt for `F1Main: could not observe Song.view.highlighted_clip_slot`; confirm selecting another clip slot refreshes the Steps grid (the listener, scene/track hooks, or playback poll should trigger refresh). | If display formatting differs, adjust `show_display`/code mapping in `F1Main/midi_output.py`; if the clip-slot observer is unavailable in Live 12.1.11, add a suitable refresh trigger in `F1Main/main.py` (or document that selecting a slot can require a scene/track refresh) and update the checklist note. |
 | 6 | V2 TYPE hold gesture and Scale/Key overlay root write | TYPE tap toggles on release before 0.5 s; holding TYPE for 0.5 s (detected on the 50 ms poll / song-time tick) opens the overlay; `Song.root_note` is written and read back through `LomLiveBackend.set_song_root_note`. Overlay pads 1–12 map C–B to root codes 1–12, selected root bright yellow, other roots dim blue, pads 13–16 off; blocked buttons report `OVERLAY_ACTIVE_MESSAGE`; failed writes report `ROOT_WRITE_FAILED_MESSAGE` and keep the overlay open. | On Live 12.1.11 with F1 hardware, verify button release CC 0 is delivered for TYPE and other buttons, tap vs hold feel at ~0.5 s, overlay entry/exit, root pad map and colours, transient codes `1`–`12`, successful root write resetting the picker without changing clip notes, failed write behavior (if testable), and that overlay blocked/live controls match the matrix. | If Live does not deliver button release values or the display hold timing differs, adjust `F1Main/midi_translation.py` / `TYPE_HOLD_SECONDS` in `F1Main/controller.py`; if `Song.root_note` write/readback differs, adjust `LomLiveBackend.set_song_root_note` in `F1Main/backend.py`; update setup/checklist accordingly. |
-| 7 | V2 Live scale catalog, banks, and scale-name write | Catalog read tries `Song.get_all_scales_ordered()` then `Live.Song.get_all_scales_ordered()`, normalizes name/interval pairs, keeps first duplicate, drops malformed entries, and falls back to the built-in catalog when missing/failing/empty. Chromatic is synthesized when absent; unknown active scales are injected into Other. `Song.scale_name` is written and read back through `LomLiveBackend.set_song_scale_name`. Overlay encoder cycles within the current bank with wrap, `S3`/`S4` cycle banks skipping empty banks and selecting the first scale; entry and changes show 1-based global scale index codes; failed writes report `SCALE_WRITE_FAILED_MESSAGE` and keep the overlay open. | On Live 12.1.11, confirm the catalog method name/available return shape, that the normalized bank ordering and index code table match the scales Live exposes, that overlay entry/encoder/S3/S4 write `Song.scale_name` and `Song.scale_intervals` follows, that successful changes reset the picker while retaining seventh/inversion and leave clip notes unchanged, that same-scale selection is a no-op, and that external scale changes keep an open overlay synchronized. | If the LOM call spelling/return shape differs, adjust `LomLiveBackend._raw_scale_catalog` / normalization in `F1Main/backend.py` and `F1Main/scale.py`; if `Song.scale_name` write/readback differs, adjust `LomLiveBackend.set_song_scale_name`; update the code table and checklist if Live's catalog contents differ. |
+| 7 | V2 Live scale catalog, banks, and scale-name write | Catalog read tries `Song.get_all_scales_ordered()` then `Live.Song.get_all_scales_ordered()`, normalizes name/interval pairs, keeps first duplicate, drops malformed entries, and falls back to the built-in catalog when missing/failing/empty. Chromatic is synthesized when absent; unknown active scales are injected into Other. `Song.scale_name` is written and read back through `LomLiveBackend.set_song_scale_name`. Overlay encoder cycles within the current bank with wrap, `S3`/`S4` cycle banks skipping empty banks and selecting the first scale; entry and changes show 1-based global scale index codes; failed writes report `SCALE_WRITE_FAILED_MESSAGE` and keep the overlay open. | On Live 12.1.11, confirm the catalog method name/available return shape, that the normalized bank ordering and index code table match the scales Live exposes, that overlay entry/encoder/S3/S4 write `Song.scale_name` and `Song.scale_intervals` follows, that successful changes reset the picker while retaining chord formula/inversion and leave clip notes unchanged, that same-scale selection is a no-op, and that external scale changes keep an open overlay synchronized. | If the LOM call spelling/return shape differs, adjust `LomLiveBackend._raw_scale_catalog` / normalization in `F1Main/backend.py` and `F1Main/scale.py`; if `Song.scale_name` write/readback differs, adjust `LomLiveBackend.set_song_scale_name`; update the code table and checklist if Live's catalog contents differ. |
+| 8 | V2 Harmonizer chord formulas with S1/S2 | Scale-bound formulas (1–8) for non-Chromatic scales and fixed-semitone Chromatic formulas (1–15) for 12-semitone scales; separate retained formula indices per family, shared inversion 0–2; S1 cycles with wrap and shows 1-based index; S2 cycles root/1st/2nd; S1 LED bright for seventh/extended formulas; 16 pads are consecutive scale-degree roots across octaves; formula/inversion drive active voicing, presence hints, bridge audition, and Steps matching, with MIDI 0–127 voicing validation, collision resolution, root fallback, and unavailable pads off. | On Live 12.1.11/F1, verify S1 display indices and wrap in both families, S1 LED bright/off exactly per the formula tables, S2 inversion numbers and auditions, retention across TYPE/track/clip/root/scale changes and reset on reload, presence hints requiring the complete current voicing, Steps add/remove matching the current formula/inversion, high-pad unavailability/selection fallback, and that formula/inversion changes leave existing clip pitches untouched. | If formula offsets/order or LED rows differ from `F1Main/scale.py`, update the tables and controller tests; if MIDI-bound voicing/fallback or active-selection fallback needs adjustment, update `Scale.chord_voicing_with_formula` or `SequencerController._refresh_active_chord_voicing` and the checklist. |
 
 ## 10. Troubleshooting
 
@@ -967,7 +1014,7 @@ Each lists where to adjust code if the hardware/Live differs.
 | Notes emitted but no sound; or F1 pad presses produce no behaviour at all | IAC missing/routing vs Controller Editor channel/CC mismatch. | If Log.txt shows `F1Bridge note on`, the script is emitting and the problem is IAC/Live routing (IAC Bus 1 online, Track input enabled, track MIDI From/Monitor/Arm/volume). If F1 actions don't change state or log, check F1 is in MIDI mode (SHIFT LED), Page 1 active, all controls on MIDI channel 13 (zero-based 12), and CCs match section 7.2; verify with an external MIDI monitor. `F1Main` only registers its mapped CCs. |
 | Wrong control triggers / controls swapped | Controller Editor template CC/channel mismatch or old template/page active. | Compare each control in section 7.2 with Controller Editor and MIDI monitor; remember Page 1 vs Page 2 and SHIFT. If you intentionally change CCs, update `F1Main/control_map.py` (and `F1Main/midi_translation.py`/tests as needed). |
 | Pad LEDs don't follow the script (fixed colours, all off, or wrong colour) | `LED On` not `For MIDI In`, or Color Mode not `Indexed`, or provisional palette/dim bits mismatch. | Set pads `LED On = For MIDI In`, `Color Mode = Indexed`. Note palette/dim values in section 7.4 are provisional; confirm and update `F1Main/feedback.py` if colours are wrong. Ensure the F1 input/output in the Control Surface row are the F1 ports (feedback is sent on the row's Output). |
-| Button LEDs wrong | Button `LED On` not `For MIDI In`, or button LED polarity/config differs. | Set `LED On = For MIDI In` on BROWSE, TYPE, CAPTURE, SYNC, S1. TYPE is off in Notes, bright in Chords, and dim in the Scale/Key overlay. Buttons without script LED state (S2/S3/S4/QUANT/REVERSE/SIZE/encoder push) receive OFF (0) from the script; leave their `LED On` unconfigured if you want fixed LEDs. |
+| Button LEDs wrong | Button `LED On` not `For MIDI In`, or button LED polarity/config differs. | Set `LED On = For MIDI In` on BROWSE, TYPE, CAPTURE, SYNC, S1. TYPE is off in Notes, bright in Chords, and dim in the Scale/Key overlay. S1 is bright when the active chord formula includes a seventh or extended harmony, off otherwise. Buttons without script LED state (S2/S3/S4/QUANT/REVERSE/SIZE/encoder push) receive OFF (0) from the script; leave their `LED On` unconfigured if you want fixed LEDs. |
 | Display blank or wrong values | Display assignment not CC 43/channel 13, wrong output port, or display value source different. | Confirm display CC 43 on channel 13 in Controller Editor and that `F1Main` Output is the F1 output port. The script only sends values on changes/transients; display never blanks. For 100–127 expect `00`–`27` + dot; if display uses Note velocity or another CC/channel, update `DISPLAY_CC` / `F1MidiOutput.show_display`. |
 | Encoder turns wrong direction / does nothing | Encoder turn configured absolute or different relative format. | Set encoder turn CC 42 on channel 13, type relative/endless; expected values 1–63 clockwise, 65–127 counter-clockwise, 0/64 ignored. Adjust `encoder_turn_delta` in `F1Main/midi_translation.py` if the F1 encoding differs. |
 | Knob/fader changes don't move device parameter | No context device (Drum pad chain empty / no blue-hand device), pickup not yet caught, or parameter write failed. | Check status messages `NO_CONTEXT_DEVICE_MESSAGE` / `PARAMETER_WRITE_FAILED_MESSAGE`; ensure Melodic track has a device selected (blue hand) or Drum active pad has a device in its first chain. Move the control to catch the current value (pickup) before expecting changes; bank changes/track/device changes re-arm pickup. |

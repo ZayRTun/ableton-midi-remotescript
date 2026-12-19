@@ -202,10 +202,14 @@
   the 16-pad chord window scrolls to keep it visible; display flashes the
   new root degree; chord presentation, audition, and presence hints use the
   new chord voicing.
-- [ ] **C5 — S1 seventh toggle**: In Chords Select, press S1. Expected: S1
-  LED becomes bright; active chord gains its diatonic seventh (audition has
-  4 tones including seventh); presence hints use 4-note chord; pressing S1
-  again turns LED off and returns to triads.
+- [ ] **C5 — S1 scale-bound formula cycle**: In Chords Select on a
+  non-Chromatic scale, press S1 repeatedly through all eight formulas.
+  Expected: display flashes the 1-based index `1`–`8`; active chord voicing
+  follows the scale-bound table in setup guide §8.4 (`1` Triad, `2` Seventh,
+  `3` Ninth, `4` Sus4, `5` Fifth, `6` Third, `7` 1-4-7, `8` Octave); S1 LED
+  is bright only for indices 2, 3, and 7 and off for the others; the next
+  press after `8` wraps to `1` Triad and LED off; audition and presence
+  hints use the selected formula.
 - [ ] **C6 — S2 inversion cycle + display**: In Chords Select, press S2
   repeatedly. Expected: active chord cycles root → 1st inversion → 2nd
   inversion → root; display flashes `1`, then `2`, then `0`; voicing is
@@ -218,11 +222,11 @@
   reports `F1Main: S1/S2 require Melodic Chords Select mode`; S1 LED keeps
   reflecting retained state. (S1/S2 state is retained when returning to
   Chords Select.)
-- [ ] **C8 — Short-scale chords/7th/inversion**: With a pentatonic or short
-  scale (fewer than 7 notes), confirm all 16 pads continue the scale's
-  chord-degree cycle across octaves (out-of-range pads off), wrapped
-  triads/sevenths have distinct ascending pitches, inversions remain MIDI
-  0–127 safe and distinct, and no crash.
+- [ ] **C8 — Short-scale chord formulas/inversion**: With a pentatonic or
+  short scale (fewer than 7 notes), confirm all 16 pads continue the scale's
+  chord-degree cycle across octaves (out-of-range pads off), every formula
+  voicing has strictly ascending duplicate-free pitches within MIDI 0–127,
+  inversions remain MIDI-safe and distinct across formulas, and no crash.
 - [ ] **C9 — TYPE no-op outside Melodic Select**: Tap and hold TYPE on a
   Drum Rack track and in Steps mode. Expected: picker mode does not change,
   no overlay opens, status/log reports `F1Main: TYPE requires Melodic Select
@@ -270,7 +274,7 @@
 - [ ] **ST8 — Chords Steps toggle as unit / old voicing**: In Chords Steps,
   toggle step ON then OFF. Expected: ON adds all active chord tones together
   with shared start/duration 0.25/velocity 100 and no sound; OFF removes only
-  that chord's tones at that step, silently, leaving other notes untouched. Change S1/S2 voicing and revisit a step placed with the
+  that chord's tones at that step, silently, leaving other notes untouched. Change the S1 formula or S2 inversion and revisit a step placed with the
   old voicing: the old notes show as other notes (dim blue-grey), not as ON
   for the new voicing; toggling ON uses the new voicing without touching
   other notes.
@@ -548,7 +552,8 @@
   display CC 43 output works. Record any mismatch (setup guide §9 item 1/5).
 - [ ] **F6 — Button LEDs**: Confirm BROWSE bright in Steps/off in Select;
   TYPE off in Notes, bright in Chords, dim in the Scale/Key overlay
-  (retained on entering Steps); S1 bright with 7th/off; CAPTURE bright while
+  (retained on entering Steps); S1 bright when the active chord formula
+  includes a seventh/extended harmony, off otherwise; CAPTURE bright while
   recording/off; SYNC bright while playing/off, following external
   transport. S2/S3/S4/QUANT/REVERSE/SIZE/encoder push LEDs are sent OFF (0)
   when configured For MIDI In.
@@ -616,12 +621,13 @@
   record it (slot changes may then need a scene/track refresh or a follow-up
   refresh trigger per setup guide section 9 item 5).
 
-## 13. V2 control framework, Scale/Key overlay, and scale banks (Track B)
+## 13. V2 control framework, Scale/Key overlay, scale banks, and chord formulas (Track B)
 
-These checks exercise the ticket #16 overlay/control ownership and ticket #17
+These checks exercise the ticket #16 overlay/control ownership, ticket #17
 Live scale catalog, three scale banks, overlay encoder cycling, and S3/S4
-bank switching. Chord formulas are added by a later ticket; S1 still toggles
-the diatonic seventh for now.
+bank switching, and ticket #18 chord formulas with S1/S2. Final role-based
+pad colours for Melodic Notes/Chords (warm-yellow tonic pads) remain pending
+a later ticket.
 
 - [ ] **V1 — TYPE tap/hold gesture**: On Track B in Melodic Select, press
   TYPE briefly (<0.5 s) and release. Expected: the picker toggles only on
@@ -647,7 +653,7 @@ the diatonic seventh for now.
   degree 1 (and in Chords set S1/S2 voicing if desired), enter the overlay,
   and press a different root pad. Expected: Live's `Song.root_note` updates;
   the overlay stays open; Melodic Notes resets to the octave-3 new root and
-  Chords resets to the degree-1 chord with retained seventh/inversion; pad
+  Chords resets to the degree-1 chord with retained formula/inversion; pad
   colours and presence hints update; every existing clip note keeps its
   exact pitch/start/duration.
 - [ ] **V6 — Overlay root write failure (if reproducible)**: Block or fail
@@ -689,7 +695,7 @@ the diatonic seventh for now.
   Live's `Song.scale_name` changes to Minor, `Song.scale_intervals` matches
   Minor, display shows `2`, overlay stays open, and Melodic Notes/Chords
   reset to the octave-3 root/degree-1 default selection while retaining
-  seventh/inversion state and existing clip pitches. Turn counter-clockwise
+  formula/inversion state and existing clip pitches. Turn counter-clockwise
   past Major. Expected: it wraps to Melodic Minor (code `9`) within Main and
   never visits Penta/Other scales until changed by S3/S4.
 - [ ] **V13 — S3/S4 bank switching, wrap, and empty-bank skipping**: With
@@ -719,6 +725,54 @@ the diatonic seventh for now.
   fallback Main/Penta/Chromatic banks allow root selection, scale cycling,
   and chord/tone operation.
 
+- [ ] **V16 — Scale-bound formula cycle and S1 LED**: In Melodic Chords
+  Select on a non-Chromatic scale (e.g. Major), press S1 repeatedly from the
+  default Triad. Expected: display flashes formula indices `1`–`8` with
+  wrap `8` → `1`; active degree-1 chord notes match the scale-bound offsets
+  in setup guide §8.4; S1 LED is bright for Seventh (`2`), Ninth (`3`), and
+  1-4-7 (`7`) and off for Triad, Sus4, Fifth, Third, and Octave; audition
+  and presence hints follow the selected formula.
+- [ ] **V17 — Chromatic formula cycle and S1 LED**: Switch the active scale
+  to Chromatic (e.g. via the Scale/Key overlay) while retaining a
+  scale-bound formula selection, then enter Melodic Chords Select. Expected:
+  Chromatic starts at its own retained index (default `1` Major with notes
+  `0, 4, 7` semitones above the root, independent of the scale-bound
+  selection). Press S1 through all 15 formulas with wrap `15` → `1`; verify
+  display indices `1`–`15` and voicings against the Chromatic table in setup
+  guide §8.4; S1 LED is bright for Major 7, Minor 7, Dominant 7, Dominant 9,
+  Minor 7b5, Diminished 7, and Quartal and off otherwise.
+- [ ] **V18 — Formula/inversion retention and reload defaults**: Choose a
+  non-default scale-bound formula (e.g. Ninth) and a Chromatic formula
+  (e.g. Minor 7), and set S2 to 1st inversion. Expected: toggling TYPE
+  Notes/Chords, changing tracks/clips, changing root/scale (including
+  between scale-bound and Chromatic), and external refreshes restore the
+  target family's retained formula index and the shared inversion; existing
+  clip notes keep their exact pitches. Reloading `F1Main` resets both
+  families to their defaults (scale-bound Triad, Chromatic Major) and
+  inversion to root.
+- [ ] **V19 — Voicing, presence, Steps, and unavailable pads**: In Chords
+  Select verify all 16 pads are 16 consecutive scale-degree chord roots
+  across octaves (short scales repeat their degree cycle); with high-octave
+  or long formulas, out-of-range pads are off and pressing one reports
+  `F1Main: no active selection` without audition or selection change. Change
+  formula/inversion and verify the active pad stays on the same index when
+  valid, falls back to pad `1` when valid, otherwise clears; verify
+  inversions 1/2 raise the lowest tone(s), resolve collisions, and fall back
+  to root position when raised tones would exceed MIDI 127. Put the complete
+  current voicing at a step anywhere in the clip and confirm that degree's
+  pad shows the dim green presence hint only for complete voicings; enter
+  Steps and confirm ON/OFF adds/removes exactly the current formula/inversion
+  tones, leaves existing clip notes untouched, and shows old voicings as
+  dim blue-grey other notes.
+- [ ] **V20 — S1/S2 context and overlay blocking with formulas**: With S1
+  and S2 in both Chords Select and the Scale/Key overlay, press S1/S2 in
+  Drum Select, Melodic Notes Select, Steps mode, and with the overlay open.
+  Expected: outside Chords Select they report
+  `F1Main: S1/S2 require Melodic Chords Select mode`; in the overlay they
+  report `F1Main: Scale/Key overlay is active; tap TYPE to exit`; formula
+  and inversion state do not change in either case, and S1 LED continues to
+  reflect the retained formula state.
+
 ## 14. Pending hardware/LOM confirmation record
 
 Record findings from the Live 12.1.11 run here and adjust code/docs per
@@ -738,6 +792,9 @@ setup guide §9:
 | V2 `Song.get_all_scales_ordered()` availability/return shape and fallback catalog | | |
 | V2 scale bank ordering, global index codes, encoder wrap, S3/S4 bank switching | | |
 | V2 `Song.scale_name` write/readback and external scale refresh while overlay open | | |
+| V2 chord formula cycles/display indices/S1 LED in both families, S2 inversion | | |
+| V2 formula/inversion retention across TYPE/track/clip/root/scale and reload defaults | | |
+| V2 chord voicing bounds/inversion fallback, presence hints, Steps matching, unavailable pads | | |
 | All other checklist failures | | |
 
 Checklist status: **NOT YET RUN on Live 12.1.11 with F1 hardware** (pending
