@@ -537,20 +537,16 @@ class PitchParameterTests(unittest.TestCase):
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
         )
-        for _ in range(3):
-            controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(controller.display_value, 6)
-        controller.handle(PadPress(index=15))
-        controller.handle(PadRelease(index=15))
-        self.assertEqual(controller.active_selection.notes, (122,))
+        # Scroll the active selection to the highest C-major note <= 127 (127, degree 5).
+        controller.handle(EncoderDelta(delta=200))
+        self.assertEqual(controller.active_selection.notes, (127,))
+        self.assertEqual(controller.display_value, 5)
 
         enter_steps(controller)
         press_size(controller, MELODIC_ARMED_PRESSES["pitch"])
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=4))
 
-        # Boundary clamp: the move stops at the highest in-scale pitch <= 127
-        # (G, degree 5) instead of rejecting the turn or leaving the scale.
         self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [127])
         self.assertEqual(controller.display_value, 5)
         self.assertEqual((127 - 0) % 12, 7)
@@ -562,14 +558,13 @@ class PitchParameterTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [127])
         self.assertEqual(controller.display_value, 5)
-
     def test_pitch_transposition_clamps_at_low_midi_boundary_staying_in_scale(self):
         song, track = melodic_song(root_note=0)
         controller, surface, logs, backend = build_controller(song=song)
-        for _ in range(3):
-            controller.handle(EncoderDelta(delta=-1))
-        self.assertEqual(controller.display_value, 0)
-        self.assertEqual(controller.active_selection.notes, (24,))
+        # Scroll the active selection to the lowest C-major note >= 0 (0, degree 1).
+        controller.handle(EncoderDelta(delta=-200))
+        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(controller.active_selection.notes, (0,))
 
         enter_steps(controller)
         press_size(controller, MELODIC_ARMED_PRESSES["pitch"])
@@ -582,8 +577,6 @@ class PitchParameterTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=-1))
         self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [0])
         self.assertEqual(controller.display_value, 1)
-
-
 class NudgeParameterTests(unittest.TestCase):
     def test_nudge_offsets_start_across_modes_and_step_remains_on_after_release(self):
         other_pitches = {

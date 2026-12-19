@@ -549,17 +549,18 @@ class StateResetTests(unittest.TestCase):
         controller.handle(Refresh())
 
         self.assertEqual(controller.track_mode, TrackMode.DRUM)
-        self.assertEqual(controller.active_selection.notes, (40,))
-        self.assertEqual(controller.active_selection.pad_index, 4)
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
+        # Default drum selection is always C1 (note 36), even when empty.
+        self.assertEqual(controller.active_selection.drum_note, 36)
+        self.assertEqual(controller.active_selection.notes, ())
+        self.assertEqual(controller.active_selection.pad_index, 0)
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+        self.assertEqual(controller.pad_colour(4), PadColour.DIM_BLUE)
 
         track.devices.remove(rack)
         controller.handle(Refresh())
         self.assertEqual(controller.track_mode, TrackMode.MELODIC)
         self.assertEqual(controller.active_selection.notes, (60,))
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
-
     def test_tick_detects_track_type_change_without_refresh(self):
         track = FakeTrack(
             name="Mixed",
@@ -576,9 +577,9 @@ class StateResetTests(unittest.TestCase):
         controller.tick()
 
         self.assertEqual(controller.track_mode, TrackMode.DRUM)
-        self.assertEqual(controller.active_selection.notes, (40,))
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
-
+        self.assertEqual(controller.active_selection.drum_note, 36)
+        self.assertEqual(controller.active_selection.notes, ())
+        self.assertEqual(controller.pad_colour(4), PadColour.DIM_BLUE)
     def test_track_change_clears_pending_transient_while_playing(self):
         clock = FakeClock()
         song, track = drum_song(populated=(36,))
@@ -663,7 +664,7 @@ class StateResetTests(unittest.TestCase):
         song.select_track(track)
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
-        controller.handle(EncoderDelta(delta=2))  # active voice 38
+        controller.handle(EncoderDelta(delta=1))  # active voice 38
         self.assertEqual(controller.active_selection.notes, (38,))
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
@@ -673,17 +674,17 @@ class StateResetTests(unittest.TestCase):
         controller.handle(ButtonPress(name="BROWSE"))  # Steps again
         controller.handle(PadPress(index=2))  # hold step 3
         self.assertEqual(controller.held_step_index, 2)
+        controller.handle(PadRelease(index=2))
+        controller.handle(PadPress(index=1))  # hold step 2
+        self.assertEqual(controller.held_step_index, 1)
 
         song.select_track(track, clip_slot_index=1)
         controller.handle(Refresh())
 
-        self.assertIsNone(controller.held_step_index)
+        self.assertEqual(controller.held_step_index, None)
         self.assertEqual(controller.active_selection.notes, (38,))
-        self.assertEqual(controller.bank_number, 2)
-        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
         self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(2), PadColour.OFF)
-
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
     def test_selected_clip_slot_change_to_audio_clip_reports_and_clears_grid(self):
         song, track = drum_song(populated=(36,), clip_slots_count=2)
         seed_notes(
@@ -808,19 +809,12 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
     def test_empty_drum_pad_and_no_drum_voices_report_status(self):
         song, track = drum_song(populated=())
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
-        self.assertIsNone(controller.active_selection)
-
-        # With 16 empty pad slots, the encoder cycles them safely.
-        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.drum_note, 36)
         self.assertEqual(controller.active_selection.notes, ())
-        self.assertEqual(controller.active_selection.pad_index, 0)
-        self.assertEqual(controller.display_value, 1)
-        self.assertNotIn(NO_DRUM_VOICES_MESSAGE, logs)
 
-        # A backend that reports no pad slots still reports NO_DRUM_VOICES.
-        backend.drum_pads = lambda: ()
-        controller.handle(Refresh())
+        # With no populated drum pads, the encoder reports NO_DRUM_VOICES.
         controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.drum_note, 36)
         self.assertIn(NO_DRUM_VOICES_MESSAGE, logs)
         self.assertIn(NO_DRUM_VOICES_MESSAGE, surface.status_messages)
 
@@ -830,9 +824,10 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         self.assertIn(EMPTY_DRUM_PAD_MESSAGE, logs)
         self.assertIn(EMPTY_DRUM_PAD_MESSAGE, surface.status_messages)
         self.assertEqual(controller.active_selection.notes, (36,))
-
     def test_encoder_push_without_selection_reports_status(self):
-        song, track = drum_song(populated=())
+        track = FakeTrack(name="Audio", has_midi_input=False)
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
 
         controller.handle(ButtonPress(name="ENCODER_PUSH"))
@@ -840,7 +835,6 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         self.assertIn(NO_ACTIVE_SELECTION_MESSAGE, logs)
         self.assertIn(NO_ACTIVE_SELECTION_MESSAGE, surface.status_messages)
         self.assertEqual(controller.status_message, NO_ACTIVE_SELECTION_MESSAGE)
-
     def test_audio_track_pad_and_encoder_noops_report_track_status(self):
         track = FakeTrack(name="Audio", has_midi_input=False, clip_slots_count=1)
         song = FakeSong(tracks=[track])

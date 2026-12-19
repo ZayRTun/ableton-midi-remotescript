@@ -46,14 +46,14 @@ class DeviceControls:
     def refresh_context(self, track_mode: TrackMode, active_selection) -> None:
         track = safe_call(self._backend.selected_track)
         if track_mode is TrackMode.DRUM:
-            pad_index = (
-                active_selection.pad_index
+            note = (
+                getattr(active_selection, "drum_note", None)
                 if active_selection is not None
                 else None
             )
             device = (
-                safe_call(self._backend.drum_pad_device, pad_index)
-                if pad_index is not None
+                safe_call(self._backend.drum_pad_device_for_note, note)
+                if note is not None
                 else None
             )
         elif track_mode is TrackMode.MELODIC:

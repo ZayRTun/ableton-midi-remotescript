@@ -80,14 +80,15 @@
 ## 1. Mode detection and initial state
 
 - [ ] **M1 — Drum mode**: Select Track A (Drum Rack) and a clip slot.
-  Expected: starts in Select mode (BROWSE LED off); populated Drum Rack pads
-  are dim blue, empty rack pads are off, the **lowest populated pad** is
-  bright green (active voice); no notes are required in the clip yet.
+  Expected: starts in Select mode (BROWSE LED off); the default active pad is
+  **C1 / note 36** (bottom-left pad 1, bright green if populated; off if that
+  pad is empty); other populated rack pads in the 36–51 window are dim blue,
+  empty rack pads are off; no notes are required in the clip yet.
 - [ ] **M2 — Melodic mode**: Select Track B (non-Drum-Rack instrument) and a
   clip slot. Expected: Melodic Notes picker appears; pads 1–16 are 16
-  consecutive notes of Live's global scale starting at the root in octave 3
-  (C3 = MIDI 60 convention); pad 1 (degree 1 root) is bright green, other
-  valid pads dim blue, out-of-range pads off.
+  consecutive scale degrees of Live's global scale starting at the root in
+  octave 3 (C3 = MIDI 60 convention); pad 1 (degree 1 root) is bright green,
+  other valid pads dim blue, out-of-range pads off.
 - [ ] **M3 — Audio track**: Select Track C. Expected: pads off; controls are
   safe no-ops; status/log reports `F1Main: selected track has no MIDI
   instrument (audio or empty track)` when refreshed/used; no crash, no
@@ -102,9 +103,9 @@
 
 ## 2. Select mode — Drum Rack (Track A)
 
-- [ ] **D1 — Default active voice**: On Track A, observe the lowest
-  populated Drum Rack pad bright green. Expected: it is the active voice
-  (lowest note 36–51 range; pad index 1–16).
+- [ ] **D1 — Default active voice**: On Track A, observe pad 1 (bottom-left,
+  note 36 / C1) active. Expected: even if note 36 is empty, it is the default
+  active pad (off if empty); select a populated pad to audition/place notes.
 - [ ] **D2 — Select pad audition (held Note On/Off)**: Press and hold a
   populated pad other than the active one. Expected: it becomes active
   (bright green; previous active becomes dim blue/dim-green as
@@ -119,27 +120,26 @@
   selected clip (via Steps or directly in Live). Return to Select. Expected:
   that voice's pad (when not active) shows the dim green presence hint;
   active voice remains bright green; empty pads stay off.
-- [ ] **D5 — Select Drum encoder cycling**: Turn the encoder clockwise and
-  counter-clockwise in Drum Select. Expected: active pad cycles
-  previous/next across **all 16 pads (including empty pads)** with
-  wrap-around; display flashes pad number `1`–`16`; pad colours update.
-  Selecting an empty pad sets the active pad number/display but produces no
-  note/audition, no active notes, and the empty pad stays off; Steps/encoder
-  push with that empty selection are safe no-ops. (If direction is reversed,
-  check the Controller Editor relative type; see setup guide section 9
-  item 1.)
+- [ ] **D5 — Select Drum encoder cycling / full rack range**: Put populated
+  Drum Rack pads above note 51 and below note 36 (e.g. notes 10 and 60 or
+  120). Turn the encoder in Drum Select. Expected: it visits **only
+  populated** rack pads in note order across MIDI 0–127 with wrap-around,
+  skipping empty notes; when the active note leaves the current 16-note
+  window, the pads scroll to keep it visible; display flashes the local pad
+  number `1`–`16`; pad colours update. Padding empty pad presses produce no
+  note/audition. (If direction is reversed, check the Controller Editor
+  relative type; see setup guide section 9 item 1.)
 - [ ] **D6 — Encoder push audition**: Press the encoder push on Track A.
   Expected: active drum voice sounds once as a short fixed audition
   (~0.25 s; Log.txt `F1Bridge note on` then `note off`); selection does not
   change.
 - [ ] **D7 — Empty Drum Rack / no populated pads**: On a Drum Rack track
   with no populated pads (or temporarily remove pad contents), turn the
-  encoder / press pads. Expected: no active selection by default, no crash,
-  no notes; encoder cycles all 16 empty pad slots showing pad numbers
-  `1`–`16` (no notes/audition, all pads stay off); empty pad presses report
-  `F1Main: drum pad is empty`; encoder push before any selection reports
-  `F1Main: no active selection` (silent no-op once an empty pad is selected).
-  `F1Main: Drum Rack has no populated pads` is reported only when the rack
+  encoder / press pads. Expected: default active selection is C1/note 36
+  with no notes; no crash, no notes; encoder reports `F1Main: Drum Rack has
+  no populated pads` and leaves pads off; empty pad presses report
+  `F1Main: drum pad is empty`; encoder push is a silent no-op. `F1Main: Drum
+  Rack has no populated pads` is reported only when the rack
   pad-slot list is unavailable/empty.
 - [ ] **D8 — Drum context device (optional here, covered in §8)**: Active
   pad changes to a pad with a chain device; K1–K4/F1–F4 should follow that
@@ -148,8 +148,8 @@
 ## 3. Select mode — Melodic Notes (Track B)
 
 - [ ] **N1 — Scale picker layout**: Select Track B (Notes picker; TYPE LED
-  off). Expected: pads 1–16 are 16 consecutive notes of Live's global scale
-  from the current root at octave 3, ascending in pad order and wrapping into
+  off). Expected: pads 1–16 are 16 consecutive scale degrees of Live's global
+  scale from the root at octave 3, ascending in pad order and wrapping into
   higher octaves; pad 1 is active bright green; valid pads dim blue;
   out-of-range pads off.
 - [ ] **N2 — Select note audition**: Press and hold a valid pad. Expected:
@@ -160,16 +160,16 @@
 - [ ] **N3 — Presence hint**: With a note for a pad's pitch in the selected
   clip, return to Select. Expected: that pad shows dim green when inactive;
   active pad shows bright green.
-- [ ] **N4 — Octave shift**: Turn the encoder in Melodic Select. Expected:
-  picker starting octave shifts, the current pad index/selection degree is
-  retained at the new octave, display flashes the new octave number
-  (clamped to 0–8 and MIDI 0–127). Confirm near high octaves that notes do
-  not exceed MIDI 127.
+- [ ] **N4 — Full-range note scroll**: Turn the encoder in Melodic Select.
+  Expected: active selection moves by whole scale degrees; display flashes
+  the new scale degree; moving past pad 16 or pad 1 scrolls the 16-degree
+  pad window by degrees so the active note stays on a pad; continuing to the
+  ends clamps at the highest/lowest in-scale notes within MIDI 0–127.
 - [ ] **N5 — Scale/root change**: Change Live's global root note and/or
   scale (while observing the picker). Expected: picker updates to the new
-  scale, octave resets to 3, default selection returns to degree 1/scale
-  root, pads repaint; a pentatonic/short scale wraps degrees with no crash
-  and displays `1`–`N`.
+  scale, window resets to the octave-3 root, default selection returns to
+  degree 1/scale root, pads repaint; a pentatonic/short scale wraps degrees
+  with no crash and displays `1`–`N`.
 - [ ] **N6 — Encoder push audition**: Press the encoder push on Track B.
   Expected: active note sounds once briefly through the bridge; selection
   unchanged.
@@ -180,11 +180,12 @@
 ## 4. Select mode — Melodic Chords (Track B)
 
 - [ ] **C1 — TYPE toggles Notes ↔ Chords**: In Melodic Select, press TYPE.
-  Expected: TYPE LED lights; pads 1–7 present diatonic triads by degree
-  I–vii (pads beyond available degrees off, e.g. 1–N for short scales);
-  default degree-1 triad bright green; others dim blue; display unchanged
-  until a pad press. Press TYPE again: TYPE LED off and Notes picker
-  returns.
+  Expected: TYPE LED lights; **all 16 pads** present diatonic chords in
+  scale-degree order across octaves (pads 1–7 = degrees I–vii in the first
+  octave, pads 8–14 = degrees 1–7 in the next octave, etc.; invalid
+  out-of-range chords off); default degree-1 triad bright green; others dim
+  blue; display unchanged until a pad press. Press TYPE again: TYPE LED off
+  and Notes picker returns.
 - [ ] **C2 — Chord audition (held together)**: In Chords, press and hold a
   chord pad. Expected: all chord tones sound together (Log.txt shows a
   Note On for every chord tone, velocity 100, channel 0), hold until
@@ -195,10 +196,11 @@
   Select Chords. Expected: that degree's pad shows dim green when inactive;
   active chord bright green; other degree pads dim blue. A partial chord
   (missing one or more tones) does not show the presence hint.
-- [ ] **C4 — Encoder octave shift in Chords**: Turn encoder in Select
-  Chords. Expected: octave/voicing shifts by octave, selected degree is
-  retained, display flashes octave number; chord presentation and audition
-  use the new octave.
+- [ ] **C4 — Encoder scroll in Chords**: Turn encoder in Select Chords.
+  Expected: active chord root moves by whole scale degrees across octaves;
+  the 16-pad chord window scrolls to keep it visible; display flashes the
+  new root degree; chord presentation, audition, and presence hints use the
+  new chord voicing.
 - [ ] **C5 — S1 seventh toggle**: In Chords Select, press S1. Expected: S1
   LED becomes bright; active chord gains its diatonic seventh (audition has
   4 tones including seventh); presence hints use 4-note chord; pressing S1
@@ -216,9 +218,10 @@
   reflecting retained state. (S1/S2 state is retained when returning to
   Chords Select.)
 - [ ] **C8 — Short-scale chords/7th/inversion**: With a pentatonic or short
-  scale (fewer than 7 notes), confirm chord pads 1–N, wrapped triads/sevenths
-  have distinct ascending pitches, inversions remain MIDI 0–127 safe and
-  distinct, and no crash.
+  scale (fewer than 7 notes), confirm all 16 pads continue the scale's
+  chord-degree cycle across octaves (out-of-range pads off), wrapped
+  triads/sevenths have distinct ascending pitches, inversions remain MIDI
+  0–127 safe and distinct, and no crash.
 - [ ] **C9 — TYPE no-op outside Melodic Select**: Press TYPE on a Drum Rack
   track and in Steps mode. Expected: picker mode does not change, status/log
   reports `F1Main: TYPE requires Melodic Select mode`; TYPE LED reflects the
@@ -274,15 +277,17 @@
   mode: toggling steps creates/removes the active melodic note at the step
   silently (no audition in Steps); other notes untouched; presence behaviour
   as above.
-- [ ] **ST10 — Steps encoder (no step held) cycles selection**: With no step
-  held, turn the encoder in Steps mode:
-  - [ ] Drum: cycles all 16 pads (including empty pads), grid repaints,
-    display flashes pad number `1`–`16`, empty selections produce no notes or
-    audition, stays in Steps.
-  - [ ] Melodic Notes: cycles the 16 picker notes, grid repaints, display
-    flashes scale degree (`1`–`N`), stays in Steps.
-  - [ ] Melodic Chords: cycles available chord degrees, grid repaints,
-    display flashes chord degree, stays in Steps.
+- [ ] **ST10 — Steps encoder (no step held) scrolls selection**: With no
+  step held, turn the encoder in Steps mode:
+  - [ ] Drum: cycles populated rack pads across MIDI 0–127 (skipping empty
+    pads), grid repaints for the active voice, display flashes local pad
+    number `1`–`16`, stays in Steps.
+  - [ ] Melodic Notes: moves active note by whole scale degrees across full
+    range (window scrolls in Select), grid repaints, display flashes scale
+    degree (`1`–`N`), stays in Steps.
+  - [ ] Melodic Chords: moves active chord root degree-by-degree across the
+    full range (window scrolls in Select), grid repaints, display flashes
+    root degree, stays in Steps.
 - [ ] **ST11 — Steps encoder + held step is edit, not selection cycle**:
   Hold a step pad and turn the encoder: confirm it edits the held step's
   armed parameter (section 7) and does **not** change the active selection.
@@ -300,9 +305,10 @@
   transient was active).
 - [ ] **E2 — Encoder push in Steps**: Expected: short audition of the active
   selection; does not toggle any step or change selection.
-- [ ] **E3 — Encoder push with no active selection** (e.g. empty Drum Rack or
-  no selection): Expected: no sound, status/log
-  `F1Main: no active selection`.
+- [ ] **E3 — Encoder push with no active selection** (e.g. audio/empty track
+  or no selection): Expected: no sound, status/log
+  `F1Main: no active selection`. On an empty Drum Rack the default selection
+  is C1 with no notes, so encoder push is simply silent.
 - [ ] **E4 — Encoder turn on audio/empty track**: Expected: safe no-op with
   `F1Main: selected track has no MIDI instrument (audio or empty track)`;
   no crash.

@@ -154,6 +154,62 @@ class Scale:
             for offset in degree_offsets
         )
 
+    def degree_midi(self, absolute_degree: int) -> int:
+        return self._degree_to_midi(int(absolute_degree))
+
+    def degree_number(self, absolute_degree: int) -> int:
+        return int(absolute_degree) % len(self.intervals) + 1
+
+    def degree_bounds(self) -> tuple[int, int]:
+        """Lowest and highest absolute scale-degree index in MIDI 0..127."""
+        positions = []
+        for pitch in range(MIDI_MIN_NOTE, MIDI_MAX_NOTE + 1):
+            position = self._absolute_degree_position(pitch)
+            if position is not None:
+                positions.append(position)
+        if not positions:
+            return (0, 0)
+        return (min(positions), max(positions))
+
+    def chord_voicing_at_degree(
+        self,
+        absolute_degree: int,
+        sevenths: bool = False,
+        inversion: int = 0,
+    ) -> tuple[int, ...] | None:
+        """Diatonic chord rooted at an absolute scale-degree index.
+
+        Returns ``None`` when any chord tone would fall outside MIDI 0..127.
+        """
+        offsets = CHORD_SEVENTH_OFFSETS if sevenths else CHORD_TRIAD_OFFSETS
+        notes = tuple(
+            self._degree_to_midi(int(absolute_degree) + offset)
+            for offset in offsets
+        )
+        if any(note < MIDI_MIN_NOTE or note > MIDI_MAX_NOTE for note in notes):
+            return None
+        return self._apply_inversion(notes, inversion)
+
+    def _apply_inversion(
+        self, notes: tuple[int, ...], inversion: int
+    ) -> tuple[int, ...]:
+        inversion = max(0, min(MAX_CHORD_INVERSION, int(inversion)))
+        if inversion == 0:
+            return notes
+        raised = list(notes[:inversion])
+        result = list(notes[inversion:])
+        occupied = set(result)
+        for tone in raised:
+            candidate = tone + 12
+            while candidate in occupied:
+                candidate += 12
+            if candidate > MIDI_MAX_NOTE:
+                return notes
+            occupied.add(candidate)
+            result.append(candidate)
+        result.sort()
+        return tuple(result)
+
     def chord_voicing(
         self,
         degree_index: int,
@@ -172,22 +228,7 @@ class Scale:
         """
         offsets = CHORD_SEVENTH_OFFSETS if sevenths else CHORD_TRIAD_OFFSETS
         notes = self.chord_notes(degree_index, octave, offsets)
-        inversion = max(0, min(MAX_CHORD_INVERSION, int(inversion)))
-        if inversion == 0:
-            return notes
-        raised = list(notes[:inversion])
-        result = list(notes[inversion:])
-        occupied = set(result)
-        for tone in raised:
-            candidate = tone + 12
-            while candidate in occupied:
-                candidate += 12
-            if candidate > MIDI_MAX_NOTE:
-                return notes
-            occupied.add(candidate)
-            result.append(candidate)
-        result.sort()
-        return tuple(result)
+        return self._apply_inversion(notes, inversion)
 
     def octave_bounds(self) -> tuple[int, int]:
         base_root = _root_midi_at_octave(self.root_note, BASE_OCTAVE)

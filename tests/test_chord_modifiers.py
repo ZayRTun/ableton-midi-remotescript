@@ -524,7 +524,7 @@ class ChordVoicingEdgeTests(unittest.TestCase):
         _press(controller, "TYPE")
         controller.handle(PadPress(index=6))
         controller.handle(PadRelease(index=6))
-        controller.handle(EncoderDelta(delta=20))
+        controller.handle(EncoderDelta(delta=48))
         self.assertEqual(controller.display_value, 7)
         self.assertEqual(controller.active_selection.notes, (114, 116, 118))
 

@@ -154,7 +154,11 @@ class LiveBackend(Protocol):
 
     def drum_pads(self) -> tuple[DrumPadSlot, ...]: ...
 
+    def all_drum_pads(self) -> tuple[DrumPadSlot, ...]: ...
+
     def drum_pad_device(self, pad_index: int): ...
+
+    def drum_pad_device_for_note(self, note: int): ...
 
     def selected_device(self): ...
 
@@ -540,6 +544,23 @@ class LomLiveBackend:
             )
         return tuple(slots)
 
+    def all_drum_pads(self) -> tuple[DrumPadSlot, ...]:
+        device = self._selected_drum_rack_device()
+        if device is None:
+            return ()
+        pads_by_note = _drum_pads_by_note(device)
+        return tuple(
+            DrumPadSlot(
+                index=note,
+                note=note,
+                populated=(
+                    pads_by_note.get(note) is not None
+                    and _drum_pad_is_populated(pads_by_note[note])
+                ),
+            )
+            for note in range(128)
+        )
+
     def drum_pad_device(self, pad_index: int):
         """First device in the first chain of the drum pad at ``pad_index``."""
         try:
@@ -548,10 +569,20 @@ class LomLiveBackend:
             return None
         if not 0 <= pad_index < DRUM_PAD_COUNT:
             return None
+        return self.drum_pad_device_for_note(DRUM_PAD_FIRST_NOTE + pad_index)
+
+    def drum_pad_device_for_note(self, note: int):
+        """First device in the first chain of the drum pad at MIDI ``note``."""
+        try:
+            note = int(note)
+        except (TypeError, ValueError):
+            return None
+        if not 0 <= note <= 127:
+            return None
         device = self._selected_drum_rack_device()
         if device is None:
             return None
-        pad = _drum_pads_by_note(device).get(DRUM_PAD_FIRST_NOTE + pad_index)
+        pad = _drum_pads_by_note(device).get(note)
         if pad is None:
             return None
         try:

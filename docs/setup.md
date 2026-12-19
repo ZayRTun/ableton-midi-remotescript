@@ -163,10 +163,9 @@ Select both the track and a Session clip slot before playing the F1.
 
 Mode re-evaluates when the selected track changes, when the selected track's
 device list changes (detected on the 50 ms fallback playback poll and on refresh), and
-on scale/root changes. Default active selection: lowest populated Drum Rack
-pad (Drum; if no pad is populated there is no active selection until the
-encoder cycles onto a pad), scale root / degree 1 (Melodic Notes), or
-degree-1 triad (Melodic Chords).
+on scale/root changes. Default active selection: C1 (MIDI note 36) in Drum
+mode even if that rack pad is empty, scale root / degree 1 at octave 3 in
+Melodic Notes, or degree-1 triad in Melodic Chords.
 
 The target clip is the **selected clip slot** on the selected track. An empty
 MIDI slot gets a 1-bar (4-beat) clip on the first Step toggle ON. Existing
@@ -263,8 +262,7 @@ checks in the manual checklist:
      routed, the bridge note sounds; toggle BROWSE and observe pad colours
      and the BROWSE LED change.
    - Press SIZE/QUANT/S2 and observe the display codes in section 7.6; turn
-     the encoder in Select and observe selection/octave changes and the
-     display.
+     the encoder in Select and observe the active-selection scroll and display.
    - If nothing reaches the script at all, check the channel/CC match, Page 1
      is the active page, the F1 is in MIDI mode, and F1Main's Input is the
      F1 port.
@@ -359,8 +357,7 @@ Numeric codes sent by the script:
 | SIZE press | `1`, `2`, `3`, `4` | Armed step parameter: `1` Velocity, `2` Gate/Length, `3` Pitch (Melodic only), `4` Nudge. Drum mode cycles `1` → `2` → `4`. |
 | QUANT press | `0`, `4`, `8`, `108`, `16`, `116`, `32` | Quantization: `0` Off, `4` 1/4, `8` 1/8, `108` 1/8T (`08`+dot = `8•`), `16` 1/16, `116` 1/16T (`16`+dot), `32` 1/32. Default is `16`. |
 | S2 press (Chords Select only) | `1`, `2`, `0` | New inversion after cycling: first press `1`, second `2`, third wraps to `0` (root). |
-| Encoder octave shift (Melodic Select) | `0`–`8` | Current picker octave (default `3`; C3 = MIDI 60), clamped to octave 0–8 and to MIDI 0–127 range. |
-| Select pad press / encoder selection cycle | `1`–`16` or `1`–`N` | Drum pad number `1`–`16`; melodic note scale degree `1`–`N` (usually `1`–`7`); chord degree `1`–`min(N, 7)`. |
+| Select pad press / encoder selection cycle | `1`–`16` or `1`–`N` | Drum pad number `1`–`16` (local to the 16-pad window); melodic note scale degree `1`–`N` (usually `1`–`7`); chord root degree `1`–`N`. |
 | S3/S4 bank change | `1`–`NN` | Bank number (intended as two-digit `01`–`NN`); script sends integer 1–NN. |
 | Held-step parameter edit | See table below | Armed parameter's current value on every encoder tick. |
 
@@ -388,27 +385,26 @@ track reports the corresponding status message safely.
 
 When the selected track contains a Drum Rack, Select mode is a Drum picker:
 
-- Pads 1–16 map 1:1 to the 16 visible Drum Rack pads in Live's 4×4 order:
-  pad 1 (bottom-left, CC 20) = note 36 ascending bottom-to-top in reading
-  order (left-to-right, then row by row upward) to pad 16 (top-right, CC 35)
-  = note 51. Only notes 36–51 are represented.
-- Default active voice is the lowest populated Drum Rack pad; if the rack has
-  no populated pads, there is no active selection by default (the encoder
-  still cycles all 16 pads; see below).
+- The 16 pads show a **16-note MIDI window** of the Drum Rack in Select
+  order: pad 1 (bottom-left) = window start note, ascending left-to-right and
+  bottom-to-top to pad 16 (top-right). The initial window is notes 36–51
+  (C1–D#2); it scrolls across notes 0–127 as the active pad moves outside it.
+- Default active pad is **note 36 (C1)**, even if that rack pad is empty;
+  active selection exists with no notes until a populated pad is selected or
+  the encoder reaches one.
 - Pad colours: active populated voice bright green; other populated pads dim
   blue; populated pads whose note has steps anywhere in the selected clip dim
-  green presence hint; empty rack pads off. While an empty pad is active, all
-  populated pads show only hint/other colours (none bright green).
-- Pressing a populated pad selects that voice (highlights it, shows its pad
-  number `1`–`16` on the display) and auditions its drum note through
+  green presence hint; empty rack pads off. An active empty pad stays off.
+- Pressing a populated pad selects that voice (highlights it, shows its local
+  pad number `1`–`16` on the display) and auditions its drum note through
   `F1Bridge` (Note On velocity 100 on press, Note Off on release; channel 0).
   Pressing an empty rack pad does not select or audition and reports
   `EMPTY_DRUM_PAD_MESSAGE`.
-- Encoder turn cycles the active pad previous/next across **all 16 pads
-  (including empty pads)** with wrap-around and shows the pad number `1`–`16`.
-  Selecting an empty pad sets the active pad number/display but produces no
-  note/audition and no notes in the active selection; the empty pad stays off
-  and Steps/encoder-push actions with an empty selection are safe no-ops.
+- Encoder turn visits **only populated Drum Rack pads** across the full MIDI
+  range 0–127, wrapping around. Empty notes are skipped. When the selected
+  note moves outside the 16-note window, the window scrolls to keep it on a
+  pad. The display shows the local pad number `1`–`16`. Empty-pad selection
+  produces no notes/audition and Steps/encoder-push actions are safe no-ops.
 - Encoder push auditions the active voice as a short note (section 8.6).
 - Drum Rack context device for K1–K4/F1–F4 is the first device in the first
   chain of the active drum pad (section 8.7).
@@ -421,26 +417,29 @@ When the selected track is a non-Drum-Rack MIDI instrument:
   `Song.scale_name`, `Song.scale_intervals`. Invalid/empty intervals fall
   back to the major scale; scales with fewer than 7 notes wrap degrees
   consistently.
-- Pads 1–16 map to 16 consecutive notes of the active scale starting at the
-  current root and ascending in pad order, wrapping into higher octaves.
-- Octave numbers follow Ableton Live's convention where C3 is MIDI note 60.
-  The default picker starts at octave 3 (`root note 60 + root pitch class`);
-  degree-1 root at pad 1 is the default active selection.
-- Pressing a pad selects its note, shows its scale degree (`1`–`7`, or
-  `1`–`N` for an N-note scale) on the display, and auditions the note through
-  the bridge as a held Note On (velocity 100) on press / Note Off on release.
-  A missing bridge is safe: selection and display still work.
+- The 16 pads show a **16-degree window** of consecutive scale notes: pad 1
+  (bottom-left) is the window's starting scale degree, ascending
+  left-to-right and bottom-to-top across octaves. The initial window starts
+  at the scale root in octave 3 (C3 = MIDI 60 convention). The window scrolls
+  across the full scale range that fits MIDI 0–127 as the active note moves
+  outside it.
+- Pressing a pad selects its note, shows its scale degree (`1`–`N`, usually
+  `1`–`7`) on the display, and auditions the note through the bridge as a
+  held Note On (velocity 100) on press / Note Off on release. A missing
+  bridge is safe: selection and display still work.
 - Pad colours: active pad bright green; pads whose note is in the selected
-  clip dim green presence hint; other valid pads dim blue; out-of-range/empty
-  pads off.
-- Encoder turn in Select shifts the picker's starting octave and shows the
-  current octave number. The octave is clamped to 0–8 and further limited so
-  every generated picker note stays in MIDI 0–127. The current pad index /
-  selection degree is retained across the shift.
+  clip dim green presence hint; other valid pads dim blue; out-of-range pads
+  off.
+- Encoder turn in Select **moves the active note by whole scale degrees**
+  across the full in-scale MIDI range (one tick = one scale degree, clamped
+  at the lowest/highest in-scale notes within MIDI 0–127). When the active
+  note moves past pad 16 or pad 1, the pad window scrolls by degrees to keep
+  it visible; the display shows the new degree. Steps-mode no-step cycling
+  uses the same full-range scroll.
 - Changing Live's root note/scale updates the picker when observed (the
   script observes `Song.root_note`, `scale_name`, `scale_intervals` where
-  available, plus refresh hooks). A scale/root change resets the picker to
-  octave 3 and the default selection (scale root or Chords degree 1).
+  available, plus refresh hooks). A scale/root change resets the window to
+  the octave-3 root and the default selection (scale root or Chords degree 1).
 - Encoder push auditions the active selection as a short note.
 
 ### 8.4 Select mode: Melodic Chords
@@ -450,25 +449,28 @@ Notes and Chords. The TYPE LED is bright when the Chords picker is active,
 off in Notes; TYPE is a no-op in Drum mode and in Steps mode (reports
 `TYPE_UNAVAILABLE_MESSAGE`) and retains the current picker mode.
 
-- Chords are built from Live's global scale: the triad for degree d uses
-  scale degrees d, d+2, and d+4, wrapping modulo scale length across octaves.
-  The Select octave sets the root octave; Live root/scale changes update the
-  chords.
-- Pads 1–7 present diatonic triads by degree I–vii for a 7-note scale. Scales
-  with N < 7 present N degree pads (display `1`–`N`) with remaining pads off;
-  scales with N > 7 show degrees 1–7. Wrapped triads contain three distinct
-  ascending pitches.
-- Default active selection in Chords sub-mode is the degree-1 triad. Pressing
-  a chord pad selects the whole chord, shows its degree `1`–`7` (or `1`–`N`)
-  on the display, and auditions all chord tones together through the bridge:
-  Note On (velocity 100) for each tone on press, Note Off for each tone on
-  release. Missing bridge still allows selection/display.
-- Pad colours: active chord bright green; degree pads whose complete current
-  voicing appears anywhere in the selected clip (full clip range, not only
-  the first bar) dim green presence hint; other degree pads dim blue; pads
-  beyond available degrees off.
-- Encoder turn shifts the starting octave and shows the current octave
-  number, keeping the selected degree and voicing settings.
+- Chords are built from Live's global scale: the triad for a scale degree d
+  uses absolute scale degrees d, d+2, and d+4, wrapping across octaves; the
+  seventh adds d+6. Live root/scale changes update the chords.
+- All **16 pads** present 16 consecutive chord roots in scale-degree order
+  across octaves: pads 1–7 are degrees I–vii in the window's first octave,
+  pads 8–14 continue degrees 1–7 in the next octave, and so on. Short scales
+  (N < 7) simply repeat their degree cycle across the 16 pads. Pads whose
+  chord would exceed MIDI 0–127 are off.
+- Default active selection in Chords sub-mode is the degree-1 triad at the
+  octave-3 root. Pressing a chord pad selects the whole chord, shows its
+  root scale degree `1`–`N` on the display, and auditions all chord tones
+  together through the bridge: Note On (velocity 100) for each tone on press,
+  Note Off for each tone on release. Missing bridge still allows
+  selection/display.
+- Pad colours: active chord bright green; pads whose complete current voicing
+  appears anywhere in the selected clip (full clip range, not only the first
+  bar) dim green presence hint; other valid pads dim blue; out-of-range pads
+  off.
+- Encoder turn moves the active chord root by whole scale degrees across the
+  full range, scrolling the 16-pad window by degrees to keep it visible; the
+  display shows the new root degree. The selected seventh/inversion apply to
+  every pad.
 - **S1 (STOP 1, CC 37)** toggles a diatonic seventh for the chord picker:
   triad ↔ degrees d, d+2, d+4, d+6 (wrapping, ascending, duplicate-free).
   S1 LED is bright while seventh is enabled and off otherwise.
@@ -567,9 +569,9 @@ behaviour:
 
 | Context | Encoder turn | Display |
 |---|---|---|
-| Select mode, Drum | Cycles the active drum pad previous/next across all 16 pads (including empty pads) with wrap-around. | Pad number `1`–`16`. |
-| Select mode, Melodic (Notes and Chords) | Shifts picker starting octave, retaining current pad/degree. | Current octave number (clamped). |
-| Steps mode, no step held | Cycles the active selection (all 16 drum pads / picker notes / chord degrees). | Selection code (`1`–`16` or degree `1`–`N`). |
+| Select mode, Drum | Cycles the active drum pad previous/next across populated Drum Rack pads in MIDI note order across 0–127, wrapping and skipping empty pads; the 16-note window scrolls to keep the active pad visible. | Local pad number `1`–`16`. |
+| Select mode, Melodic (Notes and Chords) | Moves the active note/chord root by whole scale degrees across the full in-scale MIDI range, clamping at the range ends; the 16-degree window scrolls to keep it visible. | Scale degree of the note / chord root `1`–`N`. |
+| Steps mode, no step held | Same full-range scroll as Select for Drum (populated pads) / Melodic Notes / Chords. | Local pad number `1`–`16` or degree `1`–`N`. |
 | Steps mode, step held | Edits armed parameter of that held step (Velocity/Gate/Pitch/Nudge). | Armed parameter's current value. |
 | Audio/empty track | Safe no-op with status message. | Unchanged. |
 
@@ -815,8 +817,8 @@ transient values.
   clip creation.
 
 - **Selected track/mode changes** recompute Drum/Melodic/None mode, pick a
-  safe default active selection (lowest populated Drum Rack pad if any,
-  scale root, or Chords degree 1 if the Chords picker is retained), reset context
+  safe default active selection (Drum = C1 / note 36 even if empty, Melodic =
+  scale root at octave 3, Chords = degree-1 triad), reset context
   device/bank to 1 (pickup unlatched), stop Record and restore Live's
   previous quantization if active, clear held step, recompute/clear playhead
   and pending display transient, and repaint pads, display, and button LEDs
@@ -832,8 +834,9 @@ transient values.
   reported with `AUDIO_CLIP_MESSAGE` / `NON_MIDI_CLIP_MESSAGE` when entering
   Steps or pressing a step and leaves the pads off with no edits; an
   audio/empty track reports `NO_TRACK_MODE_MESSAGE` on refresh.
-- **Scale/root changes** refresh the Melodic picker, reset octave to 3, and
-  return to the default selection (scale root or Chords degree 1).
+- **Scale/root changes** refresh the Melodic picker, reset the window to the
+  octave-3 root, and return to the default selection (scale root or Chords
+  degree 1).
 - All no-op/error feedback goes through one helper: log with `log_message`,
   show in Live's status bar with `show_message`, and store `status_message`.
   No numeric error codes are shown on the 7-segment display (the display

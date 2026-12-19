@@ -218,7 +218,7 @@ class F1MainShellTests(unittest.TestCase):
         )
         pad_6.receive_value(0)
 
-    def test_melodic_encoder_turn_shifts_octave_and_shows_octave_number(self):
+    def test_melodic_encoder_turn_scrolls_note_by_note_and_shows_degree(self):
         self.song.select_track(self.melodic_track)
         main, bridge = self._create_with_bridge()
         encoder_turn = find_control(main, control_map.ENCODER_TURN_CC)
@@ -231,13 +231,22 @@ class F1MainShellTests(unittest.TestCase):
             if status == (0xB0 | control_map.MIDI_CHANNEL)
             and cc == control_map.DISPLAY_CC
         ]
-        self.assertIn(4, display_messages)
-        pad_1 = find_control(main, control_map.PAD_CCS[0])
-        pad_1.receive_value(127)
+        self.assertIn(2, display_messages)
+
+        # Seven ticks move the active selection to degree 1 of the next octave (72).
+        for _ in range(6):
+            encoder_turn.receive_value(1)
+        self.assertIn(1, display_messages + [
+            value
+            for status, cc, value in self.main_c_instance.sent_midi
+            if status == (0xB0 | control_map.MIDI_CHANNEL)
+            and cc == control_map.DISPLAY_CC
+        ])
+        pad_8 = find_control(main, control_map.PAD_CCS[7])
+        pad_8.receive_value(127)
         self.assertEqual(
             self.bridge_c_instance.sent_midi, [(0x90, 72, 100)]
         )
-
     def test_other_control_ccs_are_forwarded_without_errors(self):
         main, bridge = self._create_with_bridge()
 
