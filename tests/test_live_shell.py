@@ -109,6 +109,20 @@ class F1MainShellTests(unittest.TestCase):
         ]
         self.assertTrue(any(message[2] > 0 for message in pad_cc_messages))
 
+    def test_selected_track_context_wins_at_startup_over_stale_slot(self):
+        self.song.select_track(self.drum_track)
+        self.song.view.selected_track = self.melodic_track
+        main, bridge = self._create_with_bridge()
+
+        self.assertEqual(main._controller.track_mode, TrackMode.MELODIC)
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
+        pad_1.receive_value(127)
+        pad_1.receive_value(0)
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [(0x90, 60, 100), (0x80, 60, 0)],
+        )
+
     def test_double_clicked_clip_on_other_track_switches_f1_context(self):
         main, bridge = self._create_with_bridge()
         slot = self.melodic_track.clip_slots[0]

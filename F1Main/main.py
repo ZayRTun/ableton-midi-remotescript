@@ -47,6 +47,7 @@ class F1Main(ControlSurface):
         self._observe_view()
         self._observe_transport()
         self._observe_song_time()
+        self._log_context("init")
         self.request_rebuild_midi_map()
         self.log_message("F1Main loaded controls=%d" % len(self.controls))
         self.show_message("F1Main loaded")
@@ -88,6 +89,21 @@ class F1Main(ControlSurface):
         super(F1Main, self)._on_selected_track_changed()
         self._backend.prefer_selected_track()
         self._refresh_from_live()
+        self._log_context("selected_track")
+
+    def _log_context(self, source):
+        if self._controller is None:
+            return
+        track = self._backend.selected_track()
+        mode = self._backend.selected_track_mode()
+        self.log_message(
+            "F1Main: %s context track=%r mode=%s"
+            % (
+                source,
+                getattr(track, "name", track),
+                getattr(mode, "name", mode),
+            )
+        )
 
     def _on_selected_scene_changed(self):
         super(F1Main, self)._on_selected_scene_changed()
@@ -116,6 +132,7 @@ class F1Main(ControlSurface):
     def _on_highlighted_clip_slot_changed(self, *args):
         self._backend.prefer_highlighted_clip_slot()
         self._refresh_from_live()
+        self._log_context("highlighted_clip_slot")
 
     def _remove_view_listeners(self):
         for remove_listener, callback in self._view_listeners:

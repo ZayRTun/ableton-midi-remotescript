@@ -562,7 +562,10 @@ class LomLiveBackend:
 
     def __init__(self, song):
         self._song = song
-        self._prefer_selected_track = False
+        # Start from Live's selected track. A highlighted-slot event can
+        # switch context to the slot's track when Live leaves selected_track
+        # stale (for example after creating a clip on another track).
+        self._prefer_selected_track = True
 
     def prefer_selected_track(self) -> None:
         """Use Song.view.selected_track after an explicit track selection.
@@ -582,21 +585,44 @@ class LomLiveBackend:
         """
         self._prefer_selected_track = False
 
+    @staticmethod
+    def _valid_track_candidate(track):
+        if track is None:
+            return None
+        if callable(track):
+            try:
+                track = track()
+            except Exception:
+                return None
+        if track is None:
+            return None
+        try:
+            if hasattr(track, "has_midi_input"):
+                return track
+            if hasattr(track, "devices") or hasattr(track, "clip_slots"):
+                return track
+        except Exception:
+            return None
+        return None
+
     def _clip_slot_track(self, slot):
         if slot is None:
             return None
         try:
-            track = getattr(slot, "canonical_parent", None)
+            track = self._valid_track_candidate(
+                getattr(slot, "canonical_parent", None)
+            )
         except Exception:
             track = None
         if track is not None:
             return track
         try:
-            track = getattr(slot, "track", None)
+            track = self._valid_track_candidate(getattr(slot, "track", None))
         except Exception:
             track = None
         if track is not None:
             return track
+        slot_ptr = getattr(slot, "_live_ptr", None)
         try:
             tracks = getattr(self._song, "tracks", None) or ()
         except Exception:
@@ -609,6 +635,12 @@ class LomLiveBackend:
             for candidate_slot in slots:
                 if candidate_slot is slot:
                     return candidate
+                if slot_ptr is not None:
+                    try:
+                        if getattr(candidate_slot, "_live_ptr", None) == slot_ptr:
+                            return candidate
+                    except Exception:
+                        pass
         return None
 
     def _highlighted_clip_slot(self):

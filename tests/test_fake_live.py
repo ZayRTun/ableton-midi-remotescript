@@ -146,22 +146,41 @@ class FakeLomBackendTests(unittest.TestCase):
         song.view.highlighted_clip_slot = slot
         backend = FakeLomBackend(song)
 
-        # Double-clicking a slot on the synth track created a clip without
-        # updating Song.view.selected_track; the highlighted slot wins.
+        # Startup/selected-track context uses Live's selected track even if
+        # a highlighted slot from another track is still present.
         self.assertIs(song.view.selected_track, drum_track)
+        self.assertIs(backend.selected_track(), drum_track)
+        self.assertEqual(backend.selected_track_mode(), TrackMode.DRUM)
+
+        # A highlighted clip-slot event switches context to the clip slot's
+        # track even when Song.view.selected_track is stale.
+        backend.prefer_highlighted_clip_slot()
         self.assertIs(backend.selected_track(), melodic_track)
         self.assertEqual(backend.selected_track_mode(), TrackMode.MELODIC)
         self.assertIs(backend.selected_clip_slot(), slot)
 
-        # An explicit track selection (track header) must take precedence
-        # while the old highlighted slot is still on the other track.
+        # An explicit track selection (track header) takes precedence while
+        # the old highlighted slot is still on the other track.
         backend.prefer_selected_track()
         self.assertIs(backend.selected_track(), drum_track)
         self.assertEqual(backend.selected_track_mode(), TrackMode.DRUM)
 
-        # Selecting/highlighting a clip slot switches context back.
+    def test_clip_slot_track_resolves_callable_canonical_parent(self):
+        track = FakeTrack(
+            name="Synth", devices=[FakeDevice(name="Drift")]
+        )
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+
+        class CallableParentSlot:
+            def canonical_parent(self):
+                return track
+
+        song.view._highlighted_clip_slot = CallableParentSlot()
+        backend = FakeLomBackend(song)
         backend.prefer_highlighted_clip_slot()
-        self.assertIs(backend.selected_track(), melodic_track)
+
+        self.assertIs(backend.selected_track(), track)
         self.assertEqual(backend.selected_track_mode(), TrackMode.MELODIC)
 
     def test_drum_rack_nested_inside_rack_is_detected_as_drum_mode(self):
