@@ -174,10 +174,10 @@ class StepsModeTests(unittest.TestCase):
         remaining = [(n.pitch, n.start_time) for n in slot.clip.notes]
         self.assertEqual(
             remaining,
-            [(38, 0.5), (36, 0.75), (40, 4.5)],
+            [(36, 0.75), (40, 4.5)],
         )
         self.assertEqual(slot.clip.length, 8.0)
-        self.assertEqual(controller.pad_colour(2), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(controller.pad_colour(2), PadColour.OFF)
         self.assertEqual(controller.pad_colour(3), PadColour.BRIGHT_GREEN)
         self.assertEqual(bridge.events, [])
 
@@ -199,11 +199,11 @@ class StepsModeTests(unittest.TestCase):
         controller.handle(ButtonPress(name="BROWSE"))
 
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_GREEN)
         self.assertEqual(controller.pad_colour(2), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(3), PadColour.OFF)
         self.assertEqual(controller.pad_colour(15), PadColour.OFF)
-        self.assertEqual(surface.pad_colours[flip_pad_rows(1)], PadColour.DIM_BLUE_GREY)
+        self.assertEqual(surface.pad_colours[flip_pad_rows(1)], PadColour.DIM_GREEN)
 
     def test_steps_mode_off_step_adds_note_to_existing_clip_keeping_length(self):
         song, track = drum_song(populated=(36, 38))
@@ -439,13 +439,13 @@ class StepsModeTests(unittest.TestCase):
         controller.handle(ButtonPress(name="BROWSE"))
 
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_GREEN)
 
         controller.handle(EncoderDelta(delta=1))
 
         self.assertEqual(controller.active_selection.notes, (38,))
         self.assertEqual(controller.display_value, 3)
-        self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(controller.pad_colour(0), PadColour.DIM_GREEN)
         self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
     def test_steps_mode_refreshes_when_selected_clip_slot_changes(self):
         song, track = drum_song(clip_slots_count=3)
@@ -1865,7 +1865,7 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(slot.clip.notes, [])
         self.assertEqual(len(bridge.events), 0)
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
-    def test_chord_steps_off_removes_only_chord_tones_at_that_step(self):
+    def test_chord_steps_occupied_step_removes_whole_event(self):
         song, track = melodic_song(root_note=0)
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
@@ -1885,9 +1885,19 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
 
-        controller.handle(PadPress(index=0))  # step 1 chord ON
+        # Step 1 already contains a non-chord note: pressing it removes the
+        # whole step event; the next press adds the active chord there.
+        controller.handle(PadPress(index=0))
         controller.handle(PadRelease(index=0))
-        controller.handle(PadPress(index=4))  # step 5 chord ON
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in slot.clip.notes],
+            [(60, 0.75)],
+        )
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+
+        controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
+        controller.handle(PadPress(index=4))
         controller.handle(PadRelease(index=4))
         self.assertEqual(len(bridge.events), 0)
 
@@ -1896,13 +1906,13 @@ class ChordsPickerTests(unittest.TestCase):
 
         self.assertEqual(
             [(n.pitch, n.start_time) for n in slot.clip.notes],
-            [(62, 0.0), (60, 0.75), (60, 1.0), (64, 1.0), (67, 1.0)],
+            [(60, 0.75), (60, 1.0), (64, 1.0), (67, 1.0)],
         )
         self.assertEqual(len(bridge.events), 0)
-        self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
         self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
 
-    def test_steps_chord_partial_step_shows_dim_blue_grey_not_off(self):
+    def test_steps_partial_chord_step_is_dim_green_and_removes_as_event(self):
         song, track = melodic_song(root_note=0)
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
@@ -1921,20 +1931,20 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
 
-        self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
-        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(controller.pad_colour(0), PadColour.DIM_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_GREEN)
         self.assertEqual(controller.pad_colour(2), PadColour.OFF)
 
         controller.handle(PadPress(index=0))
         controller.handle(PadRelease(index=0))
 
-        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
         self.assertEqual(
-            sorted(note.pitch for note in slot.clip.notes if note.start_time == 0.0),
-            [60, 64, 67],
+            [(n.pitch, n.start_time) for n in slot.clip.notes],
+            [(62, 0.25)],
         )
 
-    def test_chord_step_completes_partial_chord_without_duplicating_tone(self):
+    def test_chord_step_with_existing_note_removes_instead_of_stacking(self):
         song, track = melodic_song(root_note=0)
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
@@ -1953,22 +1963,6 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(PadPress(index=0))
         controller.handle(PadRelease(index=0))
 
-        self.assertEqual(
-            [
-                (n.pitch, n.start_time, n.duration, n.velocity)
-                for n in slot.clip.notes
-            ],
-            [
-                (60, 0.0, 0.5, 90),
-                (64, 0.0, 0.25, 100),
-                (67, 0.0, 0.25, 100),
-            ],
-        )
-        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
-
-        controller.handle(PadPress(index=0))
-        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
-        controller.handle(PadRelease(index=0))
         self.assertEqual(slot.clip.notes, [])
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 

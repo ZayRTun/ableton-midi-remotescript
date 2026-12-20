@@ -556,28 +556,32 @@ class ChordModifierPresenceAndStepsTests(unittest.TestCase):
             placed,
         )
 
-        # The old step is not "on" for the new voicing, but its notes stay.
+        # The old step is occupied by another voicing: visible dim green,
+        # and pressing it removes that whole step event.
         _press(controller, "BROWSE")
-        self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
-        controller.handle(PadPress(index=0))  # adds only the missing tones
-        self.assertEqual(
-            [(n.pitch, n.start_time) for n in clip.notes],
-            [(60, 0.0), (64, 0.0), (67, 0.0), (71, 0.0), (72, 0.0)],
-        )
+        self.assertEqual(controller.pad_colour(0), PadColour.DIM_GREEN)
+        controller.handle(PadPress(index=0))
+        self.assertEqual(clip.notes, [])
         self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
         controller.handle(PadRelease(index=0))
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+
+        # The next press on the empty step adds the active voicing as one event.
+        controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip.notes],
+            [(64, 0.0), (67, 0.0), (71, 0.0), (72, 0.0)],
+        )
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
 
         events_before_off = len(bridge.events)
-        controller.handle(PadPress(index=0))  # removes the active voicing tones
-        self.assertEqual(
-            [(n.pitch, n.start_time) for n in clip.notes],
-            [(60, 0.0)],
-        )
+        controller.handle(PadPress(index=0))  # removes the whole step event
+        self.assertEqual(clip.notes, [])
         self.assertEqual(len(bridge.events), events_before_off)
         self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
         controller.handle(PadRelease(index=0))
-        self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
 
 class ChordModifierNoOpTests(unittest.TestCase):

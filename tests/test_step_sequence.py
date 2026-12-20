@@ -525,6 +525,88 @@ class HeldStepPresetTests(unittest.TestCase):
         c.handle(PadRelease(index=0))
 
 
+class StepEventRedesignTests(unittest.TestCase):
+    def _setup_with_three_notes(self):
+        track = _make_track()
+        clip = _clip(
+            track,
+            length=4.0,
+            notes=[
+                {"pitch": 60, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+                {"pitch": 60, "start_time": 0.25, "duration": 0.25, "velocity": 100},
+                {"pitch": 60, "start_time": 0.5, "duration": 0.25, "velocity": 100},
+            ],
+        )
+        song = _make_song([track])
+        clip._song = song
+        song.select_track(track, 0)
+        controller, surface, logs, backend = build_controller(
+            song=song, clock=FakeClock()
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+        return controller, surface, clip, track, song
+
+    def test_held_pitch_edit_keeps_step_lit_and_follows_new_note(self):
+        c, surface, clip, track, song = self._setup_with_three_notes()
+        _tap(c, "SIZE")  # Velocity -> Gate
+        _tap(c, "SIZE")  # Gate -> Pitch
+        self.assertEqual(c.armed_step_parameter, StepParameter.PITCH)
+
+        # Hold step 3 (C), repitch it to D, then release.
+        c.handle(PadPress(index=2))
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip.notes],
+            [(60, 0.0), (60, 0.25)],
+        )
+        c.handle(EncoderDelta(delta=1))
+        c.handle(PadRelease(index=2))
+
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip.notes],
+            [(60, 0.0), (60, 0.25), (62, 0.5)],
+        )
+        self.assertEqual(c.active_selection.notes, (62,))
+        # Active note remains bright green; other occupied steps stay visible.
+        self.assertEqual(c.pad_colour(2), PadColour.BRIGHT_GREEN)
+        self.assertEqual(c.pad_colour(0), PadColour.DIM_GREEN)
+        self.assertEqual(c.pad_colour(1), PadColour.DIM_GREEN)
+
+        # Select mode shows the followed note as the active selection.
+        _tap(c, "BROWSE")
+        self.assertEqual(c.pad_mode, PadMode.SELECT)
+        self.assertEqual(c.active_selection.notes, (62,))
+        self.assertEqual(c.pad_colour(1), PadColour.BRIGHT_GREEN)
+
+    def test_occupied_step_removes_whole_event_regardless_of_active_note(self):
+        c, surface, clip, track, song = self._setup_with_three_notes()
+        # Move active selection from C to E.
+        c.handle(EncoderDelta(delta=2))
+        self.assertEqual(c.active_selection.notes, (64,))
+        self.assertEqual(c.pad_colour(0), PadColour.DIM_GREEN)
+        self.assertEqual(c.pad_colour(1), PadColour.DIM_GREEN)
+        self.assertEqual(c.pad_colour(2), PadColour.DIM_GREEN)
+
+        # Pressing step 1 removes its C note (not the active E note).
+        c.handle(PadPress(index=0))
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip.notes],
+            [(60, 0.25), (60, 0.5)],
+        )
+        c.handle(PadRelease(index=0))
+        self.assertEqual(c.pad_colour(0), PadColour.OFF)
+
+        # Pressing it again adds the active E note as the step event.
+        c.handle(PadPress(index=0))
+        c.handle(PadRelease(index=0))
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip.notes],
+            [(64, 0.0), (60, 0.25), (60, 0.5)],
+        )
+        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(c.pad_colour(1), PadColour.DIM_GREEN)
+        self.assertEqual(c.pad_colour(2), PadColour.DIM_GREEN)
+
+
 class StepParameterStatusTests(unittest.TestCase):
     def test_size_cycles_and_reports_parameter_in_status_bar(self):
         track = _make_track()

@@ -1,11 +1,12 @@
 """Armed step parameter definitions and value math for Steps-mode edits.
 
 SIZE cycles these parameters. Melodic modes use Velocity -> Gate/Length ->
-Pitch -> Nudge; Drum mode skips Pitch. Each parameter has a default used when
-a fresh step is placed, and a display value shown while the held step is
-edited (Velocity 0-127, Gate 1-16 steps, Pitch resulting scale degree 1-N,
-Nudge 0-99 percent late). Pitch starts at offset 0 (the selection's own
-pitches) and moves in scale degrees.
+Pitch -> Nudge; Drum mode skips Pitch. Each held step is a step event: its
+notes (one note, a chord, or a drum hit) are edited together. Each parameter
+has a default used when a fresh step is placed, and a display value shown
+while the held step is edited (Velocity 0-127, Gate 1-16 steps, Pitch
+resulting scale degree 1-N, Nudge 0-99 percent late). Pitch transposes the
+step event diatonically from the event's root pitch.
 """
 
 from dataclasses import dataclass, replace
@@ -137,10 +138,10 @@ def nudge_start_time(step_start: float, nudge: int) -> float:
 
 @dataclass(frozen=True)
 class HeldStepTarget:
-    """Selection notes captured while a step is held for editing.
+    """Step-event notes captured while a step is held for editing.
 
-    ``notes`` are the active selection notes at the held step, and
-    ``root_pitch`` tracks the current note/chord root for melodic pitch edits.
+    ``notes`` are all notes in the held step cell, and ``root_pitch`` tracks
+    the event's note/chord root for melodic pitch edits.
     """
 
     step_index: int

@@ -761,12 +761,9 @@ class StepEditingSafetyTests(unittest.TestCase):
 
                     controller.handle(PadRelease(index=0))
                     self.assertIsNone(controller.held_step_index)
-                    expected_colour = (
-                        PadColour.DIM_BLUE_GREY
-                        if parameter == "pitch"
-                        else PadColour.BRIGHT_GREEN
+                    self.assertEqual(
+                        controller.pad_colour(0), PadColour.BRIGHT_GREEN
                     )
-                    self.assertEqual(controller.pad_colour(0), expected_colour)
 
     def test_existing_on_step_press_without_encoder_stays_off_after_release(self):
         song, track = drum_song(populated=(36,))

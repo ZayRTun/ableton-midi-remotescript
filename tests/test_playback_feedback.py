@@ -169,7 +169,7 @@ class PlayheadControllerTests(unittest.TestCase):
         # Playhead overrides an active step (bright green).
         self.assertEqual(controller.pad_colour(0), PadColour.PLAYHEAD)
         self.assertEqual(surface.pad_colours[flip_step_pad(0)], PadColour.PLAYHEAD)
-        self.assertEqual(controller.pad_colour(2), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(controller.pad_colour(2), PadColour.DIM_GREEN)
         self.assertEqual(controller.pad_colour(3), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(4), PadColour.OFF)
 
@@ -184,7 +184,7 @@ class PlayheadControllerTests(unittest.TestCase):
         # Playhead overrides an empty step too.
         slot.clip.playing_position = 1.0
         controller.tick()
-        self.assertEqual(controller.pad_colour(2), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(controller.pad_colour(2), PadColour.DIM_GREEN)
         self.assertEqual(controller.pad_colour(4), PadColour.PLAYHEAD)
 
         # Refresh also re-reads playback position.

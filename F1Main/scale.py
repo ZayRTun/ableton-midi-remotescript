@@ -176,6 +176,10 @@ class Scale:
         except ValueError:
             return None
 
+    def degree_position_for_pitch(self, pitch: int) -> int | None:
+        """Return the absolute scale-degree index of ``pitch``, or None."""
+        return self._absolute_degree_position(pitch)
+
     def transpose_pitches(
         self, pitches, delta: int
     ) -> tuple[int, ...] | None:

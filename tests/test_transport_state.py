@@ -667,7 +667,7 @@ class StateResetTests(unittest.TestCase):
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(EncoderDelta(delta=1))  # active voice 38
         self.assertEqual(controller.active_selection.notes, (38,))
-        self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(controller.pad_colour(0), PadColour.DIM_GREEN)
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
         controller.handle(ButtonPress(name="BROWSE"))  # back to Select
         controller.handle(ButtonPress(name="S4"))  # bank 2
