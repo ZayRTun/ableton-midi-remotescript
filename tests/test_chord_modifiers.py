@@ -627,7 +627,7 @@ class ChordModifierNoOpTests(unittest.TestCase):
         self.assertEqual(surface.displays, displays_before)
         self.assertEqual(bridge.events, [])
 
-    def test_s1_s2_are_noops_in_steps_mode_even_with_chords_selected(self):
+    def test_s1_s2_in_steps_mode_navigate_pages_not_formulas(self):
         song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
@@ -638,17 +638,20 @@ class ChordModifierNoOpTests(unittest.TestCase):
         self.assertEqual(controller.pad_mode, PadMode.STEPS)
         self.assertEqual(controller.active_selection.notes, (60, 64, 67))
 
-        _press(controller, "S1")
-        _press(controller, "S2")
+        controller.handle(ButtonPress(name="S2"))
+        controller.handle(ButtonRelease(name="S2"))
 
+        self.assertEqual(controller.step_page, 2)
         self.assertEqual(controller.active_selection.notes, (60, 64, 67))
         self.assertEqual(controller.button_led("S1"), LedState.OFF)
+        self.assertEqual(controller.button_led("S2"), LedState.BRIGHT)
         self.assertIsNone(controller.display_value)
         self.assertEqual(surface.displays, [])
         self.assertEqual(bridge.events, [])
 
-        # Returning to Select shows no modifier was applied; S2 now works.
+        # Returning to Select keeps the selected Steps page; S2 now works.
         _press(controller, "BROWSE")
+        self.assertEqual(controller.step_page, 2)
         self.assertEqual(controller.active_selection.notes, (60, 64, 67))
         _press(controller, "S2")
         self.assertEqual(controller.active_selection.notes, (64, 67, 72))

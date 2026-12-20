@@ -264,7 +264,6 @@ class OverlayBankSwitchingTests(unittest.TestCase):
             song=song, clock=clock
         )
         controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.bank_number, 2)
         _enter_overlay(controller, clock)
 
         controller.handle(ButtonPress(name="S4"))
@@ -275,18 +274,15 @@ class OverlayBankSwitchingTests(unittest.TestCase):
             CATALOG_INTERVALS["Major Pentatonic"],
         )
         self.assertEqual(controller.display_value, 4)
-        self.assertEqual(controller.bank_number, 2)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
 
         controller.handle(ButtonPress(name="S4"))
         self.assertEqual(controller.scale_name, "alpha")
         self.assertEqual(controller.display_value, 7)
-        self.assertEqual(controller.bank_number, 2)
 
         controller.handle(ButtonPress(name="S4"))
         self.assertEqual(controller.scale_name, "Major")
         self.assertEqual(controller.display_value, 1)
-        self.assertEqual(controller.bank_number, 2)
 
         controller.handle(ButtonPress(name="S3"))
         self.assertEqual(controller.scale_name, "alpha")
@@ -295,11 +291,9 @@ class OverlayBankSwitchingTests(unittest.TestCase):
         controller.handle(ButtonPress(name="S3"))
         self.assertEqual(controller.scale_name, "Major Pentatonic")
         self.assertEqual(controller.display_value, 4)
-        self.assertEqual(controller.bank_number, 2)
 
         _tap_type(controller)
         controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.bank_number, 1)
 
     def test_bank_switching_skips_empty_banks(self):
         catalog = [

@@ -610,7 +610,6 @@ class OverlayModalityTests(unittest.TestCase):
             song=song, bridge=bridge, clock=clock
         )
         controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.bank_number, 2)
         _enter_overlay(controller, clock)
         self.assertEqual(controller.display_value, 1)
         surface.displays.clear()
@@ -620,7 +619,6 @@ class OverlayModalityTests(unittest.TestCase):
 
         self.assertEqual(controller.scale_name, "Minor")
         self.assertEqual(controller.display_value, 2)
-        self.assertEqual(controller.bank_number, 2)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
         self.assertEqual(surface.displays, [2])
         self.assertEqual(bridge.events, [])
@@ -628,16 +626,13 @@ class OverlayModalityTests(unittest.TestCase):
         controller.handle(ButtonPress(name="S3"))
         self.assertEqual(controller.scale_name, "Major Pentatonic")
         self.assertEqual(controller.display_value, 10)
-        self.assertEqual(controller.bank_number, 2)
 
         controller.handle(ButtonPress(name="S4"))
         self.assertEqual(controller.scale_name, "Major")
         self.assertEqual(controller.display_value, 1)
-        self.assertEqual(controller.bank_number, 2)
 
         _tap_type(controller)
         controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.bank_number, 1)
 
     def test_transport_device_and_global_controls_stay_live_in_overlay(self):
         song, track = melodic_song(root_note=0)

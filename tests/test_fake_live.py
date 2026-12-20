@@ -231,7 +231,7 @@ class FakeLomBackendTests(unittest.TestCase):
         song.view.highlighted_clip_slot = None
         self.assertEqual(backend.selected_clip_state().kind, ClipKind.NONE)
 
-    def test_selected_clip_state_reads_only_first_sixteen_steps(self):
+    def test_selected_clip_state_reads_full_sixty_four_step_span(self):
         track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
         song = FakeSong(tracks=[track])
         song.select_track(track)
@@ -251,7 +251,7 @@ class FakeLomBackendTests(unittest.TestCase):
         state = backend.selected_clip_state()
 
         self.assertEqual(state.length, 8.0)
-        self.assertEqual([n.pitch for n in state.notes], [36, 38])
+        self.assertEqual([n.pitch for n in state.notes], [36, 38, 40])
         self.assertEqual(
             [(n.pitch, n.start_time) for n in backend.read_clip_notes(0.0, 4.0)],
             [(36, 0.0), (38, 3.75)],

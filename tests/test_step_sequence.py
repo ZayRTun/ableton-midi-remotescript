@@ -1,0 +1,581 @@
+import unittest
+
+from F1Main.controller import (
+    LOOP_WRITE_FAILED_MESSAGE,
+    OCTAVE_UNAVAILABLE_MESSAGE,
+    PadMode,
+)
+from F1Main.events import (
+    ButtonPress,
+    ButtonRelease,
+    EncoderDelta,
+    PadPress,
+    PadRelease,
+    Refresh,
+)
+from F1Main.feedback import LedState, PadColour
+from F1Main.step_editing import StepParameter
+from tests.fakes.live import (
+    FakeClip,
+    FakeDevice,
+    FakeSong,
+    FakeTrack,
+)
+from tests.fakes.surface import FakeNoteBridge
+from tests.fixtures import FakeClock, build_controller
+
+
+CATALOG = [
+    ("Major", [0, 2, 4, 5, 7, 9, 11]),
+    ("Minor", [0, 2, 3, 5, 7, 8, 10]),
+    ("Chromatic", list(range(12))),
+]
+
+
+def _make_track(name="Synth", slots=1, drums=False):
+    if drums:
+        from tests.fakes.live import make_drum_rack
+        devices = [make_drum_rack((36, 38))]
+    else:
+        devices = [FakeDevice(name="Drift")]
+    return FakeTrack(name=name, devices=devices, clip_slots_count=slots)
+
+
+def _make_song(tracks, root_note=0, scale_name="Major"):
+    song = FakeSong(
+        tracks=tracks,
+        root_note=root_note,
+        scale_name=scale_name,
+        scale_intervals=dict(CATALOG)[scale_name],
+        scale_catalog=CATALOG,
+    )
+    for track in tracks:
+        track._song = song
+    return song
+
+
+def _clip(track, slot_index=0, length=4.0, scale_name="Major", root_note=0, notes=None):
+    clip = FakeClip(
+        length,
+        song=None,
+        scale_name=scale_name,
+        root_note=root_note,
+    )
+    if notes:
+        clip.add_new_notes({"notes": notes})
+    track.clip_slots[slot_index]._clip = clip
+    return clip
+
+
+def _tap(controller, name):
+    controller.handle(ButtonPress(name=name))
+    controller.handle(ButtonRelease(name=name))
+
+
+def _step_pad(controller, index, hold=False):
+    controller.handle(PadPress(index=index))
+    if not hold:
+        controller.handle(PadRelease(index=index))
+
+
+class SequenceLengthTests(unittest.TestCase):
+    def _setup(self, length=4.0, pending=False):
+        track = _make_track()
+        clip = None
+        if not pending:
+            clip = _clip(track, length=length)
+        song = _make_song([track])
+        if clip is not None:
+            clip._song = song
+        song.select_track(track, 0)
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song=song, clock=clock
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+        return song, track, clip, controller, surface, logs, backend
+
+    def test_clip_loop_length_is_sequence_length(self):
+        song, track, clip, controller, surface, logs, backend = self._setup(8.0)
+        self.assertEqual(controller.sequence_steps, 32)
+        clip_loop = backend.selected_clip_loop_state()
+        self.assertEqual(clip_loop.length_beats, 8.0)
+
+    def test_s1_encoder_changes_loop_length_without_wrap_and_clamps(self):
+        song, track, clip, controller, surface, logs, backend = self._setup(4.0)
+        self.assertEqual(controller.sequence_steps, 16)
+
+        controller.handle(ButtonPress(name="S1"))
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.sequence_steps, 16)
+        self.assertEqual(clip.length, 4.0)
+        self.assertEqual(controller.display_value, 16)
+
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.sequence_steps, 32)
+        self.assertEqual(clip.length, 8.0)
+        self.assertEqual(controller.display_value, 32)
+        self.assertEqual(controller.button_led("S1"), LedState.BRIGHT)
+        self.assertIn("Loop length 32 steps", logs[-1] if False else surface.status_messages[-1])
+
+        controller.handle(EncoderDelta(delta=1))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.sequence_steps, 64)
+        self.assertEqual(clip.length, 16.0)
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.sequence_steps, 64)
+        self.assertEqual(clip.length, 16.0)
+        self.assertEqual(controller.display_value, 64)
+
+        controller.handle(EncoderDelta(delta=-3))
+        self.assertEqual(controller.sequence_steps, 16)
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.sequence_steps, 16)
+        controller.handle(ButtonRelease(name="S1"))
+        # Releasing S1 after an encoder turn must not jump to page 1.
+        self.assertEqual(controller.step_page, 1)
+        self.assertEqual(controller.auto_follow, False)
+
+    def test_page_stays_selected_while_changing_length(self):
+        song, track, clip, controller, surface, logs, backend = self._setup(8.0)
+        _tap(controller, "S2")
+        self.assertEqual(controller.step_page, 2)
+        controller.handle(ButtonPress(name="S1"))
+        controller.handle(EncoderDelta(delta=1))  # 32 -> 48
+        self.assertEqual(controller.sequence_steps, 48)
+        self.assertEqual(controller.step_page, 2)
+        controller.handle(EncoderDelta(delta=-1))  # back to 32
+        controller.handle(ButtonRelease(name="S1"))
+        self.assertEqual(controller.sequence_steps, 32)
+        self.assertEqual(controller.step_page, 2)
+
+    def test_pending_loop_length_inherited_by_new_clip_and_capture(self):
+        song, track, clip, controller, surface, logs, backend = self._setup(pending=True)
+        self.assertEqual(controller.sequence_steps, 16)
+        controller.handle(ButtonPress(name="S1"))
+        controller.handle(EncoderDelta(delta=1))
+        controller.handle(EncoderDelta(delta=1))
+        controller.handle(ButtonRelease(name="S1"))
+        self.assertEqual(controller.sequence_steps, 48)
+        self.assertIsNone(track.clip_slots[0].clip)
+
+        # Create clip through Steps pad 0; pending 48-step length applies.
+        _step_pad(controller, 0)
+        created = track.clip_slots[0].clip
+        self.assertIsNotNone(created)
+        self.assertEqual(created.length, 12.0)
+        self.assertEqual(controller.sequence_steps, 48)
+        self.assertEqual(created.notes[0].start_time, 0.0)
+        self.assertEqual(song.scale_name, "Major")
+
+    def test_capture_recording_uses_pending_loop_length(self):
+        track = _make_track()
+        song = _make_song([track])
+        song.select_track(track, 0)
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=FakeNoteBridge(), clock=clock
+        )
+        # Set pending loop length in Steps mode on the empty slot, return to
+        # Select, then record into the slot.
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(ButtonPress(name="S1"))
+        controller.handle(EncoderDelta(delta=1))
+        controller.handle(EncoderDelta(delta=1))
+        controller.handle(ButtonRelease(name="S1"))
+        self.assertEqual(controller.sequence_steps, 48)
+        controller.handle(ButtonPress(name="BROWSE"))
+        self.assertEqual(controller.pad_mode, PadMode.SELECT)
+
+        controller.handle(ButtonPress(name="CAPTURE"))
+        created = track.clip_slots[0].clip
+        self.assertIsNotNone(created)
+        self.assertEqual(created.length, 12.0)
+        self.assertEqual(controller.sequence_steps, 48)
+
+    def test_external_clip_loop_change_detected_by_poll(self):
+        song, track, clip, controller, surface, logs, backend = self._setup(4.0)
+        self.assertEqual(controller.sequence_steps, 16)
+        clip.loop_end = 8.0
+        clip.end_marker = 8.0
+        controller.tick()
+        self.assertEqual(controller.sequence_steps, 32)
+        self.assertEqual(controller.button_led("S1"), LedState.BRIGHT)
+
+
+class StepsPageNavigationTests(unittest.TestCase):
+    def setUp(self):
+        track = _make_track()
+        clip = _clip(track, length=12.0)
+        song = _make_song([track])
+        clip._song = song
+        song.select_track(track, 0)
+        self.clock = FakeClock()
+        self.controller, self.surface, self.logs, self.backend = build_controller(
+            song=song, clock=self.clock
+        )
+        self.track = track
+        self.clip = clip
+        self.song = song
+        self.controller.handle(ButtonPress(name="BROWSE"))
+
+    def test_tap_pages_on_release_and_selected_led(self):
+        c = self.controller
+        self.assertEqual(c.step_page, 1)
+        self.assertEqual(c.button_led("S1"), LedState.BRIGHT)
+        self.assertEqual(c.button_led("S2"), LedState.OFF)
+
+        c.handle(ButtonPress(name="S3"))
+        self.assertEqual(c.step_page, 1)  # not on press
+        c.handle(ButtonRelease(name="S3"))
+        self.assertEqual(c.step_page, 3)
+        self.assertEqual(c.button_led("S3"), LedState.BRIGHT)
+        self.assertIn("Page 3/4", self.surface.status_messages[-1])
+
+        _tap(c, "S1")
+        self.assertEqual(c.step_page, 1)
+        self.assertEqual(c.button_led("S1"), LedState.BRIGHT)
+
+    def test_all_four_s_buttons_toggle_auto_follow_without_page_jump(self):
+        c = self.controller
+        self.assertFalse(c.auto_follow)
+        for name in ("S1", "S2", "S3", "S4"):
+            c.handle(ButtonPress(name=name))
+        self.assertTrue(c.auto_follow)
+        self.assertEqual(c.step_page, 1)
+        self.assertIn("Auto-follow ON", self.surface.status_messages[-1])
+        for name in ("S1", "S2", "S3", "S4"):
+            c.handle(ButtonRelease(name=name))
+        self.assertEqual(c.step_page, 1)
+        # Toggle off again.
+        for name in ("S1", "S2", "S3", "S4"):
+            c.handle(ButtonPress(name=name))
+        self.assertFalse(c.auto_follow)
+        for name in ("S1", "S2", "S3", "S4"):
+            c.handle(ButtonRelease(name=name))
+
+    def test_playhead_uses_sequence_steps_and_auto_follow(self):
+        c = self.controller
+        self.song.is_playing = True
+        self.track.clip_slots[0].is_playing = True
+        self.clip.playing_position = 4.25  # beat 4.25 = step 18
+        c.tick()
+        self.assertEqual(c.playhead_step, 18)
+        # Auto-follow off: grid remains on page 1; playing page S2 dim.
+        self.assertEqual(c.step_page, 1)
+        self.assertEqual(c.button_led("S1"), LedState.BRIGHT)
+        self.assertEqual(c.button_led("S2"), LedState.DIM)
+        self.assertEqual(c.pad_colour(0), PadColour.OFF)
+
+        # Turn auto-follow on: jumps to page 2 and highlights local step 2.
+        for name in ("S1", "S2", "S3", "S4"):
+            c.handle(ButtonPress(name=name))
+        for name in ("S1", "S2", "S3", "S4"):
+            c.handle(ButtonRelease(name=name))
+        self.assertEqual(c.step_page, 2)
+        self.assertEqual(c.button_led("S2"), LedState.BRIGHT)
+        self.assertEqual(c.button_led("S1"), LedState.OFF)
+        self.assertEqual(c.pad_colour(1), PadColour.PLAYHEAD)
+
+        # Moving to step 34 (page 3) follows because auto-follow is on.
+        self.clip.playing_position = 8.25
+        c.tick()
+        self.assertEqual(c.playhead_step, 34)
+        self.assertEqual(c.step_page, 3)
+        self.assertEqual(c.button_led("S3"), LedState.BRIGHT)
+
+        # Stopped playback clears playhead and playing-page LED.
+        self.song.is_playing = False
+        self.track.clip_slots[0].is_playing = False
+        c.tick()
+        self.assertIsNone(c.playhead_step)
+        self.assertEqual(c.button_led("S3"), LedState.BRIGHT)
+
+
+class AutoFollowOverrideTests(unittest.TestCase):
+    def test_manual_page_tap_turns_off_auto_follow(self):
+        track = _make_track()
+        clip = _clip(track, length=12.0)  # 48 steps / 3 pages
+        song = _make_song([track])
+        clip._song = song
+        song.select_track(track, 0)
+        clock = FakeClock()
+        c, surface, logs, backend = build_controller(song=song, clock=clock)
+        c.handle(ButtonPress(name="BROWSE"))
+        for name in ("S1", "S2", "S3", "S4"):
+            c.handle(ButtonPress(name=name))
+        for name in ("S1", "S2", "S3", "S4"):
+            c.handle(ButtonRelease(name=name))
+        self.assertTrue(c.auto_follow)
+
+        song.is_playing = True
+        track.clip_slots[0].is_playing = True
+        clip.playing_position = 0.5  # page 1
+        c.tick()
+        self.assertEqual(c.step_page, 1)
+
+        _tap(c, "S2")
+        self.assertFalse(c.auto_follow)
+        self.assertEqual(c.step_page, 2)
+        self.assertIn("auto-follow OFF", surface.status_messages[-1])
+
+        # Since auto-follow is off, later page transitions do not move it.
+        clip.playing_position = 8.25  # step 34, page 3
+        c.tick()
+        self.assertEqual(c.step_page, 2)
+        self.assertEqual(c.playhead_step, 34)
+
+    def test_page_retained_across_browse_and_track_selection(self):
+        track_a = _make_track("A")
+        clip_a = _clip(track_a, length=12.0)
+        track_b = _make_track("B")
+        clip_b = _clip(track_b, length=12.0)
+        song = _make_song([track_a, track_b])
+        clip_a._song = song
+        clip_b._song = song
+        song.select_track(track_a, 0)
+        clock = FakeClock()
+        c, surface, logs, backend = build_controller(song=song, clock=clock)
+        c.handle(ButtonPress(name="BROWSE"))
+        _tap(c, "S3")
+        self.assertEqual(c.step_page, 3)
+
+        c.handle(ButtonPress(name="BROWSE"))  # Select
+        self.assertEqual(c.pad_mode, PadMode.SELECT)
+        song.select_track(track_b, 0)
+        c.handle(Refresh())
+        c.handle(ButtonPress(name="BROWSE"))  # back to Steps
+        self.assertEqual(c.pad_mode, PadMode.STEPS)
+        self.assertEqual(c.step_page, 3)
+
+
+class InactiveStepsTests(unittest.TestCase):
+    def test_out_of_loop_steps_are_editable_and_stored_dim(self):
+        track = _make_track()
+        clip = _clip(track, length=4.0)  # 16 steps
+        song = _make_song([track])
+        clip._song = song
+        song.select_track(track, 0)
+        clock = FakeClock()
+        c, surface, logs, backend = build_controller(song=song, clock=clock)
+        c.handle(ButtonPress(name="BROWSE"))
+
+        # Page 2 (steps 17-32) is outside the 16-step loop.
+        _tap(c, "S2")
+        self.assertEqual(c.step_page, 2)
+        self.assertIn("inactive", surface.status_messages[-1])
+
+        # Pressing pad 0 (step 17, beat 4.0) adds the active selection note.
+        c.handle(PadPress(index=0))
+        self.assertEqual(c.pad_colour(0), PadColour.CYAN)
+        c.handle(PadRelease(index=0))
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip.notes],
+            [(60, 4.0)],
+        )
+        self.assertGreaterEqual(clip.end_marker, 4.25)
+        self.assertEqual(clip.length, 4.0)  # loop length unchanged
+        self.assertEqual(c.pad_colour(0), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(c.sequence_steps, 16)
+
+        # Shortening from 32 to 16 preserves notes in inactive pages.
+        c.handle(ButtonPress(name="S1"))
+        c.handle(EncoderDelta(delta=1))
+        c.handle(ButtonRelease(name="S1"))
+        self.assertEqual(c.sequence_steps, 32)
+        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
+        c.handle(ButtonPress(name="S1"))
+        c.handle(EncoderDelta(delta=-1))
+        c.handle(ButtonRelease(name="S1"))
+        self.assertEqual(c.sequence_steps, 16)
+        self.assertEqual(c.pad_colour(0), PadColour.DIM_BLUE_GREY)
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip.notes],
+            [(60, 4.0)],
+        )
+
+        # Toggling the inactive step off removes it.
+        c.handle(PadPress(index=0))
+        c.handle(PadRelease(index=0))
+        self.assertEqual(clip.notes, [])
+
+
+class HeldStepPresetTests(unittest.TestCase):
+    def _setup(self, chords=True):
+        track = _make_track()
+        clip = _clip(track, length=4.0)
+        song = _make_song([track])
+        clip._song = song
+        song.select_track(track, 0)
+        clock = FakeClock()
+        c, surface, logs, backend = build_controller(song=song, clock=clock)
+        if chords:
+            c.handle(ButtonPress(name="TYPE"))  # Chords
+            c.handle(ButtonRelease(name="TYPE"))
+        c.handle(ButtonPress(name="BROWSE"))  # Steps
+        return c, surface, clip, track, backend
+
+    def test_velocity_presets_apply_to_all_notes_at_held_step(self):
+        c, surface, clip, track, backend = self._setup()
+        # Hold pad 0: toggles ON chord C-E-G at step 1.
+        c.handle(PadPress(index=0))
+        self.assertEqual([n.velocity for n in clip.notes], [100, 100, 100])
+        for name, expected in (("S1", 32), ("S2", 64), ("S3", 96), ("S4", 127)):
+            c.handle(ButtonPress(name=name))
+            self.assertEqual([n.velocity for n in clip.notes], [expected] * 3)
+            self.assertEqual(c.display_value, expected)
+            self.assertIn("Velocity %d" % expected, surface.status_messages[-1])
+            c.handle(ButtonRelease(name=name))
+        self.assertEqual(c.step_page, 1)
+        c.handle(PadRelease(index=0))
+
+        # Step already ON: pressing it toggles it off; an S preset restores it.
+        c.handle(PadPress(index=0))
+        self.assertEqual(clip.notes, [])
+        c.handle(ButtonPress(name="S2"))
+        self.assertEqual([n.velocity for n in clip.notes], [64] * 3)
+        c.handle(ButtonRelease(name="S2"))
+        c.handle(PadRelease(index=0))
+
+    def test_gate_presets_respect_size_gate(self):
+        c, surface, clip, track, backend = self._setup()
+        c.handle(ButtonPress(name="SIZE"))  # Velocity -> Gate
+        self.assertEqual(c.armed_step_parameter, StepParameter.GATE)
+        c.handle(PadPress(index=0))
+        # In Chords, slide is unavailable; S4 falls back to the 16-step gate.
+        for name, expected in (("S1", 1), ("S2", 2), ("S3", 4), ("S4", 16)):
+            c.handle(ButtonPress(name=name))
+            self.assertEqual([n.duration for n in clip.notes], [expected * 0.25] * 3)
+            self.assertEqual(c.display_value, expected)
+            self.assertIn("Gate %d steps" % expected, surface.status_messages[-1])
+            c.handle(ButtonRelease(name=name))
+        c.handle(PadRelease(index=0))
+
+    def test_gate_slide_in_melodic_notes_and_encoder_entry(self):
+        c, surface, clip, track, backend = self._setup(chords=False)
+        c.handle(ButtonPress(name="SIZE"))  # Velocity -> Gate
+        self.assertEqual(c.armed_step_parameter, StepParameter.GATE)
+        c.handle(PadPress(index=0))
+        for name, expected in (("S1", 1), ("S2", 2), ("S3", 4)):
+            c.handle(ButtonPress(name=name))
+            self.assertAlmostEqual(clip.notes[0].duration, expected * 0.25)
+            self.assertEqual(c.display_value, expected)
+            c.handle(ButtonRelease(name=name))
+
+        c.handle(ButtonPress(name="S4"))
+        self.assertAlmostEqual(clip.notes[0].duration, 0.375)
+        self.assertEqual(c.display_value, 127)
+        self.assertIn("Gate Slide", surface.status_messages[-1])
+        c.handle(ButtonRelease(name="S4"))
+
+        # One encoder step down from Slide lands on 16 steps; one up from 16
+        # returns to Slide.
+        c.handle(EncoderDelta(delta=-1))
+        self.assertAlmostEqual(clip.notes[0].duration, 4.0)
+        self.assertEqual(c.display_value, 16)
+        c.handle(EncoderDelta(delta=1))
+        self.assertAlmostEqual(clip.notes[0].duration, 0.375)
+        self.assertEqual(c.display_value, 127)
+        self.assertIn("Gate Slide", surface.status_messages[-1])
+        c.handle(PadRelease(index=0))
+        self.assertAlmostEqual(clip.notes[0].duration, 0.375)
+
+    def test_pitch_presets_respect_size_pitch(self):
+        c, surface, clip, track, backend = self._setup()
+        c.handle(ButtonPress(name="SIZE"))  # Gate
+        c.handle(ButtonPress(name="SIZE"))  # Pitch
+        self.assertEqual(c.armed_step_parameter, StepParameter.PITCH)
+        c.handle(PadPress(index=0))
+        original = sorted(n.pitch for n in clip.notes)
+        self.assertEqual(original, [60, 64, 67])
+        c.handle(ButtonPress(name="S3"))  # +1 octave
+        self.assertEqual(sorted(n.pitch for n in clip.notes), [72, 76, 79])
+        self.assertIn("Pitch degree 1", surface.status_messages[-1])
+        c.handle(ButtonRelease(name="S3"))
+        c.handle(ButtonPress(name="S2"))  # -1 octave from current -> back
+        self.assertEqual(sorted(n.pitch for n in clip.notes), original)
+        c.handle(ButtonRelease(name="S2"))
+        c.handle(ButtonRelease(index=None)) if False else None
+        c.handle(PadRelease(index=0))
+
+    def test_nudge_presets_respect_size_nudge(self):
+        c, surface, clip, track, backend = self._setup()
+        for _ in range(3):
+            c.handle(ButtonPress(name="SIZE"))  # Gate, Pitch, Nudge
+        self.assertEqual(c.armed_step_parameter, StepParameter.NUDGE)
+        c.handle(PadPress(index=0))
+        for name, expected in (("S1", 0), ("S2", 33), ("S3", 66), ("S4", 99)):
+            c.handle(ButtonPress(name=name))
+            offset = clip.notes[0].start_time
+            self.assertAlmostEqual(offset, 0.25 * expected / 100.0)
+            self.assertEqual(c.display_value, expected)
+            self.assertIn("Nudge %d%%" % expected, surface.status_messages[-1])
+            c.handle(ButtonRelease(name=name))
+        c.handle(PadRelease(index=0))
+
+    def test_held_step_encoder_fine_tunes_after_preset(self):
+        c, surface, clip, track, backend = self._setup()
+        c.handle(PadPress(index=0))
+        c.handle(ButtonPress(name="S1"))
+        c.handle(ButtonRelease(name="S1"))
+        self.assertEqual([n.velocity for n in clip.notes], [32] * 3)
+        c.handle(EncoderDelta(delta=1))
+        self.assertEqual([n.velocity for n in clip.notes], [33] * 3)
+        self.assertEqual(c.display_value, 33)
+        c.handle(PadRelease(index=0))
+
+
+class StepParameterStatusTests(unittest.TestCase):
+    def test_size_cycles_and_reports_parameter_in_status_bar(self):
+        track = _make_track()
+        clip = _clip(track, length=4.0)
+        song = _make_song([track])
+        clip._song = song
+        song.select_track(track, 0)
+        clock = FakeClock()
+        c, surface, logs, backend = build_controller(song=song, clock=clock)
+        c.handle(ButtonPress(name="BROWSE"))
+        for expected_label in ("Gate/Length", "Pitch", "Nudge", "Velocity"):
+            c.handle(ButtonPress(name="SIZE"))
+            self.assertIn(expected_label, surface.status_messages[-1])
+
+
+class SelectOctaveTests(unittest.TestCase):
+    def test_s3_s4_shift_octave_in_melodic_notes_and_chords(self):
+        track = _make_track()
+        clip = _clip(track, length=4.0)
+        song = _make_song([track])
+        clip._song = song
+        song.select_track(track, 0)
+        clock = FakeClock()
+        c, surface, logs, backend = build_controller(song=song, clock=clock)
+        self.assertEqual(c.active_selection.notes, (60,))
+
+        c.handle(ButtonPress(name="S4"))
+        self.assertEqual(c.active_selection.notes, (72,))
+        self.assertIn("Octave up", surface.status_messages[-1])
+        c.handle(ButtonPress(name="S3"))
+        self.assertEqual(c.active_selection.notes, (60,))
+        self.assertIn("Octave down", surface.status_messages[-1])
+
+        # Chords mode retains formula/inversion; octave shifts chord root.
+        _tap(c, "TYPE")
+        c.handle(ButtonPress(name="S1"))  # Seventh
+        c.handle(ButtonPress(name="S4"))
+        self.assertEqual(c.active_selection.notes[-1], 72 + 11)
+        self.assertEqual(c.active_selection.notes[0], 72)
+        c.handle(ButtonPress(name="S3"))
+        self.assertEqual(c.active_selection.notes[0], 60)
+
+    def test_drum_select_s3_s4_report_octave_unavailable(self):
+        track = _make_track(drums=True)
+        song = _make_song([track])
+        song.select_track(track, 0)
+        controller, surface, logs, backend = build_controller(song=song)
+        controller.handle(ButtonPress(name="S3"))
+        self.assertEqual(controller.status_message, OCTAVE_UNAVAILABLE_MESSAGE)
+        self.assertIn(OCTAVE_UNAVAILABLE_MESSAGE, logs)
+
+
+if __name__ == "__main__":
+    unittest.main()

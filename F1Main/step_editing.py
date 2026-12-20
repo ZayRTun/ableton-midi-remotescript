@@ -20,9 +20,18 @@ VELOCITY_DEFAULT = 100
 GATE_MIN = 1
 GATE_MAX = 16
 GATE_DEFAULT = 1
+GATE_SLIDE_VALUE = 127
+GATE_SLIDE_STEPS = 1.5
+GATE_SLIDE_DURATION = STEP_BEATS * GATE_SLIDE_STEPS
+GATE_SLIDE_TOLERANCE = 1e-3
 NUDGE_MIN = 0
 NUDGE_MAX = 99
 NUDGE_DEFAULT = 0
+VELOCITY_PRESETS = (32, 64, 96, 127)
+GATE_PRESETS = (1, 2, 4, GATE_SLIDE_VALUE)
+GATE_PRESETS_WITHOUT_SLIDE = (1, 2, 4, 16)
+PITCH_PRESETS_OCTAVES = (-2, -1, 1, 2)
+NUDGE_PRESETS = (0, 33, 66, 99)
 
 
 class StepParameter(Enum):
@@ -76,13 +85,41 @@ def clamp_gate_steps(steps: int) -> int:
     return max(GATE_MIN, min(GATE_MAX, int(steps)))
 
 
+def is_gate_slide_value(value) -> bool:
+    return value == GATE_SLIDE_VALUE
+
+
 def gate_steps_from_duration(duration: float) -> int:
-    steps = int(round(float(duration) / STEP_BEATS))
+    value = float(duration)
+    if abs(value - GATE_SLIDE_DURATION) <= GATE_SLIDE_TOLERANCE:
+        return GATE_SLIDE_VALUE
+    steps = int(round(value / STEP_BEATS))
     return clamp_gate_steps(steps)
 
 
 def gate_duration(steps: int) -> float:
+    if is_gate_slide_value(steps):
+        return GATE_SLIDE_DURATION
     return clamp_gate_steps(steps) * STEP_BEATS
+
+
+def next_gate_value(current: int, delta: int, allow_slide: bool = False) -> int:
+    values = list(range(GATE_MIN, GATE_MAX + 1))
+    if allow_slide:
+        values.append(GATE_SLIDE_VALUE)
+    try:
+        current_int = int(current)
+    except (TypeError, ValueError):
+        current_int = GATE_MIN
+    if current_int not in values:
+        current_int = GATE_MAX if current_int == GATE_SLIDE_VALUE else GATE_MIN
+    index = values.index(current_int)
+    try:
+        delta_int = int(delta)
+    except (TypeError, ValueError):
+        delta_int = 0
+    target = max(0, min(len(values) - 1, index + delta_int))
+    return values[target]
 
 
 def clamp_nudge(nudge: int) -> int:
@@ -219,8 +256,85 @@ def _edit_numeric(
     )
 
 
+def _edit_gate(
+    target: HeldStepTarget, delta: int, allow_slide: bool = False
+) -> HeldStepEdit:
+    current = _read_gate(target)
+    value = next_gate_value(current, delta, allow_slide=allow_slide)
+    notes = _write_gate(target, value)
+    return HeldStepEdit(
+        notes=notes,
+        root_pitch=target.root_pitch,
+        value=value,
+        previous_value=current,
+        changed=notes != target.notes,
+    )
+
+
+def apply_held_step_preset(
+    parameter: StepParameter,
+    target: HeldStepTarget,
+    slot: int,
+    scale,
+    allow_slide: bool = False,
+) -> HeldStepEdit | None:
+    """Apply the S1-S4 preset for an armed held-step parameter.
+
+    Velocity, Gate and Nudge use absolute preset values. Pitch applies a
+    relative octave move (-2, -1, +1, +2 octaves in scale degrees) from the
+    target's current root pitch.
+    """
+    try:
+        index = int(slot)
+    except (TypeError, ValueError):
+        return None
+    if not 0 <= index < 4:
+        return None
+    if parameter is StepParameter.PITCH:
+        if scale is None or target.root_pitch is None:
+            return None
+        octave = int(getattr(scale, "degree_count", 0))
+        if octave <= 0:
+            return None
+        return _edit_pitch(
+            target, PITCH_PRESETS_OCTAVES[index] * octave, scale
+        )
+    spec = NUMERIC_STEP_EDITORS.get(parameter)
+    if spec is None:
+        return None
+    if parameter is StepParameter.GATE:
+        presets = (
+            GATE_PRESETS if allow_slide else GATE_PRESETS_WITHOUT_SLIDE
+        )
+    else:
+        presets = {
+            StepParameter.VELOCITY: VELOCITY_PRESETS,
+            StepParameter.NUDGE: NUDGE_PRESETS,
+        }.get(parameter)
+    if presets is None:
+        return None
+    previous = spec.read(target)
+    raw_value = presets[index]
+    if parameter is StepParameter.GATE and is_gate_slide_value(raw_value):
+        value = GATE_SLIDE_VALUE
+    else:
+        value = spec.clamp(raw_value)
+    notes = spec.write(target, value)
+    return HeldStepEdit(
+        notes=notes,
+        root_pitch=target.root_pitch,
+        value=value,
+        previous_value=previous,
+        changed=value != previous,
+    )
+
+
 def edit_held_step(
-    parameter: StepParameter, target: HeldStepTarget, delta: int, scale
+    parameter: StepParameter,
+    target: HeldStepTarget,
+    delta: int,
+    scale,
+    allow_slide: bool = False,
 ) -> HeldStepEdit | None:
     """Compute the held-step edit for ``parameter`` by ``delta`` ticks.
 
@@ -230,6 +344,8 @@ def edit_held_step(
     """
     if parameter is StepParameter.PITCH:
         return _edit_pitch(target, delta, scale)
+    if parameter is StepParameter.GATE:
+        return _edit_gate(target, delta, allow_slide=allow_slide)
     spec = NUMERIC_STEP_EDITORS.get(parameter)
     if spec is None:
         return None

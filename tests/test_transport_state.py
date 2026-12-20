@@ -8,7 +8,6 @@ from F1Main.controller import (
     MISSING_BRIDGE_MESSAGE,
     MODIFIER_UNAVAILABLE_MESSAGE,
     NO_ACTIVE_SELECTION_MESSAGE,
-    NO_BANK_MESSAGE,
     NO_CONTEXT_DEVICE_MESSAGE,
     NO_DRUM_VOICES_MESSAGE,
     NO_TRACK_MODE_MESSAGE,
@@ -456,7 +455,7 @@ def kind_set(mutations):
 
 
 class StateResetTests(unittest.TestCase):
-    def test_selected_track_change_resets_mode_selection_context_bank_and_pads(self):
+    def test_selected_track_change_resets_mode_selection_context_and_pads(self):
         pad_device = make_device("PadDevice", 16, value=0.5)
         rack = make_drum_rack((36, 40))
         for pad in rack.drum_pads:
@@ -473,9 +472,6 @@ class StateResetTests(unittest.TestCase):
         controller.handle(PadPress(index=4))  # select higher drum pad 40
         self.assertEqual(controller.active_selection.notes, (40,))
         controller.handle(PadRelease(index=4))
-        self.assertEqual(controller.bank_count, 2)
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.bank_number, 2)
 
         song.select_track(melodic_track)
         controller.handle(Refresh())
@@ -483,8 +479,6 @@ class StateResetTests(unittest.TestCase):
         self.assertEqual(controller.track_mode, TrackMode.MELODIC)
         self.assertEqual(controller.active_selection.notes, (60,))
         self.assertEqual(controller.active_selection.pad_index, 0)
-        self.assertEqual(controller.bank_count, 2)
-        self.assertEqual(controller.bank_number, 1)
         self.assertIs(backend.selected_device(), device)
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
@@ -501,7 +495,6 @@ class StateResetTests(unittest.TestCase):
 
         self.assertEqual(controller.track_mode, TrackMode.NONE)
         self.assertIsNone(controller.active_selection)
-        self.assertEqual(controller.bank_count, 0)
         self.assertIn(NO_TRACK_MODE_MESSAGE, logs)
         self.assertIn(NO_TRACK_MODE_MESSAGE, surface.status_messages)
         self.assertEqual(controller.status_message, NO_TRACK_MODE_MESSAGE)
@@ -638,8 +631,6 @@ class StateResetTests(unittest.TestCase):
         controller.handle(PadPress(index=2))
         self.assertEqual(controller.active_selection.pad_index, 2)
         controller.handle(PadRelease(index=2))
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.bank_number, 2)
 
         song.select_track(second_track)
         controller.handle(Refresh())
@@ -648,7 +639,6 @@ class StateResetTests(unittest.TestCase):
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
         self.assertEqual(controller.active_selection.notes, (62, 66, 69))
         self.assertEqual(controller.active_selection.pad_index, 0)
-        self.assertEqual(controller.bank_number, 1)
 
     def test_selected_clip_slot_change_refreshes_grid_keeps_selection_and_clears_held_step(self):
         pad_device = make_device("PadDevice", 16)
@@ -681,7 +671,6 @@ class StateResetTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
         controller.handle(ButtonPress(name="BROWSE"))  # back to Select
         controller.handle(ButtonPress(name="S4"))  # bank 2
-        self.assertEqual(controller.bank_number, 2)
         controller.handle(ButtonPress(name="BROWSE"))  # Steps again
         controller.handle(PadPress(index=2))  # hold step 3
         self.assertEqual(controller.held_step_index, 2)
@@ -775,17 +764,19 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         self.assertEqual(controller.status_message, MODIFIER_UNAVAILABLE_MESSAGE)
         self.assertIsNone(controller.display_value)
 
+        # In Steps mode S1/S2 are page controls (on release) and never touch
+        # the chord formula/inversion state.
         song, track, device = melodic_device_song()
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
-        controller.handle(ButtonPress(name="TYPE"))
-        controller.handle(ButtonRelease(name="TYPE"))
-        controller.handle(ButtonPress(name="BROWSE"))
         displays_before = list(surface.displays)
+        controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(ButtonPress(name="S1"))
+        controller.handle(ButtonRelease(name="S1"))
         controller.handle(ButtonPress(name="S2"))
+        controller.handle(ButtonRelease(name="S2"))
+        self.assertEqual(controller.step_page, 2)
         self.assertEqual(surface.displays, displays_before)
-        self.assertIn(MODIFIER_UNAVAILABLE_MESSAGE, logs)
-        self.assertIn(MODIFIER_UNAVAILABLE_MESSAGE, surface.status_messages)
+        self.assertEqual(controller.picker_mode, MelodicPickerMode.NOTES)
 
     def test_capture_in_steps_logs_and_shows_status(self):
         song, track = drum_song()
@@ -804,17 +795,11 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
     def test_missing_context_device_and_banks_report_status(self):
         song, track, device = melodic_device_song(selected_device=False)
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
-        self.assertEqual(controller.bank_count, 0)
 
         controller.handle(KnobValue(index=0, value=64))
         controller.handle(FaderValue(index=3, value=127))
-        controller.handle(ButtonPress(name="S3"))
-        controller.handle(ButtonPress(name="S4"))
-
         self.assertIn(NO_CONTEXT_DEVICE_MESSAGE, logs)
         self.assertIn(NO_CONTEXT_DEVICE_MESSAGE, surface.status_messages)
-        self.assertIn(NO_BANK_MESSAGE, logs)
-        self.assertIn(NO_BANK_MESSAGE, surface.status_messages)
         self.assertEqual(
             [parameter.value for parameter in device.parameters],
             [0.5] * len(device.parameters),

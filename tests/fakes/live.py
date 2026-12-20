@@ -68,7 +68,12 @@ class FakeClip:
         scale_name=None,
         scale_intervals=None,
     ):
-        self.length = float(length)
+        length = float(length)
+        self._start_marker = 0.0
+        self._end_marker = length
+        self._loop_start = 0.0
+        self._loop_end = length
+        self._looping = True
         self.is_midi_clip = True
         self.is_audio_clip = False
         self.notes = []
@@ -86,6 +91,52 @@ class FakeClip:
         if scale_intervals is None:
             scale_intervals = (0, 2, 4, 5, 7, 9, 11)
         self._scale_intervals = list(scale_intervals)
+
+    @property
+    def length(self):
+        if self._looping:
+            return max(0.0, self._loop_end - self._loop_start)
+        return max(0.0, self._end_marker - self._start_marker)
+
+    @property
+    def looping(self):
+        return self._looping
+
+    @looping.setter
+    def looping(self, value):
+        self._looping = bool(value)
+
+    @property
+    def loop_start(self):
+        return self._loop_start
+
+    @loop_start.setter
+    def loop_start(self, value):
+        self._loop_start = float(value)
+
+    @property
+    def loop_end(self):
+        return self._loop_end
+
+    @loop_end.setter
+    def loop_end(self, value):
+        self._loop_end = float(value)
+
+    @property
+    def start_marker(self):
+        return self._start_marker
+
+    @start_marker.setter
+    def start_marker(self, value):
+        self._start_marker = float(value)
+
+    @property
+    def end_marker(self):
+        return self._end_marker
+
+    @end_marker.setter
+    def end_marker(self, value):
+        self._end_marker = float(value)
 
     @property
     def root_note(self):

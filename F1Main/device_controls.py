@@ -1,4 +1,4 @@
-"""Device parameter banks, context device selection, and CC pickup."""
+"""Context device parameters (always 1-8) and CC pickup."""
 
 from .backend import DeviceParameter, TrackMode
 from .safety import safe_bool, safe_call
@@ -10,7 +10,6 @@ PICKUP_CATCH_THRESHOLD_CC = 1.0
 MIDI_CC_MAX = 127
 PARAMETER_WRITE_FAILED_MESSAGE = "F1Main: failed to set device parameter"
 NO_CONTEXT_DEVICE_MESSAGE = "F1Main: no context device parameter available"
-NO_BANK_MESSAGE = "F1Main: no device parameter banks available"
 
 
 class DeviceControls:
@@ -19,26 +18,8 @@ class DeviceControls:
         self._track = None
         self._device = None
         self._parameters = ()
-        self._bank_index = 0
         self._positions = [None] * CONTROL_COUNT
         self._latched = [False] * CONTROL_COUNT
-
-    @property
-    def bank_count(self) -> int:
-        if self._device is None:
-            return 0
-        parameter_count = len(self._parameters)
-        if parameter_count <= 0:
-            return 0
-        return (
-            parameter_count + PARAMETER_BANK_SIZE - 1
-        ) // PARAMETER_BANK_SIZE
-
-    @property
-    def bank_number(self) -> int:
-        if self.bank_count <= 0:
-            return 0
-        return self._bank_index + 1
 
     def reset_pickup(self) -> None:
         self._latched = [False] * CONTROL_COUNT
@@ -69,32 +50,10 @@ class DeviceControls:
             else ()
         )
         if track != self._track or device != self._device:
-            self._bank_index = 0
             self.reset_pickup()
         self._track = track
         self._device = device
         self._parameters = parameters
-        bank_count = self.bank_count
-        if self._bank_index >= bank_count:
-            self._bank_index = max(0, bank_count - 1)
-            self.reset_pickup()
-
-    def change_bank(
-        self,
-        delta: int,
-        track_mode: TrackMode,
-        active_selection,
-        show_display,
-        report_status,
-    ) -> None:
-        self.refresh_context(track_mode, active_selection)
-        bank_count = self.bank_count
-        if bank_count <= 1:
-            report_status(NO_BANK_MESSAGE)
-            return
-        self._bank_index = (self._bank_index + delta) % bank_count
-        self.reset_pickup()
-        show_display(self._bank_index + 1)
 
     def handle_knob(
         self, track_mode, active_selection, index: int, raw_value, report_status
@@ -162,9 +121,7 @@ class DeviceControls:
     def _parameter_for_control(self, control_index: int):
         if not self._parameters:
             return None
-        parameter_index = (
-            self._bank_index * PARAMETER_BANK_SIZE + control_index
-        )
+        parameter_index = control_index
         if not 0 <= parameter_index < len(self._parameters):
             return None
         return self._parameters[parameter_index]

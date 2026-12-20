@@ -12,6 +12,8 @@ DRUM_PAD_COUNT = 16
 STEP_BEATS = 0.25
 STEPS_PER_BAR = 16
 BAR_BEATS = STEP_BEATS * STEPS_PER_BAR
+MAX_SEQUENCE_STEPS = 64
+MAX_SEQUENCE_BEATS = STEP_BEATS * MAX_SEQUENCE_STEPS
 
 
 class TrackMode(Enum):
@@ -137,6 +139,15 @@ class ClipScaleState:
 
 
 @dataclass(frozen=True)
+class ClipLoopState:
+    length_beats: float
+    looping: bool = True
+    loop_start: float = 0.0
+    loop_end: float = 0.0
+    end_marker: float = 0.0
+
+
+@dataclass(frozen=True)
 class DrumPadSlot:
     """One of the 16 visible Drum Rack pads in Live's 4x4 order."""
 
@@ -193,6 +204,10 @@ class LiveBackend(Protocol):
 
     def set_selected_clip_scale_name(self, scale_name: str) -> bool: ...
 
+    def selected_clip_loop_state(self) -> ClipLoopState | None: ...
+
+    def set_selected_clip_loop_length(self, length_beats: float) -> bool: ...
+
     def selected_clip_slot(self): ...
 
     def selected_track_armed(self) -> bool: ...
@@ -207,7 +222,9 @@ class LiveBackend(Protocol):
 
     def set_song_recording_quantization(self, quantization) -> bool: ...
 
-    def start_recording_into_selected_slot(self) -> bool: ...
+    def start_recording_into_selected_slot(
+        self, record_length: float = BAR_BEATS
+    ) -> bool: ...
 
     def song_is_playing(self) -> bool: ...
 
@@ -848,16 +865,21 @@ class LomLiveBackend:
             return False
         return True
 
-    def start_recording_into_selected_slot(self) -> bool:
+    def start_recording_into_selected_slot(
+        self, record_length: float = BAR_BEATS
+    ) -> bool:
         """Start session recording into the highlighted clip slot.
 
-        Empty slot: ``slot.fire(record_length=4.0)`` asks Live to create and
-        record a one-bar clip (with the track armed and Song.session_record
-        enabled). Existing MIDI clip: ``slot.fire()`` with session_record
-        enabled records new notes into the playing clip (overdub). Falls back
-        to ``slot.fire()`` if the keyword is unsupported; verify in Live
-        12.1.11.
+        Empty slot: ``slot.fire(record_length=...)`` asks Live to create and
+        record a clip of the requested length (default one bar) with the
+        track armed and Song.session_record enabled. Existing MIDI clip:
+        ``slot.fire()`` with session_record enabled records new notes into
+        the playing clip (overdub). Falls back to ``slot.fire()`` if the
+        keyword is unsupported; verify in Live 12.4.
         """
+        length = finite_float(record_length, BAR_BEATS)
+        if length <= 0.0:
+            length = BAR_BEATS
         slot = self._selected_clip_slot()
         if slot is None:
             return False
@@ -871,7 +893,7 @@ class LomLiveBackend:
                 return False
             return True
         try:
-            slot.fire(record_length=BAR_BEATS)
+            slot.fire(record_length=length)
         except TypeError:
             try:
                 slot.fire()
@@ -974,7 +996,7 @@ class LomLiveBackend:
         if getattr(clip, "is_audio_clip", False):
             return SelectedClipState(ClipKind.AUDIO, length=length)
         if _clip_is_midi(clip):
-            notes = self.read_clip_notes(0.0, BAR_BEATS)
+            notes = self.read_clip_notes(0.0, MAX_SEQUENCE_BEATS)
             return SelectedClipState(ClipKind.MIDI, length=length, notes=notes)
         return SelectedClipState(ClipKind.UNSUPPORTED, length=length)
 
@@ -1065,6 +1087,78 @@ class LomLiveBackend:
         state = self.selected_clip_scale_state()
         return state is not None and state.scale_name == scale_name
 
+    def selected_clip_loop_state(self):
+        clip = self._selected_clip()
+        if clip is None or not _clip_is_midi(clip):
+            return None
+        loop_start = finite_float(
+            getattr(clip, "loop_start", 0.0), 0.0
+        )
+        loop_end = finite_float(getattr(clip, "loop_end", 0.0), 0.0)
+        end_marker = finite_float(
+            getattr(clip, "end_marker", 0.0), 0.0
+        )
+        try:
+            looping = bool(getattr(clip, "looping", True))
+        except Exception:
+            looping = True
+        length = finite_float(getattr(clip, "length", 0.0), 0.0)
+        if length <= 0.0 and looping:
+            length = max(0.0, loop_end - loop_start)
+        if length <= 0.0 and not looping:
+            start_marker = finite_float(
+                getattr(clip, "start_marker", 0.0), 0.0
+            )
+            length = max(0.0, end_marker - start_marker)
+        if length <= 0.0:
+            length = BAR_BEATS
+        return ClipLoopState(
+            length_beats=length,
+            looping=looping,
+            loop_start=loop_start,
+            loop_end=loop_end,
+            end_marker=end_marker,
+        )
+
+    def set_selected_clip_loop_length(self, length_beats: float) -> bool:
+        if isinstance(length_beats, bool):
+            return False
+        target = finite_float(length_beats, -1.0)
+        if target <= 0.0 or target > MAX_SEQUENCE_BEATS + 1e-6:
+            return False
+        clip = self._selected_clip()
+        if clip is None or not _clip_is_midi(clip):
+            return False
+        try:
+            if not bool(getattr(clip, "looping", True)):
+                clip.looping = True
+        except Exception:
+            return False
+        current_end = finite_float(
+            getattr(clip, "end_marker", 0.0), 0.0
+        )
+        if target > current_end + 1e-6:
+            try:
+                clip.end_marker = target
+            except Exception:
+                pass
+        try:
+            clip.loop_start = 0.0
+        except Exception:
+            pass
+        try:
+            clip.loop_end = target
+        except Exception:
+            try:
+                clip.end_marker = target
+                clip.loop_end = target
+            except Exception:
+                return False
+        state = self.selected_clip_loop_state()
+        if state is None:
+            return False
+        return abs(state.length_beats - target) <= 1e-3
+
     def create_clip(self, beats: float) -> bool:
         slot = self._selected_clip_slot()
         if slot is None:
@@ -1098,6 +1192,17 @@ class LomLiveBackend:
         notes = list(notes)
         if not notes:
             return True
+        max_end = max(
+            float(note.start_time) + float(note.duration) for note in notes
+        )
+        current_end = finite_float(
+            getattr(clip, "end_marker", 0.0), 0.0
+        )
+        if max_end > current_end + 1e-6:
+            try:
+                clip.end_marker = max_end
+            except Exception:
+                pass
         spec_class = self._midi_note_specification_class()
         if spec_class is not None:
             try:

@@ -47,7 +47,13 @@ class RecordingSession:
     def quantization(self) -> RecordQuantization:
         return self._quantization
 
-    def begin(self, track_mode: TrackMode, clip_state, report_status) -> bool:
+    def begin(
+        self,
+        track_mode: TrackMode,
+        clip_state,
+        report_status,
+        record_length=None,
+    ) -> bool:
         if track_mode is TrackMode.NONE or clip_state.kind not in (
             ClipKind.EMPTY,
             ClipKind.MIDI,
@@ -73,7 +79,16 @@ class RecordingSession:
             self._write_quantization(previous)
             report_status(RECORD_FAILED_MESSAGE)
             return False
-        if not safe_bool(self._backend.start_recording_into_selected_slot):
+        if record_length is None:
+            started = safe_bool(
+                self._backend.start_recording_into_selected_slot
+            )
+        else:
+            started = safe_bool(
+                self._backend.start_recording_into_selected_slot,
+                record_length,
+            )
+        if not started:
             safe_bool(self._backend.set_song_session_record, False)
             self._write_quantization(previous)
             report_status(RECORD_FAILED_MESSAGE)

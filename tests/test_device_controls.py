@@ -48,8 +48,6 @@ class DeviceContextResolutionTests(unittest.TestCase):
         song, track, device = melodic_device_song()
         controller, surface, logs, backend = build_controller(song)
 
-        self.assertEqual(controller.bank_count, 1)
-        self.assertEqual(controller.bank_number, 1)
 
         latch_control(controller, 0)
         send_control(controller, 0, 127)
@@ -63,13 +61,9 @@ class DeviceContextResolutionTests(unittest.TestCase):
         song.select_track(track)
         controller, surface, logs, backend = build_controller(song)
 
-        self.assertEqual(controller.bank_count, 0)
         for control in range(8):
             send_control(controller, control, 0)
             send_control(controller, control, 127)
-        controller.handle(ButtonPress(name="S3"))
-        controller.handle(ButtonPress(name="S4"))
-
         self.assertEqual(surface.displays, [])
         self.assertEqual([p.value for p in device.parameters], [0.5] * 8)
 
@@ -78,10 +72,8 @@ class DeviceContextResolutionTests(unittest.TestCase):
         song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
-        self.assertEqual(controller.bank_count, 0)
         send_control(controller, 0, 64)
         send_control(controller, 0, 127)
-        controller.handle(ButtonPress(name="S4"))
         self.assertEqual(surface.displays, [])
 
     def test_melodic_mode_uses_track_view_selected_device_not_first_device(self):
@@ -154,7 +146,6 @@ class DeviceContextResolutionTests(unittest.TestCase):
         controller, surface, logs, backend = build_controller(song)
 
         self.assertEqual(controller.track_mode, TrackMode.DRUM)
-        self.assertEqual(controller.bank_count, 0)
         for control in range(8):
             send_control(controller, control, 0)
             send_control(controller, control, 127)
@@ -168,7 +159,6 @@ class DeviceContextResolutionTests(unittest.TestCase):
         controller, surface, logs, backend = build_controller(song)
 
         self.assertEqual(controller.track_mode, TrackMode.DRUM)
-        self.assertEqual(controller.bank_count, 0)
         send_control(controller, 0, 64)
         controller.handle(ButtonPress(name="S4"))
         self.assertEqual(surface.displays, [])
@@ -218,81 +208,21 @@ class ParameterBankMappingTests(unittest.TestCase):
         send_control(controller, 0, 0)
         self.assertEqual(device.parameters[0].value, 10.0)
 
-    def test_s4_and_s3_page_across_banks_and_wrap(self):
-        device = make_device("Drift", 17, value=0.5)
+
+    def test_device_parameters_beyond_first_eight_are_not_reachable(self):
+        device = make_device("Drift", 12, value=0.5)
         song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
-        self.assertEqual(controller.bank_count, 3)
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.display_value, 2)
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.display_value, 3)
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.display_value, 1)
-        controller.handle(ButtonPress(name="S3"))
-        self.assertEqual(controller.display_value, 3)
-        controller.handle(ButtonPress(name="S3"))
-        self.assertEqual(controller.display_value, 2)
-        self.assertEqual(surface.displays, [2, 3, 1, 3, 2])
-
-    def test_bank_change_remaps_controls_without_writing_parameters(self):
-        device = make_device("Drift", 16, value=0.5)
-        song, track, _ = melodic_device_song(device=device)
-        controller, surface, logs, backend = build_controller(song)
-
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.bank_number, 2)
-        self.assertEqual([p.value for p in device.parameters], [0.5] * 16)
-
-        latch_control(controller, 0)
-        send_control(controller, 0, 127)
-        self.assertEqual(device.parameters[8].value, 1.0)
-        self.assertEqual(device.parameters[0].value, 0.5)
-
-        latch_control(controller, 7)
-        send_control(controller, 7, 0)
-        self.assertEqual(device.parameters[15].value, 0.0)
-
-        controller.handle(ButtonPress(name="S3"))
-        self.assertEqual(controller.display_value, 1)
         latch_control(controller, 0)
         send_control(controller, 0, 127)
         self.assertEqual(device.parameters[0].value, 1.0)
-        self.assertEqual(device.parameters[8].value, 1.0)
-
-    def test_last_partial_bank_ignores_missing_parameters(self):
-        device = make_device("Drift", 17, value=0.5)
-        song, track, _ = melodic_device_song(device=device)
-        controller, surface, logs, backend = build_controller(song)
-
         controller.handle(ButtonPress(name="S4"))
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.bank_number, 3)
-        latch_control(controller, 0)
-        send_control(controller, 0, 127)
-        self.assertEqual(device.parameters[16].value, 1.0)
-        for control in range(1, 8):
-            latch_control(controller, control)
-            send_control(controller, control, 127)
-        self.assertEqual(
-            [p.value for p in device.parameters[:16]], [0.5] * 16
-        )
-
-    def test_single_bank_s3_s4_are_no_ops(self):
-        device = make_device("Drift", 8, value=0.5)
-        song, track, _ = melodic_device_song(device=device)
-        controller, surface, logs, backend = build_controller(song)
-
-        controller.handle(ButtonPress(name="S3"))
-        controller.handle(ButtonPress(name="S4"))
-        controller.handle(ButtonPress(name="BROWSE"))
-        controller.handle(ButtonPress(name="S3"))
-        controller.handle(ButtonPress(name="S4"))
-
-        self.assertEqual(controller.bank_number, 1)
-        self.assertEqual(surface.displays, [])
-        self.assertEqual([p.value for p in device.parameters], [0.5] * 8)
+        latch_control(controller, 7)
+        send_control(controller, 7, 127)
+        self.assertEqual(device.parameters[7].value, 1.0)
+        self.assertEqual(device.parameters[8].value, 0.5)
+        self.assertEqual(device.parameters[11].value, 0.5)
 
     def test_controls_work_in_select_and_steps_modes(self):
         device = make_device("Drift", 8, value=0.5)
@@ -332,65 +262,6 @@ class ParameterBankMappingTests(unittest.TestCase):
         self.assertEqual(device.parameters[2].value, 0.0)
 
 
-class BankResetTests(unittest.TestCase):
-    def test_bank_resets_to_first_bank_on_selected_device_change(self):
-        device_a = make_device("A", 16, value=0.5)
-        device_b = make_device("B", 16, value=0.5)
-        track = FakeTrack(name="Synth", devices=[device_a, device_b])
-        track.view.selected_device = device_a
-        song = FakeSong(tracks=[track])
-        song.select_track(track)
-        controller, surface, logs, backend = build_controller(song)
-
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.bank_number, 2)
-
-        track.view.selected_device = device_b
-        controller.handle(Refresh())
-        self.assertEqual(controller.bank_number, 1)
-
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.display_value, 2)
-
-    def test_bank_resets_to_first_bank_on_selected_track_change(self):
-        device = make_device("Shared", 16, value=0.5)
-        track_a = FakeTrack(name="TrackA", devices=[device])
-        track_a.view.selected_device = device
-        track_b = FakeTrack(name="TrackB", devices=[device])
-        track_b.view.selected_device = device
-        song = FakeSong(tracks=[track_a, track_b])
-        song.select_track(track_a)
-        controller, surface, logs, backend = build_controller(song)
-
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.bank_number, 2)
-
-        song.select_track(track_b)
-        controller.handle(Refresh())
-        self.assertEqual(controller.bank_number, 1)
-
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.display_value, 2)
-
-    def test_bank_resets_on_drum_active_pad_context_device_change(self):
-        device_a = make_device("PadA", 16, value=0.5)
-        device_b = make_device("PadB", 16, value=0.5)
-        pads = [
-            FakeDrumPad(note=36, chains=[FakeChain(devices=[device_a])]),
-            FakeDrumPad(note=37, chains=[FakeChain(devices=[device_b])]),
-        ]
-        song, track, rack = drum_pad_song(pads)
-        controller, surface, logs, backend = build_controller(song)
-
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.bank_number, 2)
-
-        controller.handle(PadPress(index=1))
-        controller.handle(PadRelease(index=1))
-        self.assertEqual(controller.bank_number, 1)
-
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(controller.display_value, 2)
 
 
 class PickupTakeoverTests(unittest.TestCase):
@@ -454,38 +325,6 @@ class PickupTakeoverTests(unittest.TestCase):
         send_control(controller, 4, 0)
         self.assertEqual(device.parameters[4].value, 0.0)
 
-    def test_bank_change_does_not_write_a_jump_and_requires_pickup(self):
-        device = FakeDevice(
-            name="Drift",
-            parameters=[
-                FakeDeviceParameter(name="P%d" % i, value=value, min=0.0, max=127.0)
-                for i, value in enumerate([60.0] * 8 + [20.0] * 8)
-            ],
-        )
-        song, track, _ = melodic_device_song(device=device)
-        controller, surface, logs, backend = build_controller(song)
-
-        latch_control(controller, 0, 60.0 / 127.0)
-        send_control(controller, 0, 127)
-        self.assertEqual(device.parameters[0].value, 127.0)
-
-        controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(
-            [p.value for p in device.parameters],
-            [127.0] + [60.0] * 7 + [20.0] * 8,
-        )
-
-        # Physical control is still at 127, target is 20: ignored.
-        send_control(controller, 0, 120)
-        self.assertEqual(device.parameters[8].value, 20.0)
-        # Crossing the target latches without a jump.
-        send_control(controller, 0, 10)
-        self.assertEqual(device.parameters[8].value, 20.0)
-
-        send_control(controller, 0, 127)
-        self.assertEqual(device.parameters[8].value, 127.0)
-        send_control(controller, 0, 0)
-        self.assertEqual(device.parameters[8].value, 0.0)
 
     def test_device_change_requires_pickup_again(self):
         device_a = FakeDevice(
@@ -677,26 +516,22 @@ class DeviceControlsShellTests(unittest.TestCase):
         fader_1.receive_value(0)
         self.assertEqual(self.device.parameters[4].value, 0.0)
 
-    def test_s4_and_s3_buttons_change_bank_and_show_bank_number(self):
+    def test_s4_and_s3_buttons_shift_octave_not_device_parameters(self):
         main = self._create_with_bridge()
 
         s4 = self.find_control(main, control_map.S4_CC)
         s4.receive_value(127)
-        self.assertIn((0xBC, control_map.DISPLAY_CC, 2), self.main_c_instance.sent_midi)
-
-        knob_1 = self.find_control(main, control_map.KNOB_CCS[0])
-        knob_1.receive_value(64)
-        knob_1.receive_value(127)
-        self.assertEqual(self.device.parameters[8].value, 1.0)
-        self.assertEqual(self.device.parameters[0].value, 0.5)
+        s4.receive_value(0)
+        self.assertIsNotNone(main._controller)
+        self.assertEqual(main._controller.active_selection.notes, (72,))
+        self.assertIn((0xBC, control_map.DISPLAY_CC, 1), self.main_c_instance.sent_midi)
 
         s3 = self.find_control(main, control_map.S3_CC)
         s3.receive_value(127)
-        self.assertIn((0xBC, control_map.DISPLAY_CC, 1), self.main_c_instance.sent_midi)
-
-        knob_1.receive_value(64)
-        knob_1.receive_value(127)
-        self.assertEqual(self.device.parameters[0].value, 1.0)
+        s3.receive_value(0)
+        self.assertEqual(main._controller.active_selection.notes, (60,))
+        self.assertEqual(self.device.parameters[0].value, 0.5)
+        self.assertEqual(self.device.parameters[8].value, 0.5)
 
     def test_controls_remain_active_in_steps_mode_via_shell(self):
         main = self._create_with_bridge()
