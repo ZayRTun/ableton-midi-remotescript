@@ -133,6 +133,7 @@ class ClipScaleState:
     root_note: int | None
     scale_name: str
     intervals: tuple[int, ...] = ()
+    identity: object = None
 
 
 @dataclass(frozen=True)
@@ -1022,10 +1023,14 @@ class LomLiveBackend:
                 if name.casefold() == scale_name.strip().casefold():
                     intervals = tuple(entry_intervals)
                     break
+        identity = getattr(clip, "_live_ptr", None)
+        if identity is None:
+            identity = id(clip)
         return ClipScaleState(
             root_note=root_note,
             scale_name=scale_name,
             intervals=intervals,
+            identity=identity,
         )
 
     def set_selected_clip_root_note(self, root_note: int) -> bool:

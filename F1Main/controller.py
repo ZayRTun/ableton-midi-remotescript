@@ -196,6 +196,7 @@ class SequencerController:
         self._working_initialized = False
         self._local_chromatic = False
         self._local_baseline = None
+        self._local_clip_identity = None
         self._overlay_bank_index = None
         self._melodic_window_start = 0
         self._melodic_min_degree = 0
@@ -551,6 +552,7 @@ class SequencerController:
         if clip_state is not None:
             return (
                 "clip",
+                clip_state.identity,
                 self._clip_scale_values(clip_state),
                 self._local_chromatic,
                 self._local_baseline,
@@ -598,13 +600,22 @@ class SequencerController:
             or self._local_chromatic
         ):
             self._local_chromatic = True
-            self._local_baseline = None
             if not safe_bool(
                 self._backend.set_selected_clip_root_note,
                 self._working_root,
             ):
                 self._report_status(ROOT_WRITE_FAILED_MESSAGE)
                 return
+            clip_scale = self._observed_clip_scale_state()
+            if clip_scale is not None:
+                _, raw_name, raw_intervals = self._clip_scale_values(
+                    clip_scale
+                )
+                self._local_baseline = (raw_name, raw_intervals)
+                self._local_clip_identity = clip_scale.identity
+            else:
+                self._local_baseline = None
+                self._local_clip_identity = None
             self._show_info(
                 "F1: New clip uses local Chromatic — root %s" % root_name
             )
@@ -644,19 +655,27 @@ class SequencerController:
                 clip_state
             )
             raw_baseline = (raw_name, raw_intervals)
-            if (
-                selection_changed
-                and self._local_chromatic
-                and self._local_baseline is not None
-            ):
-                self._local_chromatic = False
-                self._local_baseline = None
+            clip_identity = clip_state.identity
             if self._local_chromatic:
                 if self._local_baseline is None:
-                    self._local_baseline = raw_baseline
-                elif raw_baseline != self._local_baseline:
+                    if self._clip_notes_full or self._clip_state.notes:
+                        self._local_chromatic = False
+                        self._local_clip_identity = None
+                    else:
+                        self._local_baseline = raw_baseline
+                        self._local_clip_identity = clip_identity
+                elif (
+                    (
+                        clip_identity is not None
+                        and self._local_clip_identity is not None
+                        and clip_identity != self._local_clip_identity
+                    )
+                    or raw_name.casefold()
+                    != self._local_baseline[0].casefold()
+                ):
                     self._local_chromatic = False
                     self._local_baseline = None
+                    self._local_clip_identity = None
             if (
                 not self._local_chromatic
                 and self._should_inherit_working_scale(
@@ -684,6 +703,8 @@ class SequencerController:
                 effective_intervals = CHROMATIC_SCALE_INTERVALS
                 if self._local_baseline is None:
                     self._local_baseline = (raw_name, raw_intervals)
+                if self._local_clip_identity is None:
+                    self._local_clip_identity = clip_identity
                 self._working_root = root_note
                 self._working_scale_name = effective_name
                 self._working_intervals = effective_intervals
@@ -705,12 +726,9 @@ class SequencerController:
                 self._working_intervals = intervals
             self._working_initialized = True
         else:
-            if (
-                selection_changed
-                and self._local_chromatic
-                and self._local_baseline is not None
-            ):
+            if self._local_chromatic and self._local_baseline is not None:
                 self._local_baseline = None
+                self._local_clip_identity = None
                 if (
                     self._working_scale_name.casefold()
                     != CHROMATIC_SCALE_NAME.casefold()
@@ -725,6 +743,7 @@ class SequencerController:
             ):
                 self._local_chromatic = True
                 self._local_baseline = None
+                self._local_clip_identity = None
                 effective_root = self._working_root
                 effective_name = CHROMATIC_SCALE_NAME
                 effective_intervals = CHROMATIC_SCALE_INTERVALS
@@ -1374,10 +1393,21 @@ class SequencerController:
                 ):
                     self._local_chromatic = False
                     self._local_baseline = None
+                    self._local_clip_identity = None
                     source = "clip"
                 else:
                     self._local_chromatic = True
+                    post_scale = self._observed_clip_scale_state()
+                    if post_scale is not None:
+                        _, post_name, post_intervals = (
+                            self._clip_scale_values(post_scale)
+                        )
+                        raw_baseline = (post_name, post_intervals)
+                        clip_identity = post_scale.identity
+                    else:
+                        clip_identity = None
                     self._local_baseline = raw_baseline
+                    self._local_clip_identity = clip_identity
                     source = "local"
                     local_mode = True
                     self._log_message(
@@ -1389,6 +1419,7 @@ class SequencerController:
                     self._seed_working_scale()
                 self._local_chromatic = True
                 self._local_baseline = None
+                self._local_clip_identity = None
                 source = "local"
                 local_mode = True
                 self._log_message(
@@ -1428,6 +1459,7 @@ class SequencerController:
             source = "pending clip"
         self._local_chromatic = False
         self._local_baseline = None
+        self._local_clip_identity = None
         self._working_scale_name = scale.name
         self._working_intervals = tuple(scale.intervals)
         self._refresh_state()

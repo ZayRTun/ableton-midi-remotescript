@@ -25,6 +25,18 @@ from tests.fakes.surface import FakeNoteBridge
 from tests.fixtures import FakeClock, build_controller
 
 
+class NoChromaticClip(FakeClip):
+    @property
+    def scale_name(self):
+        return self._scale_name
+
+    @scale_name.setter
+    def scale_name(self, value):
+        if value == "Chromatic":
+            raise RuntimeError("Chromatic unsupported by Live clip")
+        FakeClip.scale_name.fset(self, value)
+
+
 CATALOG = [
     ("Major", [0, 2, 4, 5, 7, 9, 11]),
     ("Minor", [0, 2, 3, 5, 7, 8, 10]),
@@ -247,6 +259,52 @@ class PendingClipScaleTests(unittest.TestCase):
         self.assertEqual(controller.scale_name, "Chromatic")
         self.assertEqual([note.pitch for note in clip.notes], [62])
         self.assertEqual(song.scale_name, "Major")
+
+
+class LocalChromaticSelectionTests(unittest.TestCase):
+    def test_switching_to_another_clip_with_same_raw_scale_exits_local_mode(self):
+        track = _make_track(slots=2)
+        clip_a = NoChromaticClip(4.0, scale_name="Major", root_note=0)
+        clip_b = NoChromaticClip(4.0, scale_name="Major", root_note=0)
+        clip_b.add_new_notes(
+            {"notes": [{"pitch": 60, "start_time": 0.0, "duration": 0.25, "velocity": 100}]}
+        )
+        track.clip_slots[0]._clip = clip_a
+        track.clip_slots[1]._clip = clip_b
+        song = _make_song([track])
+        clip_a._song = song
+        clip_b._song = song
+        song.select_track(track, 0)
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(song=song, clock=clock)
+        _choose_chromatic(controller, clock)
+        self.assertEqual(controller.scale_name, "Chromatic")
+
+        song.select_track(track, clip_slot_index=1)
+        controller.handle(Refresh())
+        self.assertEqual(controller.scale_name, "Major")
+
+    def test_pending_chromatic_does_not_apply_to_existing_clip_with_notes(self):
+        track_a = _make_track("A", slots=1)
+        track_b = _make_track("B", slots=1)
+        clip_b = FakeClip(4.0, scale_name="Dorian", root_note=2)
+        clip_b.add_new_notes(
+            {"notes": [{"pitch": 64, "start_time": 0.0, "duration": 0.25, "velocity": 100}]}
+        )
+        track_b.clip_slots[0]._clip = clip_b
+        song = _make_song([track_a, track_b])
+        clip_b._song = song
+        song.select_track(track_a, 0)
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(song=song, clock=clock)
+        _choose_chromatic(controller, clock)
+        self.assertEqual(controller.scale_name, "Chromatic")
+        self.assertEqual(controller.working_scale_name, "Chromatic")
+
+        song.select_track(track_b, 0)
+        controller.handle(Refresh())
+        self.assertEqual(controller.scale_name, "Dorian")
+        self.assertEqual(controller.scale_root_note, 2)
 
 
 class LocatorWrapperIdentityTests(unittest.TestCase):
