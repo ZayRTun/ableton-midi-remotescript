@@ -115,6 +115,18 @@ ROOT_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 INVERSION_NAMES = ("root position", "first inversion", "second inversion")
 
 
+def _live_object_identity(obj):
+    if obj is None:
+        return None
+    ptr = getattr(obj, "_live_ptr", None)
+    if ptr is not None:
+        try:
+            return ("ptr", int(ptr))
+        except (TypeError, ValueError):
+            pass
+    return ("obj", id(obj))
+
+
 def _clip_kind_status(kind: ClipKind) -> str | None:
     if kind is ClipKind.AUDIO:
         return AUDIO_CLIP_MESSAGE
@@ -202,6 +214,8 @@ class SequencerController:
         self._armed_step_parameter = StepParameter.VELOCITY
         self._refresh_track = None
         self._refresh_slot = None
+        self._refresh_track_identity = None
+        self._refresh_slot_identity = None
         self._refresh_clip_kind = None
         self._scale_signature = None
         self._observed_scale_state = None
@@ -373,8 +387,12 @@ class SequencerController:
     def _refresh_state(self) -> None:
         current_track = safe_call(self._backend.selected_track)
         current_slot = safe_call(self._backend.selected_clip_slot)
-        track_changed = current_track != self._refresh_track
-        slot_changed = current_slot != self._refresh_slot
+        current_track_identity = _live_object_identity(current_track)
+        current_slot_identity = _live_object_identity(current_slot)
+        track_changed = (
+            current_track_identity != self._refresh_track_identity
+        )
+        slot_changed = current_slot_identity != self._refresh_slot_identity
         selection_changed = track_changed or slot_changed
         previous_clip_kind = self._refresh_clip_kind
         mode_before = self._track_mode
@@ -448,6 +466,8 @@ class SequencerController:
         self._refresh_clip_kind = self._clip_state.kind
         self._refresh_track = current_track
         self._refresh_slot = current_slot
+        self._refresh_track_identity = current_track_identity
+        self._refresh_slot_identity = current_slot_identity
         self._refresh_context()
         self._refresh_playback_state()
         self._render_pads()

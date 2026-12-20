@@ -249,6 +249,36 @@ class PendingClipScaleTests(unittest.TestCase):
         self.assertEqual(song.scale_name, "Major")
 
 
+class LocatorWrapperIdentityTests(unittest.TestCase):
+    def test_fresh_lom_slot_wrappers_with_same_ptr_do_not_clear_local_chromatic(self):
+        class SlotWrapper:
+            def __init__(self, ptr):
+                self._live_ptr = ptr
+
+        track = _make_track(slots=1)
+        clip = FakeClip(4.0, scale_name="Major", root_note=0)
+        track.clip_slots[0]._clip = clip
+        song = _make_song([track])
+        clip._song = song
+        song.select_track(track, 0)
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(song=song, clock=clock)
+        backend.selected_clip_slot = lambda: SlotWrapper(4242)
+        controller.handle(Refresh())
+        _choose_chromatic(controller, clock)
+        self.assertEqual(controller.scale_name, "Chromatic")
+        self.assertEqual(controller.display_value, 5)
+
+        # Every refresh sees a new Python wrapper for the same Live slot.
+        controller.handle(Refresh())
+        self.assertEqual(controller.scale_name, "Chromatic")
+        self.assertEqual(controller.display_value, 5)
+        clip.root_note = 2
+        controller.tick()
+        self.assertEqual(controller.scale_name, "Chromatic")
+        self.assertEqual(controller.scale_root_note, 2)
+
+
 class ExternalClipChangeTests(unittest.TestCase):
     def test_external_clip_scale_and_root_change_detected_by_poll(self):
         track = _make_track(slots=2)
