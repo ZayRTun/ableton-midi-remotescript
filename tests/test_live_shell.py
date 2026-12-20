@@ -109,6 +109,29 @@ class F1MainShellTests(unittest.TestCase):
         ]
         self.assertTrue(any(message[2] > 0 for message in pad_cc_messages))
 
+    def test_shell_loads_with_device_whose_has_drum_pads_raises(self):
+        class DriftLikeDevice:
+            can_have_drum_pads = False
+            name = "Drift"
+
+            @property
+            def has_drum_pads(self):
+                raise RuntimeError("Only drum racks can have pads!")
+
+            @property
+            def chains(self):
+                return ()
+
+        track = FakeTrack(name="Drift", devices=[DriftLikeDevice()])
+        self.song = FakeSong(tracks=[track])
+        self.song.select_track(track)
+        self.main_c_instance = FakeCInstance(self.song)
+        self.bridge_c_instance = FakeCInstance(self.song)
+        main, bridge = self._create_with_bridge()
+
+        self.assertEqual(main._controller.track_mode, TrackMode.MELODIC)
+        self.assertIn("F1Main loaded controls=38", self.main_c_instance.logs)
+
     def test_selected_track_context_wins_at_startup_over_stale_slot(self):
         self.song.select_track(self.drum_track)
         self.song.view.selected_track = self.melodic_track

@@ -362,11 +362,19 @@ def recording_quantization_from_member(member, namespace=None):
     return None
 
 
+def _device_flag(device, name: str) -> bool:
+    try:
+        return bool(getattr(device, name, False))
+    except Exception:
+        return False
+
+
 def _is_drum_rack_device(device) -> bool:
-    return bool(
-        getattr(device, "can_have_drum_pads", False)
-        or getattr(device, "has_drum_pads", False)
-    )
+    if device is None:
+        return False
+    if _device_flag(device, "can_have_drum_pads"):
+        return True
+    return _device_flag(device, "has_drum_pads")
 
 
 def _iter_device_tree(devices, _seen=None, _depth=0):

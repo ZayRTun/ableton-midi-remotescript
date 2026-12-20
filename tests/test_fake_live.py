@@ -198,6 +198,26 @@ class FakeLomBackendTests(unittest.TestCase):
             [36, 40],
         )
 
+    def test_non_drum_device_with_raising_has_drum_pads_stays_melodic(self):
+        class DriftLikeDevice:
+            can_have_drum_pads = False
+            name = "Drift"
+
+            @property
+            def has_drum_pads(self):
+                raise RuntimeError("Only drum racks can have pads!")
+
+            @property
+            def chains(self):
+                return ()
+
+        track = FakeTrack(name="Drift", devices=[DriftLikeDevice()])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLomBackend(song)
+
+        self.assertEqual(backend.selected_track_mode(), TrackMode.MELODIC)
+
     def test_rack_without_drum_rack_stays_melodic(self):
         inner = FakeDevice(name="Drift")
         outer = FakeDevice(name="Instrument Rack")
