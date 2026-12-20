@@ -394,6 +394,10 @@ class FakeClipSlot:
         self.fire_calls = []
 
     @property
+    def canonical_parent(self):
+        return self._track
+
+    @property
     def has_clip(self):
         return self._clip is not None
 

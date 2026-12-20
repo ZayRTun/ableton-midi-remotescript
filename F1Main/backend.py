@@ -562,10 +562,79 @@ class LomLiveBackend:
 
     def __init__(self, song):
         self._song = song
+        self._prefer_selected_track = False
+
+    def prefer_selected_track(self) -> None:
+        """Use Song.view.selected_track after an explicit track selection.
+
+        Live can keep a highlighted clip slot from the previously focused
+        track, so selecting a track header must temporarily take precedence
+        over the highlighted slot.
+        """
+        self._prefer_selected_track = True
+
+    def prefer_highlighted_clip_slot(self) -> None:
+        """Use the highlighted clip slot's track after slot/clip selection.
+
+        Creating a clip by double-clicking a slot on another track can leave
+        Song.view.selected_track on the old track. The highlighted slot is
+        then the authoritative clip context.
+        """
+        self._prefer_selected_track = False
+
+    def _clip_slot_track(self, slot):
+        if slot is None:
+            return None
+        try:
+            track = getattr(slot, "canonical_parent", None)
+        except Exception:
+            track = None
+        if track is not None:
+            return track
+        try:
+            track = getattr(slot, "track", None)
+        except Exception:
+            track = None
+        if track is not None:
+            return track
+        try:
+            tracks = getattr(self._song, "tracks", None) or ()
+        except Exception:
+            return None
+        for candidate in tracks:
+            try:
+                slots = getattr(candidate, "clip_slots", None) or ()
+            except Exception:
+                continue
+            for candidate_slot in slots:
+                if candidate_slot is slot:
+                    return candidate
+        return None
+
+    def _highlighted_clip_slot(self):
+        view = getattr(self._song, "view", None)
+        if view is None:
+            return None
+        try:
+            return getattr(view, "highlighted_clip_slot", None)
+        except Exception:
+            return None
 
     def _selected_track(self):
         view = getattr(self._song, "view", None)
-        return getattr(view, "selected_track", None) if view is not None else None
+        if view is None:
+            return None
+        try:
+            selected = getattr(view, "selected_track", None)
+        except Exception:
+            selected = None
+        if selected is None:
+            return None
+        if not self._prefer_selected_track:
+            slot_track = self._clip_slot_track(self._highlighted_clip_slot())
+            if slot_track is not None:
+                return slot_track
+        return selected
 
     def selected_track(self):
         return self._selected_track()

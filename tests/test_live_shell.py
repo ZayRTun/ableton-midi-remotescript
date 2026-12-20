@@ -1,7 +1,8 @@
 import unittest
 
 from F1Main import control_map
-from F1Main.controller import MISSING_BRIDGE_MESSAGE
+from F1Main.controller import EMPTY_DRUM_PAD_MESSAGE, MISSING_BRIDGE_MESSAGE
+from F1Main.backend import TrackMode
 from F1Main.feedback import PAD_COLOUR_MIDI_VALUES, PadColour
 from tests.fakes.framework import (
     FakeCInstance,
@@ -107,6 +108,35 @@ class F1MainShellTests(unittest.TestCase):
             message for message in self.main_c_instance.sent_midi if message[1] == control_map.PAD_CCS[0]
         ]
         self.assertTrue(any(message[2] > 0 for message in pad_cc_messages))
+
+    def test_double_clicked_clip_on_other_track_switches_f1_context(self):
+        main, bridge = self._create_with_bridge()
+        slot = self.melodic_track.clip_slots[0]
+        slot.create_clip(4.0)
+        # Live leaves Song.view.selected_track on the drum track when a clip
+        # is created by double-clicking a slot on another track.
+        self.song.view.highlighted_clip_slot = slot
+
+        self.assertIs(self.song.view.selected_track, self.drum_track)
+        self.assertEqual(main._controller.track_mode, TrackMode.MELODIC)
+
+        pad_1 = find_control(main, control_map.PAD_CCS[0])
+        pad_1.receive_value(127)
+        pad_1.receive_value(0)
+        self.assertEqual(
+            self.bridge_c_instance.sent_midi,
+            [(0x90, 60, 100), (0x80, 60, 0)],
+        )
+        self.assertNotIn(EMPTY_DRUM_PAD_MESSAGE, self.main_c_instance.messages)
+
+        # Clicking the drum track header still selects the drum track even
+        # while the previous clip slot remains highlighted.
+        self.bridge_c_instance.sent_midi.clear()
+        main._on_selected_track_changed()
+        self.assertEqual(main._controller.track_mode, TrackMode.DRUM)
+        pad_1.receive_value(127)
+        self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 36, 100)])
+        pad_1.receive_value(0)
 
     def test_melodic_track_pad_press_sends_scale_root(self):
         self.song.select_track(self.melodic_track)

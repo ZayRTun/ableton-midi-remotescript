@@ -32,8 +32,9 @@ class F1Main(ControlSurface):
         self._controller = None
         with self.component_guard():
             self._register_controls()
+        self._backend = LomLiveBackend(self.song())
         self._controller = SequencerController(
-            backend=LomLiveBackend(self.song()),
+            backend=self._backend,
             bridge=self._find_bridge(),
             surface=self._output,
             log_message=self.log_message,
@@ -85,6 +86,7 @@ class F1Main(ControlSurface):
 
     def _on_selected_track_changed(self):
         super(F1Main, self)._on_selected_track_changed()
+        self._backend.prefer_selected_track()
         self._refresh_from_live()
 
     def _on_selected_scene_changed(self):
@@ -112,6 +114,7 @@ class F1Main(ControlSurface):
             )
 
     def _on_highlighted_clip_slot_changed(self, *args):
+        self._backend.prefer_highlighted_clip_slot()
         self._refresh_from_live()
 
     def _remove_view_listeners(self):

@@ -134,6 +134,36 @@ class FakeLomBackendTests(unittest.TestCase):
         song.select_track(empty_track)
         self.assertEqual(backend.selected_track_mode(), TrackMode.NONE)
 
+    def test_highlighted_clip_slot_track_overrides_stale_selected_track(self):
+        drum_track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
+        melodic_track = FakeTrack(
+            name="Synth", devices=[FakeDevice(name="Drift")], clip_slots_count=1
+        )
+        song = FakeSong(tracks=[drum_track, melodic_track])
+        song.select_track(drum_track)
+        slot = melodic_track.clip_slots[0]
+        slot.create_clip(4.0)
+        song.view.highlighted_clip_slot = slot
+        backend = FakeLomBackend(song)
+
+        # Double-clicking a slot on the synth track created a clip without
+        # updating Song.view.selected_track; the highlighted slot wins.
+        self.assertIs(song.view.selected_track, drum_track)
+        self.assertIs(backend.selected_track(), melodic_track)
+        self.assertEqual(backend.selected_track_mode(), TrackMode.MELODIC)
+        self.assertIs(backend.selected_clip_slot(), slot)
+
+        # An explicit track selection (track header) must take precedence
+        # while the old highlighted slot is still on the other track.
+        backend.prefer_selected_track()
+        self.assertIs(backend.selected_track(), drum_track)
+        self.assertEqual(backend.selected_track_mode(), TrackMode.DRUM)
+
+        # Selecting/highlighting a clip slot switches context back.
+        backend.prefer_highlighted_clip_slot()
+        self.assertIs(backend.selected_track(), melodic_track)
+        self.assertEqual(backend.selected_track_mode(), TrackMode.MELODIC)
+
     def test_drum_rack_nested_inside_rack_is_detected_as_drum_mode(self):
         inner_rack = make_drum_rack((36, 40))
         outer_rack = FakeDevice(name="808 Boom Kit")
