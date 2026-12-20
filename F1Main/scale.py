@@ -348,8 +348,8 @@ PENTATONIC_SCALE_NAMES = (
     "Minor Pentatonic",
     "Minor Blues",
     "Whole Tone",
-    "Half-whole Diminished",
-    "Whole-half Diminished",
+    "Half-whole Dim.",
+    "Whole-half Dim.",
     "Chromatic",
 )
 
@@ -375,10 +375,10 @@ FALLBACK_SCALE_DEFINITIONS = (
     ScaleDefinition("Minor Blues", (0, 3, 5, 6, 7, 10)),
     ScaleDefinition("Whole Tone", (0, 2, 4, 6, 8, 10)),
     ScaleDefinition(
-        "Half-whole Diminished", (0, 1, 3, 4, 6, 7, 9, 10)
+        "Half-whole Dim.", (0, 1, 3, 4, 6, 7, 9, 10)
     ),
     ScaleDefinition(
-        "Whole-half Diminished", (0, 2, 3, 5, 6, 8, 9, 11)
+        "Whole-half Dim.", (0, 2, 3, 5, 6, 8, 9, 11)
     ),
     ScaleDefinition(CHROMATIC_SCALE_NAME, CHROMATIC_SCALE_INTERVALS),
 )

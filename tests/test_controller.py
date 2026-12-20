@@ -27,6 +27,7 @@ from F1Main.events import (
 )
 from F1Main.feedback import LedState, PadColour
 from tests.fakes.live import (
+    FakeClip,
     FakeDevice,
     FakeSong,
     FakeTrack,
@@ -1206,10 +1207,12 @@ class MelodicPickerTests(unittest.TestCase):
 
     def test_refresh_picks_up_changed_song_root_and_scale(self):
         song, track = melodic_song(root_note=0)
+        clip = FakeClip(4.0, song=song, scale_name="Major")
+        track.clip_slots[0]._clip = clip
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
 
-        song.root_note = 4  # E
+        clip.root_note = 4  # E
         controller.handle(Refresh())
         self.assertEqual(controller.active_selection.notes, (64,))
         self.assertEqual(controller.active_selection.display_code, 1)
@@ -1223,8 +1226,8 @@ class MelodicPickerTests(unittest.TestCase):
             ],
         )
 
-        song.root_note = 0
-        song.scale_intervals = [0, 2, 4, 7, 9]
+        clip.root_note = 0
+        clip.scale_intervals = [0, 2, 4, 7, 9]
         controller.handle(Refresh())
         notes, _ = _press_each_pad(controller, bridge, surface)
         self.assertEqual(
@@ -1237,7 +1240,7 @@ class MelodicPickerTests(unittest.TestCase):
             ],
         )
 
-        song.scale_intervals = []
+        clip.scale_intervals = []
         controller.handle(Refresh())
         notes, _ = _press_each_pad(controller, bridge, surface)
         self.assertEqual(notes, self.MAJOR_16_FROM_C3)
@@ -1540,6 +1543,8 @@ class ChordsPickerTests(unittest.TestCase):
             )
     def test_chord_picker_follows_live_root_and_scale(self):
         song, track = melodic_song(root_note=2)  # D major
+        clip = FakeClip(4.0, song=song, scale_name="Major", root_note=2)
+        track.clip_slots[0]._clip = clip
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
@@ -1560,8 +1565,9 @@ class ChordsPickerTests(unittest.TestCase):
         )
         controller.handle(PadRelease(index=6))
 
-        song.root_note = 9
-        song.scale_intervals = [0, 2, 3, 5, 7, 8, 10]  # A natural minor
+        clip.root_note = 9
+        clip.scale_name = "Minor"
+        clip.scale_intervals = [0, 2, 3, 5, 7, 8, 10]  # A natural minor
         controller.handle(Refresh())
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
         self.assertEqual(controller.active_selection.notes, (69, 72, 76))

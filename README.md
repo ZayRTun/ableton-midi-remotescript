@@ -16,18 +16,23 @@ V1 implements the Controller Editor **Page 1 (Sequencer)**:
   Velocity/Gate/Pitch/Nudge, native Live record/overdub with quantization
   cycle, transport, undo, and playhead/display feedback.
 
-V2 completes the F1 Sequencer with a shared scale and root workflow, a
+V2 completes the F1 Sequencer with per-clip scale/root control, a
 Harmonizer chord-formula selector, and role-based pad colours. V2 stage 1
 adds the explicit control framework and Scale/Key overlay: TYPE is a
 tap/hold gesture (tap toggles Notes/Chords, hold opens the overlay), and
-overlay pads 1-12 select root notes C-B through safe Live song-root writes
-with numeric root codes and overlay pad colours. V2 stage 2 adds the
-defensive Live scale catalog (normalization, fallback, Chromatic synthesis,
-and unknown active-scale injection), three scale banks (Main,
-Pentatonic/Blues/Symmetric, Other) with 1-based global scale index codes,
-overlay encoder scale cycling with wrap-around, S3/S4 bank switching,
-and safe Live scale-name writes with failure/retry and external-change
-synchronization. V2 stage 3 adds the Harmonizer chord formula selector:
+overlay pads 1-12 select root notes C-B through safe selected-clip root
+writes (or an F1 pending working root when no MIDI clip is selected), with
+numeric root codes and overlay pad colours. New empty MIDI clips inherit
+the F1 working root/scale; existing clips are adopted without overwriting
+their scale/notes; the global Song scale is never changed by the F1. V2
+stage 2 adds the defensive Live scale catalog (normalization, fallback,
+Chromatic synthesis, and unknown active-scale injection), three scale banks
+(Main, Pentatonic/Blues/Symmetric, Other) with 1-based global scale index
+codes, overlay encoder scale cycling with wrap-around, S3/S4 bank switching,
+and safe clip scale-name writes with failure/retry and external clip-change
+synchronization. Live 12.4 has no settable Chromatic scale, so synthesized
+Chromatic runs as an F1-local 12-tone mode. Successful actions also report
+short `F1: ...` informational messages to Live's status bar. V2 stage 3 adds the Harmonizer chord formula selector:
 scale-bound formulas (Triad, Seventh, Ninth, Sus4, Fifth, Third, 1-4-7,
 Octave) and Chromatic fixed-semitone formulas (Major through Trichord), with
 S1 formula cycling/display/LED, S2 shared inversion, retained formula family

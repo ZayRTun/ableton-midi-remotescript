@@ -9,6 +9,7 @@ from tests.fakes.framework import (
     reset_fake_framework,
 )
 from tests.fakes.live import (
+    FakeClip,
     FakeDevice,
     FakeSong,
     FakeTrack,
@@ -209,13 +210,16 @@ class F1MainShellTests(unittest.TestCase):
         encoder_turn.receive_value(1)
         self.assertEqual(self.bridge_c_instance.sent_midi, [])
 
-    def test_melodic_scale_change_refreshes_picker_through_song_listeners(self):
+    def test_melodic_scale_change_refreshes_picker_through_clip_poll(self):
+        clip = FakeClip(4.0, song=self.song, scale_name="Major")
+        self.melodic_track.clip_slots[0]._clip = clip
         self.song.select_track(self.melodic_track)
         main, bridge = self._create_with_bridge()
         pad_1 = find_control(main, control_map.PAD_CCS[0])
         pad_6 = find_control(main, control_map.PAD_CCS[5])
 
-        self.song.root_note = 2  # D major
+        clip.root_note = 2  # D major
+        main._poll_playback()
         pad_1.receive_value(127)
         self.assertEqual(
             self.bridge_c_instance.sent_midi, [(0x90, 62, 100)]
@@ -223,22 +227,26 @@ class F1MainShellTests(unittest.TestCase):
         pad_1.receive_value(0)
         self.bridge_c_instance.sent_midi.clear()
 
-        self.song.scale_intervals = [0, 2, 4, 7, 9]  # D pentatonic
+        clip.scale_intervals = [0, 2, 4, 7, 9]  # D pentatonic
+        main._poll_playback()
         pad_6.receive_value(127)
         self.assertEqual(
             self.bridge_c_instance.sent_midi, [(0x90, 74, 100)]
         )
         pad_6.receive_value(0)
 
-    def test_melodic_scale_name_change_refreshes_picker_through_song_listeners(self):
+    def test_melodic_scale_name_change_refreshes_picker_through_clip_poll(self):
         self.song.scale_catalog = [
             ("Major", [0, 2, 4, 5, 7, 9, 11]),
             ("Dorian", [0, 2, 3, 5, 7, 9, 10]),
         ]
+        clip = FakeClip(4.0, song=self.song, scale_name="Major")
+        self.melodic_track.clip_slots[0]._clip = clip
         self.song.select_track(self.melodic_track)
         main, bridge = self._create_with_bridge()
 
-        self.song.scale_name = "Dorian"
+        clip.scale_name = "Dorian"
+        main._poll_playback()
 
         pad_3 = find_control(main, control_map.PAD_CCS[2])
         pad_3.receive_value(127)
@@ -247,7 +255,9 @@ class F1MainShellTests(unittest.TestCase):
         )
         pad_3.receive_value(0)
 
-    def test_melodic_scale_and_root_changes_refresh_without_song_scale_listeners(self):
+    def test_melodic_scale_and_root_changes_refresh_through_poll(self):
+        clip = FakeClip(4.0, song=self.song, scale_name="Major")
+        self.melodic_track.clip_slots[0]._clip = clip
         self.song.select_track(self.melodic_track)
         for name in (
             "add_root_note_listener",
@@ -258,7 +268,7 @@ class F1MainShellTests(unittest.TestCase):
         main, bridge = self._create_with_bridge()
         pad_1 = find_control(main, control_map.PAD_CCS[0])
 
-        self.song.root_note = 2
+        clip.root_note = 2
         main._poll_playback()
         pad_1.receive_value(127)
         self.assertEqual(
@@ -267,7 +277,7 @@ class F1MainShellTests(unittest.TestCase):
         pad_1.receive_value(0)
         self.bridge_c_instance.sent_midi.clear()
 
-        self.song.scale_intervals = [0, 2, 4, 7, 9]
+        clip.scale_intervals = [0, 2, 4, 7, 9]
         main._poll_playback()
         pad_6 = find_control(main, control_map.PAD_CCS[5])
         pad_6.receive_value(127)

@@ -885,8 +885,8 @@ class LiveScaleCatalogAdapterTests(unittest.TestCase):
         "Minor Pentatonic",
         "Minor Blues",
         "Whole Tone",
-        "Half-whole Diminished",
-        "Whole-half Diminished",
+        "Half-whole Dim.",
+        "Whole-half Dim.",
         "Chromatic",
     )
 
@@ -977,11 +977,11 @@ class LiveScaleCatalogAdapterTests(unittest.TestCase):
                     intervals["Whole Tone"], (0, 2, 4, 6, 8, 10)
                 )
                 self.assertEqual(
-                    intervals["Half-whole Diminished"],
+                    intervals["Half-whole Dim."],
                     (0, 1, 3, 4, 6, 7, 9, 10),
                 )
                 self.assertEqual(
-                    intervals["Whole-half Diminished"],
+                    intervals["Whole-half Dim."],
                     (0, 2, 3, 5, 6, 8, 9, 11),
                 )
                 self.assertEqual(

@@ -23,6 +23,7 @@ from tests.fakes.framework import (
     reset_fake_framework,
 )
 from tests.fakes.live import (
+    FakeClip,
     FakeDevice,
     FakeSong,
     FakeTrack,
@@ -158,6 +159,8 @@ class ChordFormulaSelectionTests(unittest.TestCase):
 
     def test_formula_indices_and_inversion_retain_across_context_changes(self):
         song, track = melodic_song(root_note=0, clip_slots_count=2)
+        clip = FakeClip(4.0, song=song, scale_name="Major")
+        track.clip_slots[0]._clip = clip
         track2 = FakeTrack(name="Synth 2", devices=[FakeDevice(name="Drift")])
         controller, surface, logs, backend = build_controller(song=song)
         _press(controller, "TYPE")
@@ -188,9 +191,9 @@ class ChordFormulaSelectionTests(unittest.TestCase):
             controller.active_selection.notes, scale_bound_ninth_inverted
         )
 
-        song.select_track(track)
-        song.scale_name = "Chromatic"
-        song.scale_intervals = list(range(12))
+        song.select_track(track, clip_slot_index=0)
+        clip.scale_name = "Chromatic"
+        clip.scale_intervals = list(range(12))
         controller.handle(Refresh())
         self.assertEqual(controller.active_selection.notes, (64, 67, 72))
         self.assertEqual(controller.button_led("S1"), LedState.OFF)
@@ -203,24 +206,24 @@ class ChordFormulaSelectionTests(unittest.TestCase):
         )
         self.assertEqual(controller.button_led("S1"), LedState.BRIGHT)
 
-        song.scale_name = "Major"
-        song.scale_intervals = [0, 2, 4, 5, 7, 9, 11]
+        clip.scale_name = "Major"
+        clip.scale_intervals = [0, 2, 4, 5, 7, 9, 11]
         controller.handle(Refresh())
         self.assertEqual(
             controller.active_selection.notes, scale_bound_ninth_inverted
         )
         self.assertEqual(controller.button_led("S1"), LedState.BRIGHT)
 
-        song.scale_name = "Chromatic"
-        song.scale_intervals = list(range(12))
+        clip.scale_name = "Chromatic"
+        clip.scale_intervals = list(range(12))
         controller.handle(Refresh())
         self.assertEqual(
             controller.active_selection.notes, (63, 67, 70, 72)
         )
 
-        song.scale_name = "Major"
-        song.scale_intervals = [0, 2, 4, 5, 7, 9, 11]
-        song.root_note = 2
+        clip.scale_name = "Major"
+        clip.scale_intervals = [0, 2, 4, 5, 7, 9, 11]
+        clip.root_note = 2
         controller.handle(Refresh())
         self.assertEqual(
             controller.active_selection.notes, (66, 69, 73, 74, 76)

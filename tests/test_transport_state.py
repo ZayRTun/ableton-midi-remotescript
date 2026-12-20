@@ -42,6 +42,7 @@ from tests.fakes.framework import (
     reset_fake_framework,
 )
 from tests.fakes.live import (
+    FakeClip,
     FakeDevice,
     FakeDeviceParameter,
     FakeLomBackend,
@@ -624,6 +625,12 @@ class StateResetTests(unittest.TestCase):
             tracks=[first_track, second_track],
             root_note=0,
         )
+        first_track.clip_slots[0]._clip = FakeClip(
+            4.0, song=song, scale_name="Major", root_note=0
+        )
+        second_track.clip_slots[0]._clip = FakeClip(
+            4.0, song=song, scale_name="Major", root_note=2
+        )
         song.select_track(first_track)
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="TYPE"))
@@ -634,7 +641,6 @@ class StateResetTests(unittest.TestCase):
         controller.handle(ButtonPress(name="S4"))
         self.assertEqual(controller.bank_number, 2)
 
-        song.root_note = 2  # D major for the second track
         song.select_track(second_track)
         controller.handle(Refresh())
 

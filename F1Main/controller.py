@@ -14,6 +14,7 @@ from .backend import (
     ClipKind,
     ClipNote,
     ClipNoteUpdate,
+    ClipScaleState,
     RecordQuantization,
     SelectedClipState,
     TrackMode,
@@ -50,6 +51,8 @@ from .recording import (
 from .safety import safe_bool, safe_call, safe_float
 from .scale import (
     BASE_OCTAVE,
+    CHROMATIC_SCALE_INTERVALS,
+    CHROMATIC_SCALE_NAME,
     MAX_CHORD_INVERSION,
     MIDI_MAX_NOTE,
     MIDI_MIN_NOTE,
@@ -97,8 +100,8 @@ TYPE_UNAVAILABLE_MESSAGE = "F1Main: TYPE requires Melodic Select mode"
 OVERLAY_ACTIVE_MESSAGE = (
     "F1Main: Scale/Key overlay is active; tap TYPE to exit"
 )
-ROOT_WRITE_FAILED_MESSAGE = "F1Main: failed to set song root note"
-SCALE_WRITE_FAILED_MESSAGE = "F1Main: failed to set song scale name"
+ROOT_WRITE_FAILED_MESSAGE = "F1Main: failed to set clip root note"
+SCALE_WRITE_FAILED_MESSAGE = "F1Main: failed to set clip scale name"
 TYPE_HOLD_SECONDS = 0.5
 OVERLAY_ROOT_PAD_COUNT = 12
 OVERLAY_BLOCKED_BUTTONS = frozenset(
@@ -108,6 +111,8 @@ MODIFIER_UNAVAILABLE_MESSAGE = (
     "F1Main: S1/S2 require Melodic Chords Select mode"
 )
 STEP_PARAMETER_NO_TARGET_MESSAGE = "F1Main: no held step notes to edit"
+ROOT_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+INVERSION_NAMES = ("root position", "first inversion", "second inversion")
 
 
 def _clip_kind_status(kind: ClipKind) -> str | None:
@@ -173,6 +178,12 @@ class SequencerController:
         self._scale = None
         self._scale_name = ""
         self._scale_catalog = None
+        self._working_root = 0
+        self._working_scale_name = ""
+        self._working_intervals = ()
+        self._working_initialized = False
+        self._local_chromatic = False
+        self._local_baseline = None
         self._overlay_bank_index = None
         self._melodic_window_start = 0
         self._melodic_min_degree = 0
@@ -191,7 +202,10 @@ class SequencerController:
         self._armed_step_parameter = StepParameter.VELOCITY
         self._refresh_track = None
         self._refresh_slot = None
+        self._refresh_clip_kind = None
         self._scale_signature = None
+        self._observed_scale_state = None
+        self._info_message = None
         self._refresh_state()
         if self._bridge is None:
             self._report_missing_bridge(log=True)
@@ -229,6 +243,22 @@ class SequencerController:
         return self._active_selection
 
     @property
+    def scale_name(self) -> str:
+        return self._scale_name
+
+    @property
+    def scale_root_note(self):
+        return None if self._scale is None else self._scale.root_note
+
+    @property
+    def working_scale_name(self) -> str:
+        return self._working_scale_name
+
+    @property
+    def scale_intervals(self):
+        return None if self._scale is None else self._scale.intervals
+
+    @property
     def clip_kind(self) -> ClipKind:
         return self._clip_state.kind
 
@@ -243,6 +273,10 @@ class SequencerController:
     @property
     def status_message(self):
         return self._status_message
+
+    @property
+    def info_message(self):
+        return self._info_message
 
     @property
     def held_step_index(self):
@@ -321,7 +355,7 @@ class SequencerController:
         if (
             self._track_mode is TrackMode.MELODIC
             and self._scale_signature is not None
-            and self._observed_scale_signature() != self._scale_signature
+            and self._observed_scale_token() != self._observed_scale_state
         ):
             self._refresh_state()
             return
@@ -340,6 +374,9 @@ class SequencerController:
         current_track = safe_call(self._backend.selected_track)
         current_slot = safe_call(self._backend.selected_clip_slot)
         track_changed = current_track != self._refresh_track
+        slot_changed = current_slot != self._refresh_slot
+        selection_changed = track_changed or slot_changed
+        previous_clip_kind = self._refresh_clip_kind
         mode_before = self._track_mode
         self._handle_record_context_change()
         self._held_step_index = None
@@ -372,19 +409,24 @@ class SequencerController:
         else:
             self._drum_pad_by_note = {}
             self._drum_populated_notes = ()
+        self._refresh_clip_state()
         scale_changed = False
         if self._track_mode is TrackMode.MELODIC:
-            scale_changed = self._refresh_scale(track_changed or mode_changed)
+            scale_changed = self._refresh_scale(
+                track_changed or mode_changed,
+                previous_clip_kind,
+                selection_changed,
+            )
         else:
             self._scale = None
             self._scale_name = ""
             self._scale_catalog = None
+            self._observed_scale_state = None
             self._overlay_bank_index = None
             self._scale_signature = None
             self._melodic_window_start = 0
             self._melodic_min_degree = 0
             self._melodic_max_degree = 0
-        self._refresh_clip_state()
         if self._recording_session.recording and (
             self._track_mode is TrackMode.NONE
             or self._clip_state.kind not in (ClipKind.EMPTY, ClipKind.MIDI)
@@ -403,6 +445,7 @@ class SequencerController:
             self._active_selection = self._preserved_selection()
         if track_changed or mode_changed:
             self._clear_transient_state()
+        self._refresh_clip_kind = self._clip_state.kind
         self._refresh_track = current_track
         self._refresh_slot = current_slot
         self._refresh_context()
@@ -411,36 +454,285 @@ class SequencerController:
         self._render_button_leds()
         self._refresh_display()
         self._report_refresh_errors()
+        if (
+            selection_changed
+            and self._refresh_track is not None
+            and self._track_mode is TrackMode.MELODIC
+            and self._scale is not None
+            and not self._overlay_active
+            and self._track_mode is not TrackMode.NONE
+            and not (
+                self._pad_mode is PadMode.STEPS
+                and _clip_kind_status(self._clip_state.kind) is not None
+            )
+        ):
+            source = (
+                "Clip" if self._clip_state.kind is ClipKind.MIDI else "Pending"
+            )
+            self._show_info(
+                "F1: %s scale — %s" % (source, self._scale_summary())
+            )
 
-    def _observed_scale_signature(self):
-        root_note = safe_call(self._backend.song_root_note, default=0)
-        intervals = safe_call(
+    def _observed_song_scale(self):
+        root_raw = safe_call(self._backend.song_root_note, default=0)
+        try:
+            root_note = int(root_raw) % 12
+        except (TypeError, ValueError):
+            root_note = 0
+        name_raw = safe_call(self._backend.song_scale_name, default="")
+        scale_name = ""
+        if isinstance(name_raw, str):
+            scale_name = name_raw.strip()
+        if not scale_name:
+            scale_name = "Major"
+        intervals_raw = safe_call(
             lambda: tuple(self._backend.song_scale_intervals()), default=()
         )
-        scale_name = safe_call(self._backend.song_scale_name, default="")
-        if not isinstance(scale_name, str):
-            scale_name = ""
+        try:
+            intervals = tuple(int(value) for value in intervals_raw)
+        except (TypeError, ValueError):
+            intervals = ()
         return (root_note, scale_name, intervals)
 
-    def _refresh_scale(self, reset_window: bool) -> bool:
-        root_note, scale_name, intervals = self._observed_scale_signature()
+    def _seed_working_scale(self):
+        root_note, scale_name, intervals = self._observed_song_scale()
+        self._working_root = root_note
+        self._working_scale_name = scale_name
+        self._working_intervals = intervals
+        self._working_initialized = True
+
+    def _observed_clip_scale_state(self):
+        state = safe_call(
+            self._backend.selected_clip_scale_state, default=None
+        )
+        return state if isinstance(state, ClipScaleState) else None
+
+    def _clip_scale_values(self, state):
+        root_raw = state.root_note
+        root_note = None
+        if (
+            not isinstance(root_raw, bool)
+            and isinstance(root_raw, int)
+            and 0 <= root_raw <= 11
+        ):
+            root_note = root_raw
+        name_raw = state.scale_name
+        scale_name = name_raw.strip() if isinstance(name_raw, str) else ""
+        try:
+            intervals = tuple(int(value) for value in state.intervals)
+        except (TypeError, ValueError):
+            intervals = ()
+        return (root_note, scale_name, intervals)
+
+    def _observed_scale_token(self):
+        if self._track_mode is not TrackMode.MELODIC:
+            return None
+        clip_state = self._observed_clip_scale_state()
+        if clip_state is not None:
+            return (
+                "clip",
+                self._clip_scale_values(clip_state),
+                self._local_chromatic,
+                self._local_baseline,
+            )
+        return (
+            "pending",
+            self._working_root,
+            self._working_scale_name,
+            self._working_intervals,
+            self._local_chromatic,
+        )
+
+    def _should_inherit_working_scale(
+        self,
+        raw_root,
+        raw_name,
+        raw_intervals,
+        previous_clip_kind,
+        selection_changed,
+    ):
+        if not self._working_initialized:
+            return False
+        if self._clip_state.kind is not ClipKind.MIDI:
+            return False
+        if self._clip_notes_full or self._clip_state.notes:
+            return False
+        if raw_root is None:
+            return False
+        if not selection_changed:
+            return previous_clip_kind is not ClipKind.MIDI
+        song_root, song_name, song_intervals = self._observed_song_scale()
+        if raw_root != song_root:
+            return False
+        if raw_name.casefold() != song_name.casefold():
+            return False
+        return tuple(raw_intervals) == tuple(song_intervals)
+
+    def _apply_working_scale_to_selected_clip(self):
+        if not self._working_initialized:
+            return
+        root_name = ROOT_NAMES[self._working_root % 12]
+        if (
+            self._working_scale_name.casefold()
+            == CHROMATIC_SCALE_NAME.casefold()
+            or self._local_chromatic
+        ):
+            self._local_chromatic = True
+            self._local_baseline = None
+            if not safe_bool(
+                self._backend.set_selected_clip_root_note,
+                self._working_root,
+            ):
+                self._report_status(ROOT_WRITE_FAILED_MESSAGE)
+                return
+            self._show_info(
+                "F1: New clip uses local Chromatic — root %s" % root_name
+            )
+            return
+        root_ok = safe_bool(
+            self._backend.set_selected_clip_root_note, self._working_root
+        )
+        if not root_ok:
+            self._report_status(ROOT_WRITE_FAILED_MESSAGE)
+            return
+        scale_ok = safe_bool(
+            self._backend.set_selected_clip_scale_name,
+            self._working_scale_name,
+        )
+        if not scale_ok:
+            self._report_status(SCALE_WRITE_FAILED_MESSAGE)
+            return
+        self._local_chromatic = False
+        self._local_baseline = None
+        self._show_info(
+            "F1: New clip inherited %s %s"
+            % (root_name, self._working_scale_name)
+        )
+
+    def _refresh_scale(
+        self,
+        reset_window: bool,
+        previous_clip_kind=None,
+        selection_changed=False,
+    ) -> bool:
+        clip_state = self._observed_clip_scale_state()
+        has_clip_scale = (
+            self._clip_state.kind is ClipKind.MIDI and clip_state is not None
+        )
+        if has_clip_scale:
+            raw_root, raw_name, raw_intervals = self._clip_scale_values(
+                clip_state
+            )
+            raw_baseline = (raw_name, raw_intervals)
+            if (
+                selection_changed
+                and self._local_chromatic
+                and self._local_baseline is not None
+            ):
+                self._local_chromatic = False
+                self._local_baseline = None
+            if self._local_chromatic:
+                if self._local_baseline is None:
+                    self._local_baseline = raw_baseline
+                elif raw_baseline != self._local_baseline:
+                    self._local_chromatic = False
+                    self._local_baseline = None
+            if (
+                not self._local_chromatic
+                and self._should_inherit_working_scale(
+                    raw_root,
+                    raw_name,
+                    raw_intervals,
+                    previous_clip_kind,
+                    selection_changed,
+                )
+            ):
+                self._apply_working_scale_to_selected_clip()
+                clip_state = self._observed_clip_scale_state()
+                if clip_state is not None:
+                    raw_root, raw_name, raw_intervals = (
+                        self._clip_scale_values(clip_state)
+                    )
+            if not self._working_initialized:
+                self._seed_working_scale()
+            if self._local_chromatic:
+                root_note = (
+                    raw_root if raw_root is not None else self._working_root
+                )
+                effective_root = root_note
+                effective_name = CHROMATIC_SCALE_NAME
+                effective_intervals = CHROMATIC_SCALE_INTERVALS
+                if self._local_baseline is None:
+                    self._local_baseline = (raw_name, raw_intervals)
+                self._working_root = root_note
+                self._working_scale_name = effective_name
+                self._working_intervals = effective_intervals
+            else:
+                if raw_root is None:
+                    root_note = self._working_root
+                else:
+                    root_note = raw_root
+                if raw_name:
+                    scale_name = raw_name
+                else:
+                    scale_name = self._working_scale_name
+                intervals = raw_intervals or self._working_intervals
+                effective_root = root_note
+                effective_name = scale_name
+                effective_intervals = intervals
+                self._working_root = root_note
+                self._working_scale_name = scale_name
+                self._working_intervals = intervals
+            self._working_initialized = True
+        else:
+            if (
+                selection_changed
+                and self._local_chromatic
+                and self._local_baseline is not None
+            ):
+                self._local_baseline = None
+                if (
+                    self._working_scale_name.casefold()
+                    != CHROMATIC_SCALE_NAME.casefold()
+                ):
+                    self._local_chromatic = False
+            if not self._working_initialized:
+                self._seed_working_scale()
+            if (
+                self._local_chromatic
+                or self._working_scale_name.casefold()
+                == CHROMATIC_SCALE_NAME.casefold()
+            ):
+                self._local_chromatic = True
+                self._local_baseline = None
+                effective_root = self._working_root
+                effective_name = CHROMATIC_SCALE_NAME
+                effective_intervals = CHROMATIC_SCALE_INTERVALS
+                self._working_scale_name = CHROMATIC_SCALE_NAME
+                self._working_intervals = CHROMATIC_SCALE_INTERVALS
+            else:
+                effective_root = self._working_root
+                effective_name = self._working_scale_name
+                effective_intervals = self._working_intervals
+                self._working_intervals = effective_intervals
         raw_catalog = safe_call(
             lambda: tuple(self._backend.scale_catalog() or ()), default=()
         )
         if not isinstance(raw_catalog, tuple):
             raw_catalog = ()
-        self._scale_name = scale_name
         self._scale_catalog = build_scale_catalog(
             raw_catalog,
-            active_name=self._scale_name,
-            active_intervals=intervals,
+            active_name=effective_name,
+            active_intervals=effective_intervals,
         )
+        self._scale_name = effective_name
         if self._overlay_active:
             self._sync_overlay_bank()
-        signature = (root_note, scale_name, intervals)
+        signature = (effective_root, effective_name, effective_intervals)
         changed = signature != self._scale_signature or self._scale is None
         self._scale_signature = signature
-        self._scale = resolve_scale(root_note, intervals)
+        self._observed_scale_state = self._observed_scale_token()
+        self._scale = resolve_scale(effective_root, effective_intervals)
         self._melodic_min_degree, self._melodic_max_degree = (
             self._scale.degree_bounds()
         )
@@ -626,14 +918,60 @@ class SequencerController:
             return PadColour.BRIGHT_WARM_YELLOW
         return PadColour.DIM_BLUE
 
+    def _scale_summary(self) -> str:
+        if self._scale is None:
+            return "no scale"
+        root_name = ROOT_NAMES[self._scale.root_note % 12]
+        code = self._current_scale_code()
+        scale_code = str(code) if code is not None else "?"
+        return "%s %s (scale %s, root %d)" % (
+            root_name,
+            self._scale_name,
+            scale_code,
+            self._scale.root_note + 1,
+        )
+
+    def _note_name(self, note: int) -> str:
+        note = int(note)
+        return "%s%d" % (
+            ROOT_NAMES[note % 12],
+            note // 12 - 2,
+        )
+
+    def _selection_label(self, selection) -> str:
+        if self._track_mode is TrackMode.DRUM:
+            return "Drum %s" % self._note_name(
+                self._drum_window_start + selection.pad_index
+            )
+        if self._track_mode is TrackMode.MELODIC:
+            if (
+                self._picker_mode is MelodicPickerMode.CHORDS
+                and self._scale is not None
+            ):
+                degree = self._melodic_window_start + selection.pad_index
+                root_pitch = self._scale.degree_midi(degree)
+            else:
+                root_pitch = selection.notes[0] if selection.notes else None
+            root_label = (
+                self._note_name(root_pitch)
+                if root_pitch is not None
+                else "?"
+            )
+            if self._picker_mode is MelodicPickerMode.CHORDS:
+                return "Chord %s (degree %s)" % (
+                    root_label,
+                    selection.display_code,
+                )
+            return "Note %s (degree %s)" % (
+                root_label,
+                selection.display_code,
+            )
+        return "selection"
+
     def _current_root_pitch_class(self) -> int:
         if self._scale is not None:
             return self._scale.root_note
-        raw = safe_call(self._backend.song_root_note, default=0)
-        try:
-            return int(raw) % 12
-        except (TypeError, ValueError):
-            return 0
+        return self._working_root % 12
 
     def _is_tonic_degree(self, degree: int) -> bool:
         return (
@@ -895,6 +1233,10 @@ class SequencerController:
         code = self._current_scale_code()
         if code is not None:
             self._show_display(code)
+        self._show_info(
+            "F1: Scale/Key overlay — %s (tap TYPE to exit)"
+            % self._scale_summary()
+        )
 
     def _exit_overlay(self) -> None:
         if not self._overlay_active:
@@ -902,18 +1244,40 @@ class SequencerController:
         self._overlay_mode = OverlayMode.NONE
         self._render_pads()
         self._render_button_leds()
+        picker = (
+            "Chords"
+            if self._picker_mode is MelodicPickerMode.CHORDS
+            else "Notes"
+        )
+        self._show_info(
+            "F1: %s picker — %s" % (picker, self._scale_summary())
+        )
 
     def _on_overlay_pad_press(self, index: int) -> None:
         if not 0 <= index < OVERLAY_ROOT_PAD_COUNT:
             return
+        root_name = ROOT_NAMES[index % 12]
         if index == self._current_root_pitch_class():
             self._show_display(index + 1)
+            self._show_info("F1: Root %s (%d) already active" % (root_name, index + 1))
             return
-        if not safe_bool(self._backend.set_song_root_note, index):
-            self._report_status(ROOT_WRITE_FAILED_MESSAGE)
-            return
+        if self._clip_state.kind is ClipKind.MIDI:
+            if not safe_bool(
+                self._backend.set_selected_clip_root_note, index
+            ):
+                self._report_status(ROOT_WRITE_FAILED_MESSAGE)
+                return
+            source = "clip"
+        else:
+            if not self._working_initialized:
+                self._seed_working_scale()
+            self._working_root = index
+            source = "pending clip"
         self._refresh_state()
         self._show_display(index + 1)
+        self._show_info(
+            "F1: Root %s (%d) — %s" % (root_name, index + 1, source)
+        )
 
     def _sync_overlay_bank(self) -> None:
         catalog = self._scale_catalog
@@ -966,14 +1330,94 @@ class SequencerController:
             code = self._current_scale_code()
             if code is not None:
                 self._show_display(code)
+            self._show_info(
+                "F1: Scale %s (%s) already active"
+                % (scale.name, code if code is not None else "?")
+            )
             return
-        if not safe_bool(self._backend.set_song_scale_name, scale.name):
-            self._report_status(SCALE_WRITE_FAILED_MESSAGE)
+        is_chromatic = (
+            scale.name.casefold() == CHROMATIC_SCALE_NAME.casefold()
+        )
+        has_clip = self._clip_state.kind is ClipKind.MIDI
+        if is_chromatic:
+            local_mode = False
+            if has_clip:
+                clip_scale = self._observed_clip_scale_state()
+                raw_baseline = ("", ())
+                if clip_scale is not None:
+                    _, raw_name, raw_intervals = self._clip_scale_values(
+                        clip_scale
+                    )
+                    raw_baseline = (raw_name, raw_intervals)
+                if safe_bool(
+                    self._backend.set_selected_clip_scale_name, scale.name
+                ):
+                    self._local_chromatic = False
+                    self._local_baseline = None
+                    source = "clip"
+                else:
+                    self._local_chromatic = True
+                    self._local_baseline = raw_baseline
+                    source = "local"
+                    local_mode = True
+                    self._log_message(
+                        "F1Main: Chromatic scale active locally; "
+                        "Live clip scale unchanged"
+                    )
+            else:
+                if not self._working_initialized:
+                    self._seed_working_scale()
+                self._local_chromatic = True
+                self._local_baseline = None
+                source = "local"
+                local_mode = True
+                self._log_message(
+                    "F1Main: Chromatic scale active locally; "
+                    "Live clip scale unchanged"
+                )
+            self._working_scale_name = CHROMATIC_SCALE_NAME
+            self._working_intervals = CHROMATIC_SCALE_INTERVALS
+            self._refresh_state()
+            code = self._current_scale_code()
+            if code is not None:
+                self._show_display(code)
+            if local_mode and has_clip:
+                self._show_info(
+                    "F1: Chromatic (%s) local mode — clip scale unchanged"
+                    % (code if code is not None else "?")
+                )
+            else:
+                self._show_info(
+                    "F1: Scale Chromatic (%s) — %s"
+                    % (
+                        code if code is not None else "?",
+                        "local mode" if local_mode else source,
+                    )
+                )
             return
+        if has_clip:
+            if not safe_bool(
+                self._backend.set_selected_clip_scale_name, scale.name
+            ):
+                self._report_status(SCALE_WRITE_FAILED_MESSAGE)
+                return
+            source = "clip"
+        else:
+            if not self._working_initialized:
+                self._seed_working_scale()
+            source = "pending clip"
+        self._local_chromatic = False
+        self._local_baseline = None
+        self._working_scale_name = scale.name
+        self._working_intervals = tuple(scale.intervals)
         self._refresh_state()
         code = self._current_scale_code()
         if code is not None:
             self._show_display(code)
+        self._show_info(
+            "F1: Scale %s (%s) — %s"
+            % (scale.name, code if code is not None else "?", source)
+        )
 
     def _on_overlay_button_press(self, name: str) -> None:
         if name == "S3":
@@ -1024,6 +1468,11 @@ class SequencerController:
             if selection is None:
                 return
         self._show_display(selection.display_code)
+        if self._track_mode is not TrackMode.NONE:
+            self._show_info(
+                "F1: %s — %s"
+                % (self._selection_label(selection), self._scale_summary())
+            )
         if self._bridge is None:
             self._report_missing_bridge(log=False)
             return
@@ -1131,6 +1580,10 @@ class SequencerController:
         self._render_pads()
         self._render_button_leds()
         self._show_display(index + 1)
+        self._show_info(
+            "F1: Chord formula %d %s — %s"
+            % (index + 1, formulas[index].name, self._scale_summary())
+        )
 
     def _cycle_chord_inversion(self) -> None:
         if not self._in_chords_submode():
@@ -1142,6 +1595,13 @@ class SequencerController:
         self._refresh_active_chord_voicing()
         self._render_pads()
         self._show_display(self._chord_inversion)
+        self._show_info(
+            "F1: Chord inversion %d (%s)"
+            % (
+                self._chord_inversion,
+                INVERSION_NAMES[self._chord_inversion],
+            )
+        )
 
     def _refresh_active_chord_voicing(self) -> None:
         current = self._active_selection
@@ -1169,6 +1629,14 @@ class SequencerController:
         self._refresh_context()
         self._render_pads()
         self._render_button_leds()
+        picker = (
+            "Chords"
+            if self._picker_mode is MelodicPickerMode.CHORDS
+            else "Notes"
+        )
+        self._show_info(
+            "F1: %s picker — %s" % (picker, self._scale_summary())
+        )
 
     def _toggle_pad_mode(self) -> None:
         self._held_step_index = None
@@ -1193,6 +1661,14 @@ class SequencerController:
         self._render_pads()
         self._render_button_leds()
         self._refresh_display()
+        if self._pad_mode is PadMode.STEPS:
+            if (
+                self._track_mode is not TrackMode.NONE
+                and _clip_kind_status(self._clip_state.kind) is None
+            ):
+                self._show_info("F1: Steps mode — %s" % self._scale_summary())
+        else:
+            self._show_info("F1: Select mode — %s" % self._scale_summary())
 
     def _cycle_record_quantization(self) -> None:
         self._recording_session.cycle_quantization(
@@ -1210,11 +1686,14 @@ class SequencerController:
 
     def _begin_recording(self) -> None:
         self._refresh_clip_state()
+        was_empty = self._clip_state.kind is ClipKind.EMPTY
         if not self._recording_session.begin(
             self._track_mode, self._clip_state, self._report_status
         ):
             return
         self._refresh_clip_state()
+        if was_empty and self._clip_state.kind is ClipKind.MIDI:
+            self._apply_working_scale_to_selected_clip()
         self._render_button_leds()
         if self._bridge is None:
             self._report_missing_bridge(log=True)
@@ -1283,7 +1762,9 @@ class SequencerController:
         created = safe_bool(self._backend.create_clip, BAR_BEATS)
         if not created:
             self._report_status(CLIP_CREATE_FAILED_MESSAGE)
-        return created
+            return False
+        self._apply_working_scale_to_selected_clip()
+        return True
 
     def _add_step_notes(self, selection, step_start: float) -> bool:
         existing_pitches = {
@@ -1636,6 +2117,10 @@ class SequencerController:
 
     def _report_missing_bridge(self, log: bool) -> None:
         self._report_status(MISSING_BRIDGE_MESSAGE, log=log)
+
+    def _show_info(self, message: str) -> None:
+        self._info_message = message
+        self._surface.show_status(message)
 
     def _report_status(self, message: str, log: bool = True) -> None:
         self._status_message = message

@@ -40,11 +40,9 @@ class F1Main(ControlSurface):
         )
         self._poll_task = None
         self._start_playback_poll()
-        self._scale_listeners = []
         self._view_listeners = []
         self._transport_listeners = []
         self._song_time_listeners = []
-        self._observe_scale()
         self._observe_view()
         self._observe_transport()
         self._observe_song_time()
@@ -153,35 +151,6 @@ class F1Main(ControlSurface):
         self._ensure_bridge()
         self._controller.handle(Refresh())
 
-    def _observe_scale(self):
-        song = self.song()
-        callback = self._on_scale_changed
-        for attribute in ("root_note", "scale_name", "scale_intervals"):
-            add_listener = getattr(song, "add_%s_listener" % attribute, None)
-            remove_listener = getattr(
-                song, "remove_%s_listener" % attribute, None
-            )
-            if not callable(add_listener) or not callable(remove_listener):
-                continue
-            try:
-                add_listener(callback)
-                self._scale_listeners.append((remove_listener, callback))
-            except Exception:
-                self.log_message(
-                    "F1Main: could not observe Song.%s" % attribute
-                )
-
-    def _on_scale_changed(self, *args):
-        self._refresh_from_live()
-
-    def _remove_scale_listeners(self):
-        for remove_listener, callback in self._scale_listeners:
-            try:
-                remove_listener(callback)
-            except Exception:
-                pass
-        self._scale_listeners = []
-
     def _observe_transport(self):
         song = self.song()
         callback = self._on_song_is_playing_changed
@@ -240,7 +209,6 @@ class F1Main(ControlSurface):
 
     def disconnect(self):
         self._stop_playback_poll()
-        self._remove_scale_listeners()
         self._remove_view_listeners()
         self._remove_transport_listeners()
         self._remove_song_time_listeners()

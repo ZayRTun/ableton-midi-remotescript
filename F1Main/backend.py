@@ -129,6 +129,13 @@ class SelectedClipState:
 
 
 @dataclass(frozen=True)
+class ClipScaleState:
+    root_note: int | None
+    scale_name: str
+    intervals: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
 class DrumPadSlot:
     """One of the 16 visible Drum Rack pads in Live's 4x4 order."""
 
@@ -178,6 +185,12 @@ class LiveBackend(Protocol):
     def set_song_root_note(self, root_note: int) -> bool: ...
 
     def set_song_scale_name(self, scale_name: str) -> bool: ...
+
+    def selected_clip_scale_state(self) -> ClipScaleState | None: ...
+
+    def set_selected_clip_root_note(self, root_note: int) -> bool: ...
+
+    def set_selected_clip_scale_name(self, scale_name: str) -> bool: ...
 
     def selected_clip_slot(self): ...
 
@@ -963,6 +976,89 @@ class LomLiveBackend:
             notes = self.read_clip_notes(0.0, BAR_BEATS)
             return SelectedClipState(ClipKind.MIDI, length=length, notes=notes)
         return SelectedClipState(ClipKind.UNSUPPORTED, length=length)
+
+    def selected_clip_scale_state(self):
+        clip = self._selected_clip()
+        if clip is None or not _clip_is_midi(clip):
+            return None
+        try:
+            raw_root = getattr(clip, "root_note", None)
+        except Exception:
+            raw_root = None
+        root_note = None
+        if not isinstance(raw_root, bool):
+            try:
+                candidate = int(raw_root)
+            except (TypeError, ValueError):
+                candidate = None
+            if candidate is not None and 0 <= candidate <= 11:
+                root_note = candidate
+        try:
+            raw_name = getattr(clip, "scale_name", "")
+        except Exception:
+            raw_name = ""
+        scale_name = "" if raw_name is None else str(raw_name)
+        intervals = []
+        try:
+            raw_intervals = getattr(clip, "scale_intervals", ())
+        except Exception:
+            raw_intervals = ()
+        if raw_intervals is not None and not isinstance(
+            raw_intervals, (str, bytes)
+        ):
+            try:
+                for value in raw_intervals:
+                    if isinstance(value, bool):
+                        raise ValueError
+                    offset = int(value)
+                    if offset != value or not 0 <= offset <= 11:
+                        raise ValueError
+                    intervals.append(offset)
+            except (TypeError, ValueError):
+                intervals = []
+        intervals = tuple(sorted(set(intervals)))
+        if not intervals and scale_name:
+            for name, entry_intervals in self.scale_catalog():
+                if name.casefold() == scale_name.strip().casefold():
+                    intervals = tuple(entry_intervals)
+                    break
+        return ClipScaleState(
+            root_note=root_note,
+            scale_name=scale_name,
+            intervals=intervals,
+        )
+
+    def set_selected_clip_root_note(self, root_note: int) -> bool:
+        if isinstance(root_note, bool):
+            return False
+        try:
+            value = int(root_note)
+        except (TypeError, ValueError):
+            return False
+        if value != root_note or not 0 <= value <= 11:
+            return False
+        clip = self._selected_clip()
+        if clip is None or not _clip_is_midi(clip):
+            return False
+        try:
+            clip.root_note = value
+        except Exception:
+            return False
+        state = self.selected_clip_scale_state()
+        return state is not None and state.root_note == value
+
+    def set_selected_clip_scale_name(self, scale_name: str) -> bool:
+        if not isinstance(scale_name, str) or not scale_name.strip():
+            return False
+        clip = self._selected_clip()
+        if clip is None or not _clip_is_midi(clip):
+            return False
+        try:
+            clip.scale_name = scale_name
+        except Exception:
+            return False
+        state = self.selected_clip_scale_state()
+        return state is not None and state.scale_name == scale_name
 
     def create_clip(self, beats: float) -> bool:
         slot = self._selected_clip_slot()

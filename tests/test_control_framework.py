@@ -20,7 +20,7 @@ from F1Main.events import (
     Refresh,
 )
 from F1Main.feedback import LedState, PadColour
-from tests.fakes.live import FakeDevice, FakeSong, FakeTrack
+from tests.fakes.live import FakeClip, FakeDevice, FakeSong, FakeTrack
 from tests.fakes.surface import FakeNoteBridge
 from tests.fixtures import (
     FakeClock,
@@ -265,6 +265,21 @@ class FlakyRootSong(FakeSong):
         self._notify_scale_listeners("root_note")
 
 
+class FlakyRootClip(FakeClip):
+    @property
+    def root_note(self):
+        return self._root_note
+
+    @root_note.setter
+    def root_note(self, value):
+        song = self._song
+        if song is not None:
+            song.root_write_attempts += 1
+            if song.fail_writes:
+                raise RuntimeError("root write blocked")
+        FakeClip.root_note.fset(self, value)
+
+
 def _clip_note_snapshot(slot):
     return [
         (note.pitch, note.start_time, note.duration, note.velocity)
@@ -287,7 +302,8 @@ class OverlayRootSelectionTests(unittest.TestCase):
                 controller.handle(PadRelease(index=root))
 
                 self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
-                self.assertEqual(song.root_note, root)
+                self.assertEqual(controller.scale_root_note, root)
+                self.assertEqual(song.root_note, 0)
                 self.assertEqual(controller.display_value, root + 1)
                 self.assertEqual(surface.displays[-1], root + 1)
                 self.assertEqual(
@@ -400,7 +416,8 @@ class OverlayRootSelectionTests(unittest.TestCase):
         controller.handle(PadPress(index=7))
         controller.handle(PadRelease(index=7))
 
-        self.assertEqual(song.root_note, 7)
+        self.assertEqual(slot.clip.root_note, 7)
+        self.assertEqual(song.root_note, 0)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
         self.assertEqual(controller.active_selection.notes, (67,))
         self.assertEqual(controller.active_selection.pad_index, 0)
@@ -434,7 +451,8 @@ class OverlayRootSelectionTests(unittest.TestCase):
         controller.handle(PadPress(index=1))
         controller.handle(PadRelease(index=1))
 
-        self.assertEqual(song.root_note, 1)
+        self.assertEqual(slot.clip.root_note, 1)
+        self.assertEqual(song.root_note, 0)
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
         self.assertEqual(controller.display_value, 2)
@@ -454,8 +472,12 @@ class OverlayRootSelectionTests(unittest.TestCase):
 
     def test_failed_root_write_reports_status_keeps_overlay_and_allows_retry(self):
         track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
-        song = FlakyRootSong(tracks=[track], root_note=0, fail_writes=True)
+        song = FakeSong(tracks=[track], root_note=0)
         song.select_track(track)
+        song.fail_writes = True
+        song.root_write_attempts = 0
+        clip = FlakyRootClip(4.0, song=song, scale_name="Major")
+        track.clip_slots[0]._clip = clip
         clock = FakeClock()
         controller, surface, logs, backend = build_controller(
             song=song, clock=clock
@@ -470,7 +492,7 @@ class OverlayRootSelectionTests(unittest.TestCase):
         self.assertEqual(controller.status_message, ROOT_WRITE_FAILED_MESSAGE)
         self.assertEqual(surface.status_messages[-1], ROOT_WRITE_FAILED_MESSAGE)
         self.assertIn(ROOT_WRITE_FAILED_MESSAGE, logs)
-        self.assertEqual(song.root_note, 0)
+        self.assertEqual(clip.root_note, 0)
         self.assertEqual(controller.display_value, display_before_attempt)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
         self.assertEqual(controller.active_selection, selection_before)
@@ -481,7 +503,7 @@ class OverlayRootSelectionTests(unittest.TestCase):
         controller.handle(PadPress(index=5))
         controller.handle(PadRelease(index=5))
 
-        self.assertEqual(song.root_note, 5)
+        self.assertEqual(clip.root_note, 5)
         self.assertEqual(controller.display_value, 6)
         self.assertEqual(controller.active_selection.notes, (65,))
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
@@ -490,13 +512,15 @@ class OverlayRootSelectionTests(unittest.TestCase):
 
     def test_tick_detects_external_root_change_while_overlay_open(self):
         song, track = melodic_song(root_note=0)
+        clip = FakeClip(4.0, song=song, scale_name="Major")
+        track.clip_slots[0]._clip = clip
         clock = FakeClock()
         controller, surface, logs, backend = build_controller(
             song=song, clock=clock
         )
         _enter_overlay(controller, clock)
 
-        song.root_note = 4
+        clip.root_note = 4
         controller.tick()
 
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
@@ -511,13 +535,15 @@ class OverlayRootSelectionTests(unittest.TestCase):
 
     def test_external_root_change_while_overlay_open_resets_and_stays_open(self):
         song, track = melodic_song(root_note=0)
+        clip = FakeClip(4.0, song=song, scale_name="Major")
+        track.clip_slots[0]._clip = clip
         clock = FakeClock()
         controller, surface, logs, backend = build_controller(
             song=song, clock=clock
         )
         _enter_overlay(controller, clock)
 
-        song.root_note = 4
+        clip.root_note = 4
         controller.handle(Refresh())
 
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
@@ -592,7 +618,7 @@ class OverlayModalityTests(unittest.TestCase):
 
         controller.handle(EncoderDelta(delta=1))
 
-        self.assertEqual(song.scale_name, "Minor")
+        self.assertEqual(controller.scale_name, "Minor")
         self.assertEqual(controller.display_value, 2)
         self.assertEqual(controller.bank_number, 2)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
@@ -600,12 +626,12 @@ class OverlayModalityTests(unittest.TestCase):
         self.assertEqual(bridge.events, [])
 
         controller.handle(ButtonPress(name="S3"))
-        self.assertEqual(song.scale_name, "Major Pentatonic")
+        self.assertEqual(controller.scale_name, "Major Pentatonic")
         self.assertEqual(controller.display_value, 10)
         self.assertEqual(controller.bank_number, 2)
 
         controller.handle(ButtonPress(name="S4"))
-        self.assertEqual(song.scale_name, "Major")
+        self.assertEqual(controller.scale_name, "Major")
         self.assertEqual(controller.display_value, 1)
         self.assertEqual(controller.bank_number, 2)
 

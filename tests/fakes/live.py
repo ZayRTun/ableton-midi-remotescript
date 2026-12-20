@@ -60,7 +60,14 @@ class FakeUndoGroup:
 
 
 class FakeClip:
-    def __init__(self, length=4.0, song=None):
+    def __init__(
+        self,
+        length=4.0,
+        song=None,
+        root_note=None,
+        scale_name=None,
+        scale_intervals=None,
+    ):
         self.length = float(length)
         self.is_midi_clip = True
         self.is_audio_clip = False
@@ -68,6 +75,63 @@ class FakeClip:
         self.playing_position = 0.0
         self._next_note_id = 1
         self._song = song
+        if root_note is None and song is not None:
+            root_note = getattr(song, "root_note", 0)
+        self._root_note = int(root_note if root_note is not None else 0)
+        if scale_name is None and song is not None:
+            scale_name = getattr(song, "scale_name", "Major")
+        self._scale_name = str(scale_name if scale_name is not None else "Major")
+        if scale_intervals is None and song is not None and scale_name == getattr(song, "scale_name", None):
+            scale_intervals = getattr(song, "scale_intervals", None)
+        if scale_intervals is None:
+            scale_intervals = (0, 2, 4, 5, 7, 9, 11)
+        self._scale_intervals = list(scale_intervals)
+
+    @property
+    def root_note(self):
+        return self._root_note
+
+    @root_note.setter
+    def root_note(self, value):
+        if isinstance(value, bool):
+            return
+        try:
+            candidate = int(value)
+        except (TypeError, ValueError):
+            return
+        if candidate != value or not 0 <= candidate <= 11:
+            return
+        self._root_note = candidate
+
+    @property
+    def scale_name(self):
+        return self._scale_name
+
+    @scale_name.setter
+    def scale_name(self, value):
+        if not isinstance(value, str) or not value:
+            return
+        catalog = None
+        if self._song is not None:
+            catalog = getattr(self._song, "scale_catalog", None)
+        if catalog is not None:
+            matched = None
+            for entry in normalize_scale_catalog(catalog):
+                if entry.name == value:
+                    matched = entry
+                    break
+            if matched is None:
+                return
+            self._scale_intervals = list(matched.intervals)
+        self._scale_name = value
+
+    @property
+    def scale_intervals(self):
+        return self._scale_intervals
+
+    @scale_intervals.setter
+    def scale_intervals(self, value):
+        self._scale_intervals = [int(item) for item in value]
 
     def _record_mutation(self, mutation):
         if self._song is not None:

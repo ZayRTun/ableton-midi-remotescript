@@ -667,22 +667,24 @@ root selector palette).
   yellow), all other root pads are dim blue; pads 13–16 are off and pressing
   them changes nothing.
 - [ ] **V4 — Overlay same-root no-op**: With an active root already set,
-  press its overlay pad again. Expected: the root code flashes, Live is not
-  rewritten, the picker/active selection is not reset, and the overlay stays
-  open.
+  press its overlay pad again. Expected: the root code flashes, the clip or
+  pending root is not rewritten, the picker/active selection is not reset,
+  and the overlay stays open.
 - [ ] **V5 — Overlay root write resets picker without editing clip notes**:
   Put notes in the selected MIDI clip, move the active selection away from
   degree 1 (and in Chords set S1/S2 voicing if desired), enter the overlay,
-  and press a different root pad. Expected: Live's `Song.root_note` updates;
-  the overlay stays open; Melodic Notes resets to the octave-3 new root and
-  Chords resets to the degree-1 chord with retained formula/inversion; pad
-  colours and presence hints update; every existing clip note keeps its
-  exact pitch/start/duration.
+  and press a different root pad. Expected: the selected clip's
+  `Clip.root_note` updates (or the F1 pending root with no MIDI clip);
+  `Song.root_note` and other clips stay unchanged; the overlay stays open;
+  Melodic Notes resets to the octave-3 new root and Chords resets to the
+  degree-1 chord with retained formula/inversion; pad colours and presence
+  hints update; every existing clip note keeps its exact
+  pitch/start/duration.
 - [ ] **V6 — Overlay root write failure (if reproducible)**: Block or fail
-  `Song.root_note` writes (or simulate in a test environment) and press a
+  `Clip.root_note` writes (or simulate in a test environment) and press a
   different root pad. Expected: status/log
-  `F1Main: failed to set song root note`; Live and F1 root/selection state
-  stay unchanged; overlay stays open for retry; no clip notes change.
+  `F1Main: failed to set clip root note`; clip/Live and F1 root/selection
+  state stay unchanged; overlay stays open for retry; no clip notes change.
 - [ ] **V7 — Overlay modality: blocked controls**: With the overlay open,
   press BROWSE, SIZE, S1, S2, and encoder push, and press pads 13–16.
   Expected: each blocked button reports
@@ -700,15 +702,17 @@ root selector palette).
   active selection return, TYPE LED returns to Notes off / Chords bright.
   Holding TYPE in the overlay does nothing.
 - [ ] **V10 — External root/scale change while overlay open**: With the
-  overlay open, change Live's global root note externally (or via a test
-  harness) and trigger refresh or wait for the ~50 ms playback poll, which
-  must also detect the change when Song scale listeners are unavailable.
-  Expected: the overlay stays open, the new
-  root pad is bright warm yellow, other root pads dim blue, and the picker
-  resets to degree 1 at the new root. Then change Live's global scale
-  externally and refresh or wait for the playback poll. Expected: the overlay stays open, its current bank
-  follows the newly active scale, and the next encoder/S3/S4 action renders
-  the synchronized state.
+  overlay open on a MIDI clip, change the selected clip's root note
+  externally (or via a test harness) and trigger refresh or wait for the
+  ~50 ms playback poll, which must also detect the change without Song scale
+  listeners. Expected: the overlay stays open, the new root pad is bright
+  warm yellow, other root pads dim blue, and the picker resets to degree 1 at
+  the new root. Then change the selected clip's scale externally (or select a
+  different clip with its own scale) and refresh or wait for the poll.
+  Expected: the overlay stays open, its current bank follows the newly active
+  scale, and the next encoder/S3/S4 action renders the synchronized state.
+  Changing the global `Song` scale alone does not rewrite the F1 working or
+  clip scale.
 - [ ] **V11 — Overlay scale entry code**: On Track B in Melodic Select,
   enter the Scale/Key overlay. Expected: the display flashes the active
   scale's 1-based global catalog index code (Major = `1`, Minor = `2`,
@@ -716,9 +720,11 @@ root selector palette).
   `docs/control-framework.md` section 7.2; Other scales start at `17`).
 - [ ] **V12 — Encoder cycles scales within bank with wrap**: With the
   overlay open on Major (Main bank), turn the encoder clockwise. Expected:
-  Live's `Song.scale_name` changes to Minor, `Song.scale_intervals` matches
-  Minor, display shows `2`, overlay stays open, and Melodic Notes/Chords
-  reset to the octave-3 root/degree-1 default selection while retaining
+  the selected clip's `Clip.scale_name` changes to Minor (or, with an empty
+  slot selected, the F1 pending scale changes) and `Clip.scale_intervals`
+  matches Minor when a clip is selected; `Song.scale_name` stays unchanged;
+  display shows `2`, overlay stays open, and Melodic Notes/Chords reset to
+  the octave-3 root/degree-1 default selection while retaining
   formula/inversion state and existing clip pitches. Turn counter-clockwise
   past Major. Expected: it wraps to Melodic Minor (code `9`) within Main and
   never visits Penta/Other scales until changed by S3/S4.
@@ -727,19 +733,19 @@ root selector palette).
   Pentatonic/Blues/Symmetric bank and selects its first available scale
   (Major Pentatonic = `10` when present), S3 returns to Main and selects
   Major (`1`); display shows the newly selected scale's global index code
-  each time; Live's scale updates; overlay stays open. Verify bank cycling
-  wraps across Other and skips an empty bank when the current Live catalog
-  has no scales in one bank. Confirm device parameter bank does not change
-  during overlay S3/S4.
+  each time; the selected clip/pending scale updates; `Song.scale_name`
+  stays unchanged; overlay stays open. Verify bank cycling wraps across Other
+  and skips an empty bank when the current Live catalog has no scales in one
+  bank. Confirm device parameter bank does not change during overlay S3/S4.
 - [ ] **V14 — Same-scale no-op and scale write failure**: With the overlay
   open on the active scale, cycle the encoder or switch banks until the
   active scale is selected again (or use a single-scale bank). Expected: its
-  code flashes, Live's `Song.scale_name` is not rewritten, and the picker
-  window/active selection are not reset. If a scale write failure can be
-  simulated, select a different scale. Expected: status/log
-  `F1Main: failed to set song scale name`, Live and F1 scale state remain
-  unchanged, no attempted code is shown, the overlay stays open, and retry
-  works after the failure clears.
+  code flashes, the clip/pending scale is not rewritten, and the picker
+  window/active selection are not reset. If a clip scale write failure can
+  be simulated, select a different scale. Expected: status/log
+  `F1Main: failed to set clip scale name`, clip/Live and F1 scale state
+  remain unchanged, no attempted code is shown, the overlay stays open, and
+  retry works after the failure clears.
 - [ ] **V15 — Unknown active scale and fallback catalog**: Set Live's scale
   externally to a valid scale name not in `get_all_scales_ordered()` (or
   exercise with a test/fake catalog) with valid intervals, then enter the
@@ -758,13 +764,21 @@ root selector palette).
   and presence hints follow the selected formula.
 - [ ] **V17 — Chromatic formula cycle and S1 LED**: Switch the active scale
   to Chromatic (e.g. via the Scale/Key overlay) while retaining a
-  scale-bound formula selection, then enter Melodic Chords Select. Expected:
+  scale-bound formula selection, then enter Melodic Chords Select. On Live
+  12.4, which has no settable global Chromatic scale, selecting the
+  synthesized Chromatic keeps it as an F1-local 12-tone mode: overlay stays
+  open, display shows its catalog code, Live's global scale remains
+  unchanged (log notes the local mode); selecting a Live scale or changing
+  Live's scale externally exits local mode. Expected:
   Chromatic starts at its own retained index (default `1` Major with notes
   `0, 4, 7` semitones above the root, independent of the scale-bound
   selection). Press S1 through all 15 formulas with wrap `15` → `1`; verify
   display indices `1`–`15` and voicings against the Chromatic table in setup
   guide §8.4; S1 LED is bright for Major 7, Minor 7, Dominant 7, Dominant 9,
-  Minor 7b5, Diminished 7, and Quartal and off otherwise.
+  Minor 7b5, Diminished 7, and Quartal and off otherwise. On Live 12.4,
+  selecting Chromatic leaves the clip/Live raw scale unchanged and keeps the
+  local mode while that clip is selected; selecting another clip exits local
+  mode and adopts that clip's scale.
 - [ ] **V18 — Formula/inversion retention and reload defaults**: Choose a
   non-default scale-bound formula (e.g. Ninth) and a Chromatic formula
   (e.g. Minor 7), and set S2 to 1st inversion. Expected: toggling TYPE
@@ -864,6 +878,17 @@ root selector palette).
   REVERSE undo grouping, state resets on track/clip/scale changes; transient
   display keeping its last value while idle; and all listed status/error
   messages including missing bridge/IAC routing.
+
+- [ ] **V26 — Per-clip scale/pending inheritance and status bar**: Select a
+  bass clip in C Minor, then select an empty clip slot on another MIDI track
+  and create a clip (via F1 Steps or Live UI). Expected: the new clip receives
+  root C / C Minor before notes are generated; global `Song.scale_name` remains
+  unchanged; an existing clip with notes selected later keeps its own scale and
+  notes. While working, confirm Live's status bar shows `F1: ...` info messages
+  for overlay entry/root/scale changes, picker changes, chord formula and
+  inversion, selected note/chord, clip/pending scale, and new-clip
+  inheritance; errors/blocked controls (`F1Main: ...`) override the info
+  message for that action.
 
 ## 14. Pending hardware/LOM confirmation record
 

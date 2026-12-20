@@ -88,7 +88,14 @@ state separate:
 - Scale catalog state: the normalized catalog built from Live plus fallback,
   the active scale name, the active scale's bank, and the overlay's current
   bank index. The overlay opens in the active scale's bank and re-synchronizes
-  its bank when Live reports an external scale change.
+  its bank when the active clip or pending scale changes.
+- Per-clip scale state: when a MIDI clip is selected, the active scale and
+  root come from that clip (`Clip.root_note`, `Clip.scale_name`,
+  `Clip.scale_intervals`). When no MIDI clip is selected, the controller keeps
+  a working/pending root and scale (seeded from the global Song scale on
+  first load). Selecting clips adopts their scale into the working state;
+  newly created empty clips inherit the working scale. The global Song scale
+  and root are never modified by the overlay.
 - Chord formula state: separate retained formula indices for the
   scale-bound family (8 formulas, default Triad) and Chromatic family
   (15 formulas, default Major), plus shared inversion (`0`, `1`, `2`,
@@ -112,13 +119,13 @@ Event dispatch routes each event through the active page/overlay rules:
   otherwise the active Select/Steps selection behavior.
 - Knobs and faders: always live.
 - Refresh: re-reads Live and keeps the overlay open while still in Melodic
-  mode, including after external scale/root changes, and rebuilds the scale
-  catalog and synchronized overlay bank.
+  mode, including after external selected-clip scale/root changes, and
+  rebuilds the scale catalog and synchronized overlay bank.
 - Tick: besides playback feedback and TYPE hold timing, the shell's periodic
-  tick polls Live's root note, scale name, and scale intervals in Melodic
-  mode. An external change takes the same refresh/reset path as an explicit
-  refresh and keeps an open overlay synchronized, so detection does not
-  depend on optional Song scale listeners.
+  tick polls the selected clip's scale state (or the pending working state)
+  in Melodic mode. An external clip scale/root change or newly created clip
+  takes the same refresh/reset path as an explicit refresh and keeps an open
+  overlay synchronized. Song scale listeners are no longer required.
 
 ## 4. TYPE tap and hold rules
 
@@ -158,8 +165,16 @@ Catalog normalization rules:
 - If the normalized result is empty, use the built-in fallback catalog. The
   fallback contains Chromatic and every Main and Pentatonic/Blues/Symmetric
   bank scale with standard intervals.
-- Synthesize `Chromatic` with intervals `0`-`11` when the catalog does not
-  expose it.
+- When the catalog does not expose `Chromatic`, synthesize it with intervals
+  `0`-`11` so the Chromatic chord-formula family remains reachable. Live
+  12.4's global scale list has no settable `Chromatic` entry; selecting the
+  synthesized Chromatic in the overlay keeps it as an F1-local 12-tone mode
+  (Live's root note still supplies the root; Live's global scale name and
+  intervals remain unchanged) and selecting any Live scale exits that local
+  mode. An external Live scale change also exits it; an external root change
+  updates the root and keeps Chromatic active. Log message when entering
+  local mode: `F1Main: Chromatic scale active locally; Live global scale
+  unchanged`.
 - If Live's active scale name and intervals are valid but the name is
   missing from the catalog, inject that active scale into the Other bank so
   it stays selectable and has a code.
@@ -171,7 +186,7 @@ The catalog is ordered into three banks:
 1. **Main:** Major, Minor, Dorian, Phrygian, Lydian, Mixolydian, Locrian,
    Harmonic Minor, Melodic Minor.
 2. **Pentatonic/Blues/Symmetric:** Major Pentatonic, Minor Pentatonic, Minor
-   Blues, Whole Tone, Half-whole Diminished, Whole-half Diminished,
+   Blues, Whole Tone, Half-whole Dim., Whole-half Dim.,
    Chromatic.
 3. **Other:** every remaining catalog scale sorted case-insensitively by
    name, plus an injected unknown active scale.
@@ -201,25 +216,42 @@ unrecognized or injected active scale belongs to Other.
   index code is shown transiently.
 - Selecting the already-active scale shows its code without writing Live
   and without resetting the picker window or active selection.
-- Root and scale changes write Live through the safe backend operations
-  (`set_song_root_note` and `set_song_scale_name`), which validate and read
-  back the value. Success refreshes the controller from Live, resets the
-  Melodic picker window to the octave-3 root and the default selection
-  (scale root in Notes, degree-1 chord in Chords), and re-renders pads, LEDs,
-  and presence hints. Chord formula family indices and shared inversion are
-  retained and existing clip notes are never transposed or rewritten. On
-  very short scales the octave-3 root stays the window start and default
-  pad 0; pads whose notes fall outside MIDI `0`-`127` are off and
-  unavailable.
-- A failed root write reports
-  `F1Main: failed to set song root note`. A failed scale write reports
-  `F1Main: failed to set song scale name`. Both leave Live and the F1
-  scale/root and selection state unchanged and keep the overlay open for
-  retry; no attempted code is shown.
-- External Live scale or root changes observed through Live scale
-  listeners, an explicit refresh, or the periodic tick poll apply the same
-  reset behavior. If the overlay is open it stays open and re-synchronizes
-  its current bank and scale; the next user action renders the new state.
+- With a MIDI clip selected, root and scale changes write that clip through
+  the safe backend operations (`set_selected_clip_root_note` and
+  `set_selected_clip_scale_name`), which validate and read back the value.
+  With an empty slot or non-MIDI slot selected, the change updates the F1
+  working/pending scale without writing Live. Success resets the Melodic
+  picker window to the octave-3 root and the default selection (scale root in
+  Notes, degree-1 chord in Chords), and re-renders pads, LEDs, and presence
+  hints. Chord formula family indices and shared inversion are retained and
+  existing clip notes are never transposed or rewritten. On very short scales
+  the octave-3 root stays the window start and default pad 0; pads whose
+  notes fall outside MIDI `0`-`127` are off and unavailable.
+- **Pending/clip inheritance:** selecting an existing MIDI clip adopts its
+  root/scale into the working scale without overwriting it. When a new empty
+  MIDI clip is created while the F1 working scale differs (F1 Steps/CAPTURE
+  creation or an externally created empty clip in the selected slot), the
+  working root/scale is written into the new clip before notes are added;
+  the picker then uses that clip scale. Selecting another existing clip with
+  notes never overwrites that clip. `Song.root_note` and `Song.scale_name`
+  are never changed by these operations.
+- Selecting a synthesized `Chromatic` when Live rejects the clip scale write
+  activates F1-local Chromatic mode instead of reporting a scale-write
+  failure: the overlay stays open, shows Chromatic's catalog code, leaves the
+  clip's raw Live scale unchanged, and resets the picker to octave-3 root /
+  degree 1 as for any other scale change. Selecting another scale writes the
+  clip (or pending state) and leaves local mode; an external clip scale
+  change leaves it too. With no MIDI clip selected, Chromatic is held as the
+  pending local scale for the next clip.
+- A failed clip root write reports
+  `F1Main: failed to set clip root note`. A failed non-Chromatic clip scale
+  write reports `F1Main: failed to set clip scale name`. Both leave Live/clip
+  and F1 selection state unchanged and keep the overlay open for retry; no
+  attempted code is shown.
+- External selected-clip scale or root changes observed through an explicit
+  refresh or the periodic tick poll apply the same reset behavior. If the
+  overlay is open it stays open and re-synchronizes its current bank and
+  scale; the next user action renders the new state.
 - Overlay colours: selected root pad bright warm yellow
   (`BRIGHT_WARM_YELLOW`), other root pads dim blue (`DIM_BLUE`), pads
   13-16 off.
@@ -231,8 +263,8 @@ unrecognized or injected active scale belongs to Other.
 | Situation | Message |
 |---|---|
 | Overlay active; `BROWSE`, `SIZE`, `S1`, `S2`, or encoder push pressed | `F1Main: Scale/Key overlay is active; tap TYPE to exit` |
-| Root write to Live failed | `F1Main: failed to set song root note` |
-| Scale write to Live failed | `F1Main: failed to set song scale name` |
+| Clip root write failed | `F1Main: failed to set clip root note` |
+| Clip scale write failed | `F1Main: failed to set clip scale name` |
 | `TYPE` pressed in Drum mode or Steps mode | `F1Main: TYPE requires Melodic Select mode` |
 | `S1`/`S2` outside Melodic Chords Select | `F1Main: S1/S2 require Melodic Chords Select mode` |
 
@@ -241,6 +273,29 @@ Overlay live controls keep their normal behavior: `SYNC`, `CAPTURE`, `QUANT`,
 Select-mode recording without closing the overlay. Overlay `S3`/`S4` and
 encoder turn belong to the overlay scale controls and never fall through to
 device banks or normal selection scrolling.
+
+### 6.1 Informational status-bar messages
+
+Successful state changes also write a short informational message to Live's
+status bar via `ControlSurface.show_message`, independent of the persistent
+error/blocked `status_message` path and never to the 7-segment display.
+Examples:
+
+- `F1: Scale/Key overlay — C Major (scale 1, root 1) (tap TYPE to exit)`
+- `F1: Root D (3) — clip` or `F1: Root D (3) — pending clip`
+- `F1: Scale Minor (2) — clip` / `— pending clip` / `— local mode`
+- `F1: Chords picker — C Major (scale 1, root 1)`
+- `F1: Chord formula 2 Seventh — C Major (scale 1, root 1)`
+- `F1: Chord inversion 1 (first inversion)`
+- `F1: Note D3 (degree 2) — C Major (scale 1, root 1)`
+- `F1: Clip scale — C Minor (scale 2, root 1)` / `F1: Pending scale — ...`
+- `F1: New clip inherited C Minor`
+- `F1: Chromatic (16) local mode — clip scale unchanged`
+
+Errors and blocked controls still go through `_report_status` and are the
+last status-bar message for that action. Informational messages are not
+logged individually to `Log.txt`; the persistent `status_message` remains
+the error/blocked status.
 
 ## 7. Numeric display code tables
 
@@ -277,8 +332,8 @@ the codes are:
 | 3 | Main | Dorian | 11 | Penta/Sym | Minor Pentatonic |
 | 4 | Main | Phrygian | 12 | Penta/Sym | Minor Blues |
 | 5 | Main | Lydian | 13 | Penta/Sym | Whole Tone |
-| 6 | Main | Mixolydian | 14 | Penta/Sym | Half-whole Diminished |
-| 7 | Main | Locrian | 15 | Penta/Sym | Whole-half Diminished |
+| 6 | Main | Mixolydian | 14 | Penta/Sym | Half-whole Dim. |
+| 7 | Main | Locrian | 15 | Penta/Sym | Whole-half Dim. |
 | 8 | Main | Harmonic Minor | 16 | Penta/Sym | Chromatic |
 
 Any Live scales not in the curated banks occupy the Other bank from code 17
@@ -449,11 +504,16 @@ precedence; `tests/test_midi_output.py` covers the Indexed MIDI palette
 mapping. `tests/test_scale_selection.py` covers
 overlay scale entry codes, encoder cycling with wrap, S3/S4 bank switching
 and empty-bank skipping, Other sorting, unknown active-scale injection,
-case-insensitive duplicate scale merging, scale write failure/retry,
+case-insensitive duplicate scale merging, clip scale write failure/retry,
 successful scale reset with retained chord
 formula/inversion state and untouched clip notes, short-scale reset with
 off out-of-range pads, arbitrary interval counts, and refresh/tick-driven
-external scale synchronization. The MIDI translation and shell seams cover
+external clip scale synchronization. `tests/test_clip_scale.py` covers
+selected-clip root/scale writes without touching Song or other clips,
+adoption of existing clips, pending scale across empty slots/tracks, new
+clip inheritance for Steps/CAPTURE/external creation, local Chromatic for
+pending clips, external clip changes, and informational status-bar
+messages. The MIDI translation and shell seams cover
 button release forwarding and scale-listener plus tick-poll refresh
 (`tests/test_midi_translation.py`, `tests/test_live_shell.py`).
 `tests/test_fake_live.py` covers scale catalog retrieval, normalization,
