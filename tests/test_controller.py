@@ -174,10 +174,10 @@ class StepsModeTests(unittest.TestCase):
         remaining = [(n.pitch, n.start_time) for n in slot.clip.notes]
         self.assertEqual(
             remaining,
-            [(36, 0.75), (40, 4.5)],
+            [(38, 0.5), (36, 0.75), (40, 4.5)],
         )
         self.assertEqual(slot.clip.length, 8.0)
-        self.assertEqual(controller.pad_colour(2), PadColour.OFF)
+        self.assertEqual(controller.pad_colour(2), PadColour.DIM_GREEN)
         self.assertEqual(controller.pad_colour(3), PadColour.BRIGHT_GREEN)
         self.assertEqual(bridge.events, [])
 
@@ -224,6 +224,7 @@ class StepsModeTests(unittest.TestCase):
 
         # Pad index 5 = step 6 at beat 1.25.
         controller.handle(PadPress(index=5))
+        controller.handle(PadRelease(index=5))
 
         self.assertEqual(slot.clip.length, 8.0)
         self.assertEqual(
@@ -238,8 +239,14 @@ class StepsModeTests(unittest.TestCase):
         )
         self.assertEqual(bridge.events, [])
 
-        # Toggling it off removes only the new note; the other voice remains.
+        # Tapping the occupied active-drum step clears only that hit; the
+        # other drum voice remains layered in the step.
         controller.handle(PadPress(index=5))
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in slot.clip.notes],
+            [(36, 1.25), (38, 4.5)],
+        )
+        controller.handle(PadRelease(index=5))
         self.assertEqual(
             [(n.pitch, n.start_time) for n in slot.clip.notes],
             [(38, 4.5)],

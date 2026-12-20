@@ -248,6 +248,8 @@ class LiveBackend(Protocol):
         self, pitch: int, start_time: float, tolerance: float
     ) -> bool: ...
 
+    def remove_clip_notes_by_ids(self, note_ids: Sequence[int]) -> bool: ...
+
     def update_clip_notes(
         self, updates: Sequence[ClipNoteUpdate], tolerance: float
     ) -> bool: ...
@@ -1391,6 +1393,27 @@ class LomLiveBackend:
             return False
         return False
 
+    def remove_clip_notes_by_ids(self, note_ids: Sequence[int]) -> bool:
+        clip = self._selected_clip()
+        if clip is None or not _clip_is_midi(clip):
+            return False
+        ids = []
+        for note_id in note_ids or ():
+            try:
+                ids.append(int(note_id))
+            except (TypeError, ValueError):
+                return False
+        if not ids:
+            return True
+        remove_by_id = getattr(clip, "remove_notes_by_id", None)
+        if remove_by_id is None:
+            return False
+        try:
+            remove_by_id(ids)
+            return True
+        except Exception:
+            return False
+
     def update_clip_notes(
         self, updates: Sequence[ClipNoteUpdate], tolerance: float
     ) -> bool:
@@ -1431,6 +1454,15 @@ class LomLiveBackend:
 
     def _fallback_update_notes(self, clip, matched, tolerance: float) -> bool:
         old_ids = [_note_id(raw) for raw, _ in matched]
+        old_notes = [
+            ClipNote(
+                pitch=int(_note_attribute(raw, "pitch", 0)),
+                start_time=float(_note_attribute(raw, "start_time", 0.0)),
+                duration=float(_note_attribute(raw, "duration", 0.0)),
+                velocity=int(_note_attribute(raw, "velocity", 100)),
+            )
+            for raw, _ in matched
+        ]
         remove_by_id = getattr(clip, "remove_notes_by_id", None)
         try:
             if remove_by_id is not None and all(
@@ -1462,7 +1494,11 @@ class LomLiveBackend:
                     velocity=velocity,
                 )
             )
-        return self.add_clip_notes(new_notes)
+        if self.add_clip_notes(new_notes):
+            return True
+        if old_notes:
+            self.add_clip_notes(old_notes)
+        return False
 
     def selected_device(self):
         track = self._selected_track()

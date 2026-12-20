@@ -556,14 +556,15 @@ class ChordModifierPresenceAndStepsTests(unittest.TestCase):
             placed,
         )
 
-        # The old step is occupied by another voicing: visible dim green,
-        # and pressing it removes that whole step event.
+        # The old step is occupied by another voicing: visible dim green.
+        # Holding it keeps notes; releasing without an edit clears it.
         _press(controller, "BROWSE")
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_GREEN)
         controller.handle(PadPress(index=0))
-        self.assertEqual(clip.notes, [])
+        self.assertEqual(len(clip.notes), 3)
         self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
         controller.handle(PadRelease(index=0))
+        self.assertEqual(clip.notes, [])
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
         # The next press on the empty step adds the active voicing as one event.
@@ -576,11 +577,12 @@ class ChordModifierPresenceAndStepsTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
 
         events_before_off = len(bridge.events)
-        controller.handle(PadPress(index=0))  # removes the whole step event
-        self.assertEqual(clip.notes, [])
+        controller.handle(PadPress(index=0))  # hold does not delete yet
+        self.assertEqual(len(clip.notes), 4)
         self.assertEqual(len(bridge.events), events_before_off)
         self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
         controller.handle(PadRelease(index=0))
+        self.assertEqual(clip.notes, [])
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
 

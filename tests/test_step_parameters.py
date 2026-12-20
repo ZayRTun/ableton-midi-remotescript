@@ -730,29 +730,32 @@ class StepEditingSafetyTests(unittest.TestCase):
                     enter_steps(controller)
                     press_size(controller, armed_counts[parameter])
 
-                    # Pressing the ON step removes its notes while held.
+                    # Pressing the ON step keeps its notes while held.
                     controller.handle(PadPress(index=0))
-                    self.assertEqual(clip_notes(track), [])
+                    self.assertEqual(
+                        sorted(note.pitch for note in clip_notes(track)),
+                        sorted(pitches),
+                    )
                     self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
                     bridge.events.clear()
 
                     controller.handle(EncoderDelta(delta=delta))
 
-                    restored = notes_at_step(track, 0)
+                    updated = notes_at_step(track, 0)
                     if parameter == "pitch":
                         expected_pitches = (
                             (62,) if mode == "melodic_notes" else (62, 65, 69)
                         )
                         self.assertEqual(
-                            tuple(note.pitch for note in restored),
+                            tuple(note.pitch for note in updated),
                             expected_pitches,
                         )
                         self.assertEqual(controller.display_value, display)
                     else:
                         self.assertEqual(
-                            sorted(note.pitch for note in restored), list(pitches)
+                            sorted(note.pitch for note in updated), list(pitches)
                         )
-                        for note in restored:
+                        for note in updated:
                             self.assertEqual(getattr(note, field), expected)
                         self.assertEqual(controller.display_value, display)
                     self.assertEqual(bridge.events, [])
@@ -763,6 +766,9 @@ class StepEditingSafetyTests(unittest.TestCase):
                     self.assertIsNone(controller.held_step_index)
                     self.assertEqual(
                         controller.pad_colour(0), PadColour.BRIGHT_GREEN
+                    )
+                    self.assertEqual(
+                        len(clip_notes(track)), len(pitches)
                     )
 
     def test_existing_on_step_press_without_encoder_stays_off_after_release(self):
@@ -783,12 +789,14 @@ class StepEditingSafetyTests(unittest.TestCase):
         display_before = controller.display_value
 
         controller.handle(PadPress(index=0))
-        self.assertEqual(clip_notes(track), [])
+        self.assertEqual(len(clip_notes(track)), 1)
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
         controller.handle(PadRelease(index=0))
 
         self.assertEqual(clip_notes(track), [])
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
         self.assertEqual(controller.display_value, display_before)
+        self.assertIn("cleared", surface.status_messages[-1])
 
     def test_missing_step_target_is_safe_no_op_for_every_parameter_and_mode(self):
         cases = [

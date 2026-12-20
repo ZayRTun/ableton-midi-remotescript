@@ -3,6 +3,7 @@ import unittest
 from F1Main.controller import (
     LOOP_WRITE_FAILED_MESSAGE,
     OCTAVE_UNAVAILABLE_MESSAGE,
+    STEP_EDIT_FAILED_MESSAGE,
     PadMode,
 )
 from F1Main.events import (
@@ -429,13 +430,14 @@ class HeldStepPresetTests(unittest.TestCase):
         self.assertEqual(c.step_page, 1)
         c.handle(PadRelease(index=0))
 
-        # Step already ON: pressing it toggles it off; an S preset restores it.
+        # Step already ON: holding it keeps notes; S2 edits in place.
         c.handle(PadPress(index=0))
-        self.assertEqual(clip.notes, [])
+        self.assertEqual([n.velocity for n in clip.notes], [127] * 3)
         c.handle(ButtonPress(name="S2"))
         self.assertEqual([n.velocity for n in clip.notes], [64] * 3)
         c.handle(ButtonRelease(name="S2"))
         c.handle(PadRelease(index=0))
+        self.assertEqual([n.velocity for n in clip.notes], [64] * 3)
 
     def test_gate_presets_respect_size_gate(self):
         c, surface, clip, track, backend = self._setup()
@@ -552,13 +554,17 @@ class StepEventRedesignTests(unittest.TestCase):
         _tap(c, "SIZE")  # Gate -> Pitch
         self.assertEqual(c.armed_step_parameter, StepParameter.PITCH)
 
-        # Hold step 3 (C), repitch it to D, then release.
+        # Hold step 3 (C), repitch it to D in place, then release.
         c.handle(PadPress(index=2))
         self.assertEqual(
             [(n.pitch, n.start_time) for n in clip.notes],
-            [(60, 0.0), (60, 0.25)],
+            [(60, 0.0), (60, 0.25), (60, 0.5)],
         )
         c.handle(EncoderDelta(delta=1))
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip.notes],
+            [(60, 0.0), (60, 0.25), (62, 0.5)],
+        )
         c.handle(PadRelease(index=2))
 
         self.assertEqual(
@@ -586,13 +592,18 @@ class StepEventRedesignTests(unittest.TestCase):
         self.assertEqual(c.pad_colour(1), PadColour.DIM_GREEN)
         self.assertEqual(c.pad_colour(2), PadColour.DIM_GREEN)
 
-        # Pressing step 1 removes its C note (not the active E note).
+        # Holding step 1 keeps its C event; releasing without an edit clears it.
         c.handle(PadPress(index=0))
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip.notes],
+            [(60, 0.0), (60, 0.25), (60, 0.5)],
+        )
+        self.assertEqual(c.pad_colour(0), PadColour.CYAN)
+        c.handle(PadRelease(index=0))
         self.assertEqual(
             [(n.pitch, n.start_time) for n in clip.notes],
             [(60, 0.25), (60, 0.5)],
         )
-        c.handle(PadRelease(index=0))
         self.assertEqual(c.pad_colour(0), PadColour.OFF)
 
         # Pressing it again adds the active E note as the step event.
@@ -605,6 +616,303 @@ class StepEventRedesignTests(unittest.TestCase):
         self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
         self.assertEqual(c.pad_colour(1), PadColour.DIM_GREEN)
         self.assertEqual(c.pad_colour(2), PadColour.DIM_GREEN)
+
+
+class StepEventRobustnessTests(unittest.TestCase):
+    def _setup(self, notes=None, drums=False, chords=False):
+        track = _make_track(drums=drums)
+        clip = _clip(track, length=4.0, notes=notes or [])
+        song = _make_song([track])
+        clip._song = song
+        song.select_track(track, 0)
+        controller, surface, logs, backend = build_controller(
+            song=song, clock=FakeClock()
+        )
+        if chords:
+            _tap(controller, "TYPE")
+        controller.handle(ButtonPress(name="BROWSE"))
+        return song, track, clip, controller, surface, logs, backend
+
+    def test_occupied_release_without_edit_clears_and_undo_restores_event(self):
+        note = {
+            "pitch": 60,
+            "start_time": 0.0,
+            "duration": 0.5,
+            "velocity": 77,
+        }
+        song, track, clip, c, surface, logs, backend = self._setup([note])
+
+        c.handle(PadPress(index=0))
+        self.assertEqual(
+            [(n.pitch, n.velocity, n.duration) for n in clip.notes],
+            [(60, 77, 0.5)],
+        )
+        self.assertEqual(c.pad_colour(0), PadColour.CYAN)
+        self.assertEqual(song.begin_undo_step_calls, 0)
+        before_clear = list(clip.notes)
+        song.push_undo(lambda: setattr(clip, "notes", list(before_clear)))
+
+        c.handle(PadRelease(index=0))
+        self.assertEqual(clip.notes, [])
+        self.assertEqual(c.pad_colour(0), PadColour.OFF)
+        self.assertTrue(surface.status_messages)
+        self.assertIn("cleared", surface.status_messages[-1])
+        self.assertEqual(song.begin_undo_step_calls, 1)
+
+        c.handle(ButtonPress(name="REVERSE"))
+        c.handle(ButtonRelease(name="REVERSE"))
+        self.assertEqual(
+            [(n.pitch, n.velocity, n.duration) for n in clip.notes],
+            [(60, 77, 0.5)],
+        )
+        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
+
+        # Clearing and pressing again adds the current active selection with
+        # default values; it does not restore the edited old event.
+        c.handle(PadPress(index=0))
+        c.handle(PadRelease(index=0))
+        self.assertEqual(clip.notes, [])
+        c.handle(PadPress(index=0))
+        c.handle(PadRelease(index=0))
+        self.assertEqual(
+            [(n.pitch, n.velocity, n.duration) for n in clip.notes],
+            [(60, 100, 0.25)],
+        )
+
+    def test_occupied_edit_updates_in_place_and_undo_restores_one_step(self):
+        note = {
+            "pitch": 60,
+            "start_time": 0.0,
+            "duration": 0.25,
+            "velocity": 100,
+        }
+        song, track, clip, c, surface, logs, backend = self._setup([note])
+        song.clear_undo_log()
+        before_edit = list(clip.notes)
+        song.push_undo(lambda: setattr(clip, "notes", list(before_edit)))
+
+        c.handle(PadPress(index=0))
+        c.handle(EncoderDelta(delta=1))
+        self.assertEqual([n.velocity for n in clip.notes], [101])
+        self.assertEqual(c.pad_colour(0), PadColour.CYAN)
+        self.assertEqual(
+            [kind for kind, _payload in song.undo_groups[0].mutations],
+            ["update_notes"],
+        )
+        c.handle(PadRelease(index=0))
+        self.assertEqual([n.velocity for n in clip.notes], [101])
+        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
+
+        c.handle(ButtonPress(name="REVERSE"))
+        c.handle(ButtonRelease(name="REVERSE"))
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in clip.notes], [(60, 100)]
+        )
+
+    def test_edit_survives_note_id_change_from_backend_fallback(self):
+        note = {
+            "pitch": 60,
+            "start_time": 0.0,
+            "duration": 0.25,
+            "velocity": 100,
+        }
+        song, track, clip, c, surface, logs, backend = self._setup([note])
+
+        def fail_apply(notes):
+            raise RuntimeError("apply failed")
+
+        clip.apply_note_modifications = fail_apply
+        c.handle(PadPress(index=0))
+        c.handle(EncoderDelta(delta=1))
+        self.assertEqual([n.velocity for n in clip.notes], [101])
+        self.assertEqual(len(clip.notes), 1)
+        # Target must be rebound to the newly created fallback note id.
+        c.handle(EncoderDelta(delta=1))
+        self.assertEqual([n.velocity for n in clip.notes], [102])
+        c.handle(PadRelease(index=0))
+        self.assertEqual([n.velocity for n in clip.notes], [102])
+
+    def test_failed_occupied_edit_keeps_event_and_does_not_clear_on_release(self):
+        note = {
+            "pitch": 60,
+            "start_time": 0.0,
+            "duration": 0.25,
+            "velocity": 100,
+        }
+        song, track, clip, c, surface, logs, backend = self._setup([note])
+        c.handle(PadPress(index=0))
+
+        def fail(updates, tolerance):
+            raise RuntimeError("update failed")
+
+        backend.update_clip_notes = fail
+        c.handle(EncoderDelta(delta=1))
+        self.assertEqual([n.velocity for n in clip.notes], [100])
+        self.assertEqual([n.pitch for n in clip.notes], [60])
+        self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
+
+        c.handle(PadRelease(index=0))
+        self.assertEqual([n.pitch for n in clip.notes], [60])
+        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
+
+    def test_external_change_while_held_fails_safely_without_clearing(self):
+        note = {
+            "pitch": 60,
+            "start_time": 0.0,
+            "duration": 0.25,
+            "velocity": 100,
+        }
+        song, track, clip, c, surface, logs, backend = self._setup([note])
+        c.handle(PadPress(index=0))
+        clip.notes[0].pitch = 65
+
+        c.handle(EncoderDelta(delta=1))
+        self.assertEqual([(n.pitch, n.velocity) for n in clip.notes], [(65, 100)])
+        self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
+
+        c.handle(PadRelease(index=0))
+        self.assertEqual([(n.pitch, n.velocity) for n in clip.notes], [(65, 100)])
+
+    def test_context_change_while_holding_occupied_step_keeps_notes(self):
+        note = {
+            "pitch": 60,
+            "start_time": 0.0,
+            "duration": 0.25,
+            "velocity": 100,
+        }
+        song, track, clip, c, surface, logs, backend = self._setup([note])
+        other = _make_track("Other")
+        song.tracks.append(other)
+        c.handle(PadPress(index=0))
+        self.assertEqual(len(clip.notes), 1)
+
+        song.select_track(other, 0)
+        c.handle(Refresh())
+        self.assertIsNone(c.held_step_index)
+        self.assertEqual(len(clip.notes), 1)
+        self.assertEqual([(n.pitch, n.velocity) for n in clip.notes], [(60, 100)])
+
+    def test_clear_failure_keeps_notes_and_reports_error(self):
+        note = {
+            "pitch": 60,
+            "start_time": 0.0,
+            "duration": 0.25,
+            "velocity": 100,
+        }
+        song, track, clip, c, surface, logs, backend = self._setup([note])
+
+        def fail(note_ids):
+            raise RuntimeError("remove failed")
+
+        backend.remove_clip_notes_by_ids = fail
+        c.handle(PadPress(index=0))
+        c.handle(PadRelease(index=0))
+        self.assertEqual([n.pitch for n in clip.notes], [60])
+        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
+
+    def test_control_interaction_while_holding_prevents_clear_on_release(self):
+        note = {
+            "pitch": 60,
+            "start_time": 0.0,
+            "duration": 0.25,
+            "velocity": 100,
+        }
+        song, track, clip, c, surface, logs, backend = self._setup([note])
+        c.handle(PadPress(index=0))
+        _tap(c, "SIZE")  # interacting with a control while held means keep
+        c.handle(PadRelease(index=0))
+        self.assertEqual([n.pitch for n in clip.notes], [60])
+        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
+
+        # A second pad press while a step is held is ignored until release.
+        c.handle(PadPress(index=0))
+        c.handle(PadPress(index=1))
+        self.assertEqual(c.held_step_index, 0)
+        c.handle(PadRelease(index=0))
+        c.handle(PadRelease(index=1))
+        self.assertEqual(clip.notes, [])
+        self.assertEqual(c.held_step_index, None)
+
+    def test_drum_steps_keep_layered_hits_and_edit_active_hit_only(self):
+        notes = [
+            {"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+            {"pitch": 38, "start_time": 0.0, "duration": 0.25, "velocity": 90},
+        ]
+        song, track, clip, c, surface, logs, backend = self._setup(
+            notes, drums=True
+        )
+        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
+
+        # Hold edits only the active drum voice (36), leaving 38 untouched.
+        c.handle(PadPress(index=0))
+        c.handle(EncoderDelta(delta=1))
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in clip.notes],
+            [(36, 101), (38, 90)],
+        )
+        c.handle(PadRelease(index=0))
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in clip.notes],
+            [(36, 101), (38, 90)],
+        )
+        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
+
+        # Release without edit on the occupied active hit clears only 36.
+        c.handle(PadPress(index=0))
+        c.handle(PadRelease(index=0))
+        self.assertEqual([(n.pitch, n.velocity) for n in clip.notes], [(38, 90)])
+        self.assertEqual(c.pad_colour(0), PadColour.DIM_GREEN)
+
+        # Pressing the step again layers active hit 36 on top of existing 38.
+        c.handle(PadPress(index=0))
+        c.handle(PadRelease(index=0))
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in clip.notes],
+            [(36, 100), (38, 90)],
+        )
+        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
+
+    def test_out_of_scale_pitch_edit_reports_and_keeps_note(self):
+        note = {
+            "pitch": 61,
+            "start_time": 0.0,
+            "duration": 0.25,
+            "velocity": 100,
+        }
+        song, track, clip, c, surface, logs, backend = self._setup([note])
+        _tap(c, "SIZE")
+        _tap(c, "SIZE")  # Pitch
+        c.handle(PadPress(index=0))
+        c.handle(EncoderDelta(delta=1))
+        self.assertEqual([n.pitch for n in clip.notes], [61])
+        self.assertIn("pitch unavailable outside scale", surface.status_messages[-1])
+        c.handle(PadRelease(index=0))
+        self.assertEqual([n.pitch for n in clip.notes], [61])
+
+    def test_imported_chord_event_root_derived_for_pitch_edit_and_follow(self):
+        notes = [
+            {"pitch": 62, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+            {"pitch": 65, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+            {"pitch": 69, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+        ]
+        song, track, clip, c, surface, logs, backend = self._setup(
+            notes, chords=True
+        )
+        self.assertEqual(c.active_selection.notes, (60, 64, 67))
+        self.assertEqual(c.pad_colour(0), PadColour.DIM_GREEN)
+        _tap(c, "SIZE")
+        _tap(c, "SIZE")  # Pitch
+
+        c.handle(PadPress(index=0))
+        c.handle(EncoderDelta(delta=1))
+        self.assertEqual(
+            [n.pitch for n in clip.notes], [64, 67, 71]
+        )
+        self.assertEqual(c.display_value, 3)
+        self.assertEqual(c.active_selection.notes, (64, 67, 71))
+        c.handle(PadRelease(index=0))
+        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
 
 
 class StepParameterStatusTests(unittest.TestCase):
