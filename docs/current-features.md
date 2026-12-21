@@ -194,6 +194,11 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   audio clips are ignored; if no MIDI clip is actively playing the current
   highlight stays. Manual clip selection afterward is respected until the next
   Steps/page entry.
+- **Clip Grid launch sets the Step/Select target**: successfully launching
+  (or relaunching) a clip from the session Clip Grid immediately highlights
+  that launched slot in Live and refreshes the Basic Select/Steps context, so
+  the launched clip is already the target when you later switch to the
+  step/select page. Empty/failed launches never change the highlighted slot.
 
 ### Step cells and editing
 
@@ -478,6 +483,13 @@ beside `TraktorKontrolF1.ncs`.
   track uses normal Live replacement behavior. Existing MIDI and audio clips
   launch; empty slots do nothing except status; no clip creation/deletion/edit.
   Status e.g. `F1: Launched Track 1 / Scene 1 — ClipName` or `Relaunched ...`.
+- After a successful Clip Pad launch, that slot becomes Live's highlighted clip
+  slot (and the Basic Select/Steps target), so switching to the step/select
+  page already has the launched clip selected without an extra BROWSE/control
+  press. Basic pad/button feedback is also pre-rendered on the disjoint Basic
+  page CCs so the hidden step page shows the updated grid on page switch (no
+  Basic display feedback is sent during Shift activity). Failed or empty
+  launches leave the existing highlighted slot intact.
 - Clip colors: map Live's clip color RGB (or `color_index` via Live's 70-color
   RGB palette) to the nearest F1 Indexed base colour; if the clip has no usable
   color, fall back to the track color, then default blue.
@@ -592,7 +604,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (572 tests).
+  (575 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

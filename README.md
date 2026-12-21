@@ -21,8 +21,9 @@ macOS.
 - **Steps auto-targets the playing clip**: entering Steps (BROWSE) or the
   first step-page control after returning from the session page selects the
   selected track's actively playing MIDI clip in Live, so the grid, scale, and
-  playhead immediately match the audible clip; manual clip selection afterward
-  is respected.
+  playhead immediately match the audible clip; launching a clip from the
+  session Clip Grid also immediately highlights that launched clip as the
+  Select/Steps target. Manual clip selection afterward is respected.
 - **Select mode and scales**: per-clip root/scale control with pending
   inheritance for new clips, defensive Live scale catalog, three scale banks,
   a Scale/Key overlay (TYPE hold), chord formula families (scale-bound 8 /

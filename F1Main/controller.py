@@ -552,6 +552,14 @@ class SequencerController:
 
     def _on_shift_track_context_changed(self) -> None:
         self._refresh_state()
+        if self._active_page == PAGE_SHIFT:
+            # Keep the hidden Basic step/select page LEDs pre-rendered after
+            # session-side context changes (track select, clip launch target).
+            # Basic CCs are disjoint from the shift map, so the visible
+            # session page is unaffected; switching pages then shows the
+            # already-updated grid without needing an extra control event.
+            self._render_pads(force=True, include_hidden_page=True)
+            self._render_button_leds(include_hidden_page=True)
 
     def _toggle_shift_recording(self) -> None:
         if self._recording_session.recording:
@@ -1661,8 +1669,10 @@ class SequencerController:
             return PadColour.BRIGHT_GREEN
         return PadColour.DIM_GREEN
 
-    def _render_pads(self, force: bool = False) -> None:
-        if self._active_page != PAGE_BASIC:
+    def _render_pads(
+        self, force: bool = False, include_hidden_page: bool = False
+    ) -> None:
+        if not include_hidden_page and self._active_page != PAGE_BASIC:
             return
         for logical_index in range(PAD_COUNT):
             if self._pad_mode is PadMode.STEPS:
@@ -1676,8 +1686,8 @@ class SequencerController:
             self._pad_colours[physical_index] = colour
             self._surface.set_pad_colour(physical_index, colour)
 
-    def _render_button_leds(self) -> None:
-        if self._active_page != PAGE_BASIC:
+    def _render_button_leds(self, include_hidden_page: bool = False) -> None:
+        if not include_hidden_page and self._active_page != PAGE_BASIC:
             return
         self._button_leds["BROWSE"] = (
             LedState.BRIGHT if self._pad_mode is PadMode.STEPS else LedState.OFF

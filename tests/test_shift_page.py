@@ -426,6 +426,37 @@ class ShiftClipGridTests(unittest.TestCase):
         self.assertEqual(tracks[0].stop_all_calls, 0)
         self.assertIn("F1: Relaunched", surface.status_messages[-1])
 
+    def test_clip_pad_launch_retargets_step_and_select_clip(self):
+        song, tracks, _returns = make_shift_song(2, 4, 2)
+        clip0 = add_clip(tracks[0], 0, name="Clip 1")
+        clip1 = add_clip(tracks[0], 1, name="Clip 2")
+        add_clip(tracks[0], 2, name="Clip 3")
+        controller, surface, logs, backend = build_controller(song)
+
+        # Enter Steps with no playing clip: highlight stays on clip 1.
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(ButtonRelease(name="BROWSE"))
+        self.assertIs(song.view.highlighted_clip_slot, clip0)
+
+        # On the session page, launch clip 2 from its clip pad. The launched
+        # slot immediately becomes the highlighted Step/Select target.
+        activate_shift(controller)
+        controller.handle(shift_pad(4))  # row 1, column 0 -> track 1, scene 2
+
+        self.assertEqual(len(clip1.fire_calls), 1)
+        self.assertIs(song.view.highlighted_clip_slot, clip1)
+        self.assertIs(backend.selected_clip_slot(), clip1)
+        self.assertEqual(controller.clip_kind.name, "MIDI")
+
+        # Launching an empty slot leaves the target unchanged.
+        controller.handle(shift_pad(12))  # track 1, scene 4 (empty)
+        self.assertIs(song.view.highlighted_clip_slot, clip1)
+
+        # Returning to the step page keeps the launched clip as the target.
+        controller.handle(ButtonPress(name="SIZE", page=PAGE_BASIC))
+        self.assertIs(song.view.highlighted_clip_slot, clip1)
+        self.assertIs(backend.selected_clip_slot(), clip1)
+
     def test_audio_clip_launch_and_missing_or_empty_slots(self):
         song, tracks, _returns = make_shift_song(2, 2, 2)
         audio_slot = add_clip(

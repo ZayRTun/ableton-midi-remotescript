@@ -398,6 +398,13 @@ class ShiftPage:
         if not launched:
             self._report_status(CLIP_LAUNCH_FAILED_MESSAGE)
             return
+        focused = safe_bool(
+            self._backend.focus_session_clip,
+            slot.track_index,
+            slot.scene_index,
+        )
+        if focused and callable(self._on_track_context_changed):
+            safe_call(self._on_track_context_changed)
         self.refresh()
         self._display.show(slot.track_index + 1)
         verb = "Relaunched" if was_active else "Launched"

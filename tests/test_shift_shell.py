@@ -120,6 +120,37 @@ class F1MainShiftShellTests(unittest.TestCase):
         self.assertTrue(any(message[1] == 52 for message in sent))
         self.assertFalse(any(message[1] == 43 for message in sent))
 
+    def test_shift_clip_launch_retargets_basic_context_through_shell(self):
+        self.track1.clip_slots[1]._clip = FakeClip(
+            4.0, name="Chorus", color=0x00E676
+        )
+        self.song.select_track(self.track1, 0)
+        main, _bridge = self._create_with_bridge()
+        self.main_c_instance.sent_midi.clear()
+
+        pad = find_control(main, control_map.SHIFT_PAD_CCS[4])
+        pad.receive_value(127)
+        pad.receive_value(0)
+
+        self.assertIs(
+            self.song.view.highlighted_clip_slot,
+            self.track1.clip_slots[1],
+        )
+        self.assertEqual(main._controller.clip_kind.name, "MIDI")
+        self.assertEqual(main._controller.active_page, "shift")
+        sent = self.main_c_instance.sent_midi
+        self.assertFalse(
+            any(message[1] == control_map.DISPLAY_CC for message in sent)
+        )
+        # Hidden Basic step-page pads/buttons are pre-rendered after the
+        # launch target change, on disjoint Basic CCs.
+        self.assertTrue(
+            any(message[1] in control_map.PAD_CCS for message in sent)
+        )
+        self.assertTrue(
+            any(message[1] in control_map.BUTTON_CCS.values() for message in sent)
+        )
+
     def test_basic_event_returns_from_shift_and_keeps_session_highlight(self):
         main, _bridge = self._create_with_bridge()
         shift_pad = find_control(main, control_map.SHIFT_PAD_CCS[0])

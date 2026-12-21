@@ -131,6 +131,26 @@ class ShiftBackendSessionTests(unittest.TestCase):
         self.assertFalse(backend.launch_session_clip(0, 99))
         self.assertFalse(backend.launch_session_clip(-1, 0))
 
+    def test_focus_session_clip_highlights_launched_slot(self):
+        song, tracks, _returns = make_song(track_count=2, scene_count=3)
+        slots = tracks[0].clip_slots
+        slots[0]._clip = FakeClip(4.0, name="Stopped")
+        slots[1]._clip = FakeClip(4.0, name="Playing")
+        song.select_track(tracks[0], 0)
+        backend = FakeLomBackend(song)
+
+        self.assertTrue(backend.focus_session_clip(0, 1))
+        self.assertIs(song.view.highlighted_clip_slot, slots[1])
+        # Already focused is still a successful focus.
+        self.assertTrue(backend.focus_session_clip(0, 1))
+        self.assertIs(song.view.highlighted_clip_slot, slots[1])
+
+        # Empty/missing slots are safe no-ops.
+        self.assertFalse(backend.focus_session_clip(0, 2))
+        self.assertFalse(backend.focus_session_clip(99, 1))
+        self.assertFalse(backend.focus_session_clip(0, 99))
+        self.assertIs(song.view.highlighted_clip_slot, slots[1])
+
     def test_stop_track_clips_and_stop_all(self):
         song, tracks, _returns = make_song(track_count=4, scene_count=4)
         for track in tracks[:2]:

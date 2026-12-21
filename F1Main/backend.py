@@ -284,6 +284,8 @@ class LiveBackend(Protocol):
 
     def launch_session_clip(self, track_index: int, scene_index: int) -> bool: ...
 
+    def focus_session_clip(self, track_index: int, scene_index: int) -> bool: ...
+
     def stop_track_clips(self, track_index: int) -> bool: ...
 
     def stop_all_clips(self) -> bool: ...
@@ -2158,6 +2160,22 @@ class LomLiveBackend:
             except Exception:
                 return False
         return False
+
+    def focus_session_clip(self, track_index: int, scene_index: int) -> bool:
+        """Highlight an existing session clip slot, e.g. after pad launch."""
+        track = self._regular_track(track_index)
+        slot = self._clip_slot_for(track, scene_index)
+        if slot is None or not _bool_attribute(slot, "has_clip", False):
+            return False
+        view = _safe_attribute(self._song, "view", None)
+        if view is None:
+            return False
+        try:
+            view.highlighted_clip_slot = slot
+        except Exception:
+            return False
+        self.prefer_highlighted_clip_slot()
+        return _same_live_object(self._selected_clip_slot(), slot)
 
     def stop_track_clips(self, track_index: int) -> bool:
         track = self._regular_track(track_index)

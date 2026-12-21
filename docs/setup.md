@@ -493,6 +493,15 @@ forcing—until the next Steps mode or page entry. Switching to Steps with an
 audio/non-MIDI clip or on an audio/empty track reports the corresponding
 status message safely.
 
+In addition, launching or relaunching a clip from the session page's Clip Grid
+immediately makes that launched slot Live's highlighted clip slot and refreshes
+the Basic Select/Steps context. Thus if you highlight a stopped clip in the
+session page and then launch another clip with a clip pad, the launched clip
+is already the Select/Steps target when you switch to the step/select page.
+The Basic pad/button LEDs are pre-rendered on their disjoint Basic CCs at that
+moment (no Basic display CC is sent while the Shift page is active), so the
+step-page grid is ready on page switch.
+
 ### 8.2 Select mode: Drum Rack
 
 When the selected track contains a Drum Rack, Select mode is a Drum picker:
@@ -1158,7 +1167,9 @@ section 7.7. Authoritative detailed behaviour is in
   `BROWSE` + encoder moves one scene row, both clamp at edges.
 - Clip pads always launch/restart clips from the beginning (never toggle stop);
   colors mirror clip color with dim/bright/flashing states; audio and MIDI
-  clips launch; empty/missing slots are inert.
+  clips launch; empty/missing slots are inert. A successful launch immediately
+  highlights the launched slot in Live so it is already the Basic Select/Steps
+  target when switching to the step/select page.
 - Track Controls pads bottom -> top: Arm (red), Solo (blue), Track Activator
   (yellow), Select Track (cyan selected / dim blue). Selecting a track updates
   Live's selected track without recentering the window.

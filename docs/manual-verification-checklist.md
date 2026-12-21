@@ -273,6 +273,14 @@
   to leave Steps does not force a target. A clip that is only queued/triggered
   (not actively playing) or an audio clip is not auto-targeted; with no
   playing clip the highlighted slot stays.
+- [ ] **ST1c — Clip Grid launch sets Step/Select target**: Highlight a stopped
+  clip 1 on Track A in the session page, then press the Clip Grid pad for clip
+  2 on the same track. Expected: clip 2 launches and Live's highlighted clip
+  immediately moves to clip 2; switching to the step/select page in Steps mode
+  already targets clip 2 (grid/scale/playhead) without pressing BROWSE or
+  another control first; the F1 step-page pads should already show clip 2's
+  step grid on page switch. Pressing an empty clip pad does not change the
+  highlighted clip.
 - [ ] **ST2 — First step ON creates 1-bar clip + notes (silent)**: On an
   empty MIDI clip slot, enter Steps, press step 1 (top-left pad, CC 32).
   Expected: a 1-bar (4-beat) clip is created in the slot; active voice note
