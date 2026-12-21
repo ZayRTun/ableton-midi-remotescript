@@ -185,20 +185,13 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   OFF. Auto-follow follows the playing page only on a page transition.
 - The playhead is a global step 1-64, wrapping at the current loop length. The
   7-segment display never counts running steps.
-- **Playing-clip Steps target**: entering Steps with `BROWSE`, and the first
-  step-page Basic-event after returning from the session page while Steps is
-  already active, automatically selects the selected track's actively playing
-  MIDI clip in Live (`Song.view.highlighted_clip_slot`) when the currently
-  highlighted slot is different/not playing. This makes the grid, scale, and
-  playhead immediately target the audible clip. Triggered/queued clips and
-  audio clips are ignored; if no MIDI clip is actively playing the current
-  highlight stays. Manual clip selection afterward is respected until the next
-  Steps/page entry.
-- **Clip Grid launch sets the Step/Select target**: successfully launching
-  (or relaunching) a clip from the session Clip Grid immediately highlights
-  that launched slot in Live and refreshes the Basic Select/Steps context, so
-  the launched clip is already the target when you later switch to the
-  step/select page. Empty/failed launches never change the highlighted slot.
+- **Clip Grid launch sets the Step/Select target**: Select/Steps normally
+  target Live's highlighted clip slot. Successfully launching (or relaunching)
+  a clip from the session Clip Grid immediately highlights that launched slot
+  in Live and refreshes the Basic Select/Steps context, so the launched clip
+  is already the target when you later switch to the step/select page. Manual
+  clip selection in Live always wins; empty/failed launches never change the
+  highlighted slot.
 
 ### Step cells and editing
 
@@ -604,7 +597,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (575 tests).
+  (566 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

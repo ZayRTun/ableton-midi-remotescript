@@ -269,8 +269,6 @@ class LiveBackend(Protocol):
 
     def selected_clip_slot(self): ...
 
-    def focus_selected_track_playing_clip(self) -> bool: ...
-
     def selected_clip_slot_is_recording(self) -> bool: ...
 
     def selected_track_armed(self) -> bool: ...
@@ -1190,63 +1188,6 @@ class LomLiveBackend:
 
     def selected_clip_slot(self):
         return self._selected_clip_slot()
-
-    def _slot_is_playing_midi(self, slot) -> bool:
-        if slot is None:
-            return False
-        if not _bool_attribute(slot, "has_clip", False):
-            return False
-        clip = _safe_attribute(slot, "clip", None)
-        if clip is None or not _clip_is_midi(clip):
-            return False
-        return _source_bool(slot, clip, "is_playing")
-
-    def _playing_midi_slot_on_selected_track(self):
-        track = self._view_selected_track()
-        if track is None:
-            return None
-        try:
-            slots = list(getattr(track, "clip_slots", ()) or ())
-        except Exception:
-            return None
-        if not slots:
-            return None
-        playing_index = _safe_attribute(
-            track, "playing_slot_index", None
-        )
-        if not isinstance(playing_index, bool):
-            try:
-                index = int(playing_index)
-            except (TypeError, ValueError):
-                index = -1
-            if 0 <= index < len(slots):
-                slot = slots[index]
-                if self._slot_is_playing_midi(slot):
-                    return slot
-        for slot in slots:
-            if self._slot_is_playing_midi(slot):
-                return slot
-        return None
-
-    def focus_selected_track_playing_clip(self) -> bool:
-        """Select the selected track's actively playing MIDI clip slot.
-
-        Returns True only when the highlighted clip slot actually changed.
-        Triggered/queued and audio clips are deliberately ignored.
-        """
-        slot = self._playing_midi_slot_on_selected_track()
-        if slot is None:
-            return False
-        view = _safe_attribute(self._song, "view", None)
-        if view is None:
-            return False
-        if _same_live_object(self._selected_clip_slot(), slot):
-            return False
-        try:
-            view.highlighted_clip_slot = slot
-        except Exception:
-            return False
-        return _same_live_object(self._selected_clip_slot(), slot)
 
     def selected_track_armed(self) -> bool:
         track = self._selected_track()
