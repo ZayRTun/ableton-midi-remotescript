@@ -196,6 +196,22 @@ Held-step encoder and presets:
 - S1-S4 Gate presets remain 1 step, 2 steps, 4 steps, Slide/16 steps.
 - Existing notes are read back to the nearest gate code: below 0.375 step ->
   25%; below 0.625 -> 50%; below 0.875 -> 75%; otherwise rounded whole steps.
+- **Same-pitch overlap protection:** Live deletes/trims a later note with the
+  same pitch when a note edit extends a held note into that later note's
+  start. For any Gate edit, F1 therefore computes the nearest later
+  same-pitch note start (across all pitches in a chord event) and caps the
+  held event's gate duration before it.
+  - Encoder steps that would exceed the cap are skipped/clamped; if Slide
+    (1.5 steps, 0.375 beat) fits before the next same-pitch note, continued
+    clockwise turns can still reach Slide.
+  - S1-S4 presets are clamped to the largest fitting gate; Slide is blocked
+    when its 1.5-step duration does not fit.
+  - Status appends `— limited by next same-pitch note`, or shows
+    `Gate Slide blocked by next same-pitch note`.
+  - Later notes are never deleted by a Gate edit. To create a Slide into the
+    next step, that next step must not contain a shared pitch within the
+    1.5-step slide overlap window (use a different pitch/chord for melodic
+    slides; repeated identical notes cannot overlap in a MIDI clip).
 
 ### Page copy
 

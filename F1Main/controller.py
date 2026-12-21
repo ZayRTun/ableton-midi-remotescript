@@ -2153,13 +2153,32 @@ class SequencerController:
         self._show_info(message)
 
     def _show_gate_slide_info(
-        self, parameter, value, global_index: int
+        self,
+        parameter,
+        value,
+        global_index: int,
+        limited: bool = False,
+        slide_blocked: bool = False,
     ) -> None:
         if parameter is not StepParameter.GATE:
             return
-        label = gate_display_label(value)
-        if label is None:
-            return
+        if slide_blocked:
+            label = "Gate Slide blocked by next same-pitch note"
+        else:
+            label = gate_display_label(value)
+            if label is None:
+                if not limited:
+                    return
+                try:
+                    step_value = int(value)
+                except (TypeError, ValueError):
+                    step_value = value
+                label = "Gate %s step%s" % (
+                    step_value,
+                    "" if step_value == 1 else "s",
+                )
+            if limited:
+                label += " — limited by next same-pitch note"
         suffix = (
             " (inactive)"
             if global_index >= self._sequence_steps
@@ -2208,16 +2227,44 @@ class SequencerController:
         if target is None or target.step_index != global_index:
             self._report_status(STEP_PARAMETER_NO_TARGET_MESSAGE)
             return
+        allow_slide = self._allow_gate_slide()
+        max_gate_duration = (
+            self._gate_duration_limit(target)
+            if parameter is StepParameter.GATE
+            else None
+        )
         edit = apply_held_step_preset(
             parameter,
             target,
             slot,
             self._scale,
-            allow_slide=self._allow_gate_slide(),
+            allow_slide=allow_slide,
+            max_gate_duration=max_gate_duration,
         )
         if edit is None:
             self._report_status(STEP_PARAMETER_NO_TARGET_MESSAGE)
             return
+        limited = False
+        slide_blocked = False
+        if parameter is StepParameter.GATE and max_gate_duration is not None:
+            unrestricted = apply_held_step_preset(
+                parameter,
+                target,
+                slot,
+                self._scale,
+                allow_slide=allow_slide,
+            )
+            if unrestricted is not None and (
+                unrestricted.value != edit.value
+                or unrestricted.changed != edit.changed
+            ):
+                limited = True
+                if (
+                    allow_slide
+                    and slot == 3
+                    and edit.value != GATE_SLIDE_VALUE
+                ):
+                    slide_blocked = True
         if edit.changed:
             if not self._apply_held_step_update(
                 target, edit.notes, edit.root_pitch
@@ -2225,7 +2272,16 @@ class SequencerController:
                 return
         if edit.value is not None:
             self._show_display(edit.value)
-        self._show_step_preset_info(parameter, edit, global_index)
+        if parameter is StepParameter.GATE and (limited or slide_blocked):
+            self._show_gate_slide_info(
+                parameter,
+                edit.value,
+                global_index,
+                limited=limited,
+                slide_blocked=slide_blocked,
+            )
+        else:
+            self._show_step_preset_info(parameter, edit, global_index)
 
     def _on_button_press(self, name: str) -> None:
         if self._held_step_index is not None:
@@ -2795,6 +2851,44 @@ class SequencerController:
             return
         self._follow_pitched_selection(root_pitch)
 
+    def _gate_duration_limit(self, target: HeldStepTarget) -> float | None:
+        if not target.notes:
+            return None
+        self._refresh_clip_state()
+        target_ids = {
+            note.note_id
+            for note in target.notes
+            if note.note_id is not None
+        }
+        limit = None
+        for held in target.notes:
+            for other in self._clip_state.notes:
+                if other.pitch != held.pitch:
+                    continue
+                if (
+                    other.note_id is not None
+                    and other.note_id in target_ids
+                ):
+                    continue
+                if (
+                    other.note_id is None
+                    and held.note_id is None
+                    and abs(other.start_time - held.start_time)
+                    <= STEP_MATCH_TOLERANCE
+                ):
+                    continue
+                if (
+                    other.start_time
+                    <= held.start_time + STEP_MATCH_TOLERANCE
+                ):
+                    continue
+                distance = float(other.start_time) - float(held.start_time)
+                if distance <= 0.0:
+                    continue
+                if limit is None or distance < limit:
+                    limit = distance
+        return limit
+
     def _edit_held_step(self, delta: int) -> None:
         self._held_step_interacted = True
         target = self._held_step_target
@@ -2807,12 +2901,19 @@ class SequencerController:
             self._report_status(STEP_PARAMETER_NO_TARGET_MESSAGE)
             return
         parameter = self._armed_step_parameter
+        allow_slide = self._allow_gate_slide()
+        max_gate_duration = (
+            self._gate_duration_limit(target)
+            if parameter is StepParameter.GATE
+            else None
+        )
         edit = edit_held_step(
             parameter,
             target,
             delta,
             self._scale,
-            allow_slide=self._allow_gate_slide(),
+            allow_slide=allow_slide,
+            max_gate_duration=max_gate_duration,
         )
         if edit is None:
             if parameter is StepParameter.PITCH:
@@ -2821,7 +2922,38 @@ class SequencerController:
                     % (target.step_index + 1)
                 )
             return
+        limited = False
+        slide_blocked = False
+        if parameter is StepParameter.GATE and max_gate_duration is not None:
+            unrestricted = edit_held_step(
+                parameter,
+                target,
+                delta,
+                self._scale,
+                allow_slide=allow_slide,
+            )
+            if unrestricted is not None and (
+                unrestricted.value != edit.value
+                or unrestricted.changed != edit.changed
+            ):
+                limited = True
+                if (
+                    unrestricted.value == GATE_SLIDE_VALUE
+                    and edit.value != GATE_SLIDE_VALUE
+                ):
+                    slide_blocked = True
         if not edit.changed:
+            if parameter is StepParameter.GATE and limited:
+                if edit.value is not None:
+                    self._show_display(edit.value)
+                self._show_gate_slide_info(
+                    parameter,
+                    edit.value,
+                    target.step_index,
+                    limited=limited,
+                    slide_blocked=slide_blocked,
+                )
+                return
             if edit.value is not None:
                 self._show_display(edit.value)
                 self._show_gate_slide_info(
@@ -2837,7 +2969,11 @@ class SequencerController:
             if edit.value is not None:
                 self._show_display(edit.value)
                 self._show_gate_slide_info(
-                    parameter, edit.value, target.step_index
+                    parameter,
+                    edit.value,
+                    target.step_index,
+                    limited=limited,
+                    slide_blocked=slide_blocked,
                 )
         elif edit.previous_value is not None:
             self._show_display(edit.previous_value)

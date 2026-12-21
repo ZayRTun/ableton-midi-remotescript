@@ -1016,6 +1016,13 @@ authoritative details are in [current-features.md](current-features.md).
 - [ ] Audibly short 25/50/75 triggers work; existing 1/32, 1/64, 3/4-step notes
       map back to codes when edited. S1-S4 Gate presets remain unchanged.
 - [ ] Slide overlaps next step for consistent TB-303 legato with the rack.
+- [ ] Repeated identical pitch/chord on steps 1-4: hold step 2 and turn Gate
+      clockwise; step 2 stops at 1 step, all step 1/3/4 notes remain, and
+      status says limited by next same-pitch note. S4 Slide on step 2 is
+      blocked with `Gate Slide blocked by next same-pitch note`.
+- [ ] Slide into a different-pitch next step sets 0.375-beat duration, display
+      127, and leaves later notes intact; longer gates clamp before the next
+      same-pitch note and skip over blocked values to Slide when it fits.
 
 ### Page copy
 

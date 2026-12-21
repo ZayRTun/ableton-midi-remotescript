@@ -557,6 +557,141 @@ class GateParameterTests(unittest.TestCase):
         self.assertEqual(controller.display_value, 75)
         controller.handle(PadRelease(index=2))
 
+class GateOverlapProtectionTests(unittest.TestCase):
+    def _setup_repeated_notes(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": start,
+                    "duration": 0.25,
+                    "velocity": 100,
+                }
+                for start in (0.0, 0.25, 0.5, 0.75)
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["gate"])
+        return controller, surface, track
+
+    def test_gate_growth_clamped_by_next_same_pitch_note_without_deleting_steps(self):
+        controller, surface, track = self._setup_repeated_notes()
+        controller.handle(PadPress(index=1))  # step 2, start 0.25
+
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(
+            [n.duration for n in clip_notes(track)], [0.25] * 4
+        )
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip_notes(track)],
+            [(60, 0.0), (60, 0.25), (60, 0.5), (60, 0.75)],
+        )
+        self.assertEqual(controller.display_value, 1)
+        self.assertIn(
+            "limited by next same-pitch note",
+            surface.status_messages[-1],
+        )
+
+        controller.handle(EncoderDelta(delta=10))
+        self.assertEqual(len(clip_notes(track)), 4)
+        self.assertEqual(
+            [n.duration for n in clip_notes(track)], [0.25] * 4
+        )
+        self.assertEqual(controller.display_value, 1)
+
+        # S2 (2-step preset) is clamped; S4 (Slide) is blocked.
+        controller.handle(ButtonPress(name="S2"))
+        controller.handle(ButtonRelease(name="S2"))
+        self.assertEqual(len(clip_notes(track)), 4)
+        self.assertEqual(
+            [n.duration for n in clip_notes(track)], [0.25] * 4
+        )
+        self.assertIn(
+            "limited by next same-pitch note",
+            surface.status_messages[-1],
+        )
+
+        controller.handle(ButtonPress(name="S4"))
+        controller.handle(ButtonRelease(name="S4"))
+        self.assertEqual(len(clip_notes(track)), 4)
+        self.assertEqual(
+            [n.duration for n in clip_notes(track)], [0.25] * 4
+        )
+        self.assertIn(
+            "Gate Slide blocked by next same-pitch note",
+            surface.status_messages[-1],
+        )
+        controller.handle(PadRelease(index=1))
+        self.assertEqual(len(clip_notes(track)), 4)
+
+    def test_gate_slide_allowed_when_next_same_pitch_note_is_farther(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": 0.25,
+                    "duration": 0.25,
+                    "velocity": 100,
+                },
+                {
+                    "pitch": 62,
+                    "start_time": 0.5,
+                    "duration": 0.25,
+                    "velocity": 100,
+                },
+                {
+                    "pitch": 60,
+                    "start_time": 0.75,
+                    "duration": 0.25,
+                    "velocity": 100,
+                },
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["gate"])
+        controller.handle(PadPress(index=1))  # step 2 at 0.25, next same pitch 0.75
+
+        # Slide duration 0.375 fits before step 4's same pitch at 0.75.
+        controller.handle(ButtonPress(name="S4"))
+        controller.handle(ButtonRelease(name="S4"))
+        self.assertEqual(
+            notes_at_step(track, 1)[0].duration, 0.375
+        )
+        self.assertEqual(controller.display_value, 127)
+        self.assertEqual(
+            [(n.pitch, round(n.start_time, 6)) for n in clip_notes(track)],
+            [(60, 0.25), (62, 0.5), (60, 0.75)],
+        )
+
+        # Two-step gate (0.5) also fits. Turning further skips the blocked
+        # 3..16-step values and lands on Slide because 0.375 still fits.
+        controller.handle(ButtonPress(name="S2"))
+        controller.handle(ButtonRelease(name="S2"))
+        self.assertEqual(notes_at_step(track, 1)[0].duration, 0.5)
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(notes_at_step(track, 1)[0].duration, 0.375)
+        self.assertEqual(controller.display_value, 127)
+        self.assertIn("Gate Slide", surface.status_messages[-1])
+        self.assertEqual(
+            [(n.pitch, round(n.start_time, 6)) for n in clip_notes(track)],
+            [(60, 0.25), (62, 0.5), (60, 0.75)],
+        )
+        controller.handle(PadRelease(index=1))
+        self.assertEqual(len(clip_notes(track)), 3)
+
+
 class PitchParameterTests(unittest.TestCase):
     def test_melodic_notes_pitch_transposes_by_scale_degrees_and_displays_result(self):
         song, track = melodic_song(root_note=0)
