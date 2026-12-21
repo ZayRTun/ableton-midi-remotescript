@@ -10,9 +10,12 @@
 > mode-dependent SIZE defaults, Gate sub-steps 25/50/75 and Slide; track
 > context follows highlighted clip slots with startup selected-track
 > precedence; and the TB-303 rack preset documents rack macro controls. The
-> **Shift page** (isolated CC 44–81, Session/Track/Device/Mixer layers, native
-> session window, clip color/state mirroring, lane pan/stop, detail-view toggle)
-> is documented in current-features.md section 7 and setup.md section 7.7.
+> **Session controls** (isolated CC 44–81, Session/Track/Device/Mixer layers,
+> native session window, clip color/state mirroring, lane pan/stop,
+> detail-view toggle) are documented in current-features.md section 7 and
+> setup.md section 7.7. In the current template these live on the Controller
+> Editor Basic page (F1 startup), while the step/select controls (CC 2–43)
+> live on the Controller Editor Shift page.
 
 This reference defines the F1 control layers, ownership rules, TYPE
 tap/hold gesture, modal Scale/Key overlay, scale banks and catalog codes,

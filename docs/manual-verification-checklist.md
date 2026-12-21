@@ -1104,14 +1104,18 @@ authoritative details are in [current-features.md](current-features.md).
 
 ### Template, page entry, and feedback isolation
 
-- [ ] `F1Main_Sequencer` Shift page matches setup.md section 7.7: knobs 44–47,
-      faders 48–51, pads top-left→bottom-right 52–67, top buttons 68–74,
-      S1–S4 75–78, encoder turn 79, push 80, display 81, all channel 13.
-- [ ] Put F1 in MIDI mode; Basic page works normally. Press SHIFT and operate a
-      Shift control: Shift page activates, Live shows a 4×4 session highlight
-      box on the regular tracks/scenes, Shift display uses CC 81, Shift pad
-      LEDs update with CC 52–67. Return SHIFT/Basic control: highlight hides
-      and Basic LEDs/display restore.
+- [ ] `F1Main_Sequencer` template page swap matches setup.md section 7.7:
+      Controller Editor **Basic page** (startup) carries session CC 44–81
+      (knobs 44–47, faders 48–51, pads top-left→bottom-right 52–67, top
+      buttons 68–74, S1–S4 75–78, turn 79, push 80, display 81, channel 13);
+      **Shift page** carries step/select CC 2–43 (display 43). Both pages'
+      16 pads (48 LED units each) must be Color Mode = Indexed.
+- [ ] On project/script load, before touching any control, the native 4×4
+      session highlight and clip pad colors already show on the F1's Basic
+      (session) page. Pressing SHIFT switches to the step sequencer page; the
+      first step-page event hides the session highlight and renders Basic
+      step feedback. Returning SHIFT/Basic control restores session highlight
+      and pad colors.
 - [ ] Shift page first event does not corrupt/alter Basic Select/Steps state.
 - [ ] No Shift CC collides with Basic input/feedback (Basic pads 20–35, knobs
       2–5, faders 6–9, buttons 12–18/37–43 unaffected).

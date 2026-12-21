@@ -24,8 +24,12 @@ macOS.
   Chromatic 15), shared inversion, and S3/S4 octave controls in Melodic Select.
 - **Drum / Melodic / none context detection**, including Drum Racks nested in
   rack chains, plus defensive handling of Live's non-drum pad query exception.
-- **Shift page (Session / Track Controls / Device Controls / Mixer)**: isolated
-  Shift CC map with a native 4x4 Live session window (one-track/one-scene
+- **Session page / Shift page swap**: the template's default **Basic** page now
+  carries the Session controls, so F1 starts immediately on clip launching and
+  the native 4x4 session box/pads render on project load before any input;
+  pressing F1 SHIFT opens the Controller Editor **Shift** page carrying the
+  Select/Steps sequencer and base device controls.
+- **Session controls (isolated Shift CC map / Track Controls / Device Controls / Mixer)**: a native 4x4 Live session window (one-track/one-scene
   encoder navigation; `BROWSE`+encoder vertical), Clip Grid that always
   launches/restarts clips under Live launch quantization with clip color and
   state mirroring on the RGB pads, Track Controls pads (Arm, Solo, Track

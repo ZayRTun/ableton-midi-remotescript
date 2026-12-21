@@ -188,7 +188,9 @@ class ShiftPageActivationTests(unittest.TestCase):
             song, session_highlight=lambda *args: highlights.append(args)
         )
         self.assertEqual(controller.active_page, PAGE_BASIC)
-        self.assertEqual(highlights, [])
+        self.assertEqual(controller.shift_page.active, True)
+        self.assertEqual(highlights, [(0, 0, 4, 4, False)])
+        self.assertIn(0, surface.shift_pad_colours)
 
         controller.handle(shift_pad(15))
 

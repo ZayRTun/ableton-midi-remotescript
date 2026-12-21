@@ -10,11 +10,12 @@
 > 64 steps/pages, auto-follow, loop-length control, explicit page-copy tiling,
 > per-step event editing/clear semantics, mode-dependent SIZE defaults,
 > Gate sub-steps 25/50/75 and Slide, status-bar hints, and the TB-303 rack
-> preset. The Controller Editor SHIFT page is now the **Shift page** (isolated
-> CC 44-81, native 4x4 session window, Clip Grid, Track Controls, Device
-> Controls, Mixer, lane pan/stop, Clip/Device view toggle); see section 7.7
-> and current-features.md section 7. Routing and installation instructions
-> below remain valid.
+> preset. The session controls (isolated CC 44-81, native 4x4 session window,
+> Clip Grid, Track Controls, Device Controls, Mixer, lane pan/stop,
+> Clip/Device view toggle) now live on the Controller Editor **Basic page** so
+> F1 starts on session controls; F1 SHIFT opens the step/select sequencer
+> page. See section 7.7 and current-features.md section 7. Routing and
+> installation instructions below remain valid.
 
 This is the complete setup and behaviour guide for the **V1 Sequencer page**
 and the V2 control framework, Scale/Key overlay, scale banks, chord formulas,
@@ -226,8 +227,9 @@ with a status/log message.
 Put the F1 into **MIDI mode** with **SHIFT + BROWSE** (the SHIFT LED lights).
 Opening Controller Editor also switches connected F1 units to MIDI mode. The
 SHIFT button itself is not visible to the script; it is reserved for switching
-Controller Editor pages. The template's **Shift page** carries the isolated
-Shift CC map described in section 7.7.
+Controller Editor pages. In the current template the **Basic page** carries
+the session CC map (CC 44–81) and the **Shift page** carries the step/select
+CC map (CC 2–43); see section 7.7.
 
 ### 7.2 Controller Editor Page 1 template — MIDI channel 13
 
@@ -440,31 +442,26 @@ index codes, formula family indices `1`–`8` / `1`–`15`, and inversion codes
 `0`–`2`) are collected in the
 [control-framework quick reference](control-framework.md) section 7.
 
-### 7.7 Shift page template (Controller Editor SHIFT page)
+### 7.7 Controller Editor template pages (session default, step sequencer on SHIFT)
 
-The current `F1Main_Sequencer` template has an isolated Shift page so Shift
-controls never collide with Basic page controls or feedback. `F1Main` registers
-all Basic and Shift CCs on channel 13 (zero-based 12). Opening the template in
-Controller Editor writes the `.ncs` file; close Controller Editor before/after
-patching if applying the map manually. A backup of the patched template was
-kept beside `TraktorKontrolF1.ncs` as
-`TraktorKontrolF1.ncs.backup-before-shift-map`.
+The current `F1Main_Sequencer` template swaps the physical page contents so
+F1 starts on session controls:
 
-| Shift control | CC | Notes |
-|---|---:|---|
-| K1–K4 | 44–47 | Shift page device/mixer knobs |
-| F1–F4 | 48–51 | Shift page device/mixer faders |
-| Pads (top-left -> bottom-right rows) | 52–67 | `PadA1`–`PadD4`; LED On = For MIDI In, Indexed mode, channel 13 |
-| SYNC / QUANT / CAPTURE / REVERSE / TYPE / SIZE / BROWSE | 68 / 69 / 70 / 71 / 72 / 73 / 74 | Same names/order as Basic |
-| S1–S4 | 75–78 | Stop lane track clips; S+encoder lane pan |
-| Encoder turn | 79 | Relative/endless same encoding as Basic |
-| Encoder push | 80 | Stop All Clips on Shift page |
-| 7-segment display | 81 | Script output on channel 13 (0xBC) |
+- **Controller Editor Basic page** (default at startup): session map CC 44–81
+  (K1–K4 44–47, F1–F4 48–51, pads top-left→bottom-right 52–67, SYNC–BROWSE
+  68–74, S1–S4 75–78, encoder turn 79, push 80, display 81).
+- **Controller Editor Shift page** (physical SHIFT): original step/select map
+  CC 2–43 (K1–K4 2–5, F1–F4 6–9, pads top-left→bottom-right 32–35/28–31/
+  24–27/20–23, SYNC–BROWSE 12–18, S1–S4 37–40, encoder push 41, turn 42,
+  display 43).
 
-All Shift pad LEDs should use the same Indexed configuration as Basic pads;
-button LEDs use `LED On = For MIDI In` where script-controlled. The script
-sends feedback to the Shift CCs while the Shift page is active and to Basic
-CCs while Basic is active; the first Shift/Basic CC switches page context.
+All controls are on MIDI channel 13 (zero-based 12). **All 16 pads on both
+pages must use `LED On = For MIDI In` and `Color Mode = Indexed`** (48 LED
+units per page: B/H/S). `F1Main` registers both CC maps. On project load the
+script activates the session context proactively so the session box and clip
+pad colors appear before any input; the first Shift-page (step CC) event
+switches to step feedback. Backups of prior template revisions are beside
+`TraktorKontrolF1.ncs`.
 
 ## 8. Behaviour reference (V1/V2)
 

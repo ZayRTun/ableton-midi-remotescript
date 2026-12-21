@@ -382,10 +382,25 @@ Held-step encoder and presets:
 
 ## 7. Shift page (Session, Track Controls, Device Controls, Mixer)
 
-The Shift page uses a fully isolated Controller Editor Shift CC map on MIDI
-channel 13 (zero-based 12). Basic page CCs are unchanged. Feedback is routed
-to the active page's CCs; page switches force a full refresh of the newly
-active page.
+The session controls use a fully isolated Shift CC map on MIDI channel 13
+(zero-based 12). In the current `F1Main_Sequencer` Controller Editor template
+the pages are **swapped physically** so F1 starts on session controls:
+
+- Controller Editor **Basic page** (default at startup) = session map (CC 44–81)
+- Controller Editor **Shift page** (physical SHIFT) = Select/Steps/scale map
+  (CC 2–43)
+
+The script identifies the active context by incoming CC map, not by page name.
+On project/script load it proactively activates the session view so the native
+4x4 session highlight and clip pad colors render before any hardware control
+is touched; the first step-page event hides the preview and switches to Basic
+step feedback. Feedback is routed to the active page's CCs; page switches force
+a full refresh of the newly active page.
+
+When this document says "Shift page" below it refers to the session-control
+context/layers (now on the Controller Editor Basic page after the template
+swap); "Basic page" refers to Select/Steps/step device controls (now on the
+Controller Editor Shift page).
 
 ### 7.1 Shift page CC map
 
@@ -400,10 +415,10 @@ active page.
 | Encoder push | 80 | 41 |
 | Display | 81 | 43 |
 
-The Controller Editor template `F1Main_Sequencer` Shift page is patched to
-this map (with a backup beside `TraktorKontrolF1.ncs`). All Shift controls are
-unique, on zero-based channel 12; Shift pads carry the same Indexed LED setup
-as Basic pads.
+The Controller Editor template `F1Main_Sequencer` has this map on its
+**Basic page** (startup page); its **Shift page** carries the step/select CC
+map 2–43. All 16 pads on both pages use Indexed LED mode. Backups are kept
+beside `TraktorKontrolF1.ncs`.
 
 ### 7.2 Modes and layers
 

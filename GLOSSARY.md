@@ -5,11 +5,11 @@ Terms for the Traktor Kontrol F1 controller workflow in Ableton Live.
 ## Controller Pages
 
 **Basic page**:
-The Controller Editor page that hosts Select, Steps, and the base device-control workflow.
+The Controller Editor page shown when the F1 starts; in the current template it hosts the Session Window, clip launching, track controls, and the device/mixer layers.
 _Avoid_: Page 1, main page
 
 **Shift page**:
-The Controller Editor page toggled by the F1 SHIFT button that hosts the Session Window, clip launching, track controls, and the extended device/mixer layers.
+The Controller Editor page toggled by the F1 SHIFT button; in the current template it hosts Select, Steps, scale/overlay, and step sequencer controls.
 _Avoid_: Session page, page 2
 
 ## Shift Page Modes

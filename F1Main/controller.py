@@ -307,6 +307,10 @@ class SequencerController:
             session_highlight=session_highlight,
         )
         self._refresh_state()
+        # The template starts on the page carrying the Shift CC map (Session
+        # controls). Render the session window/highlight proactively so it is
+        # visible on project load before any control event arrives.
+        self._shift_page.activate()
         if self._bridge is None:
             self._report_missing_bridge(log=True)
 
@@ -481,6 +485,11 @@ class SequencerController:
             self._activate_page(PAGE_SHIFT)
             self._shift_page.handle(event)
             return
+        if self._active_page == PAGE_BASIC and self._shift_page.active:
+            # First explicit Basic-page event while the startup Shift preview
+            # is still showing: hide the preview/highlight and refresh Basic.
+            self._shift_page.deactivate()
+            self._force_render_basic_feedback()
         self._activate_page(PAGE_BASIC)
         if isinstance(event, PadPress):
             self._dispatch_pad_press(event.index)
@@ -558,6 +567,8 @@ class SequencerController:
                 self._render_pads()
                 self._render_button_leds()
             self._refresh_display()
+            if self._shift_page.active:
+                self._shift_page.tick()
         else:
             self._shift_page.tick()
 
@@ -657,6 +668,8 @@ class SequencerController:
             self._render_pads()
             self._render_button_leds()
             self._refresh_display()
+            if self._shift_page.active:
+                self._shift_page.refresh()
         else:
             self._shift_page.refresh()
         self._report_refresh_errors()
