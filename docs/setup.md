@@ -463,6 +463,13 @@ pad colors appear before any input; the first Shift-page (step CC) event
 switches to step feedback. Backups of prior template revisions are beside
 `TraktorKontrolF1.ncs`.
 
+The committed importable template is `templates/F1Main_Sequencer.nckf1`.
+Import it in Controller Editor via **Templates → Edit → Open…** while the F1 is
+connected in MIDI mode (Connect button orange) — do not use the menu bar's
+File → Open. See [controller-editor-template.md](controller-editor-template.md)
+for the exact XML format, `.ncs` vs `.nckf1` pitfalls, per-device file behavior,
+and verification steps.
+
 ## 8. Behaviour reference (V1/V2)
 
 ### 8.1 BROWSE: Select ↔ Steps

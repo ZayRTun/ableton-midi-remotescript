@@ -72,6 +72,9 @@ macOS.
   and TB-303 rack mapping. Supersedes older baseline statements in the
   documents below.
 - [Glossary](GLOSSARY.md) — canonical terms for the Basic and Shift pages.
+- [Controller Editor template guide](docs/controller-editor-template.md) — how
+  to generate/import the `.nckf1` template, avoid the `.ncs`/`.nckf1` traps,
+  and keep all pad LEDs Indexed.
 - [Setup and user guide](docs/setup.md) — installation, Controller Editor
   template and LED setup, Live preferences/routing, baseline V1/V2 reference.
   See the notice at the top for items superseded by the current reference.
