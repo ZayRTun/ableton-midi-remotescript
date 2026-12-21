@@ -217,6 +217,8 @@ class UndoGroupingTests(unittest.TestCase):
         controller.handle(ButtonPress(name="BROWSE"))
 
         controller.handle(PadPress(index=0))
+        self.assertEqual(song.undo_groups, [])
+        controller.handle(PadRelease(index=0))
 
         self.assertEqual(song.begin_undo_step_calls, 1)
         self.assertEqual(song.end_undo_step_calls, 1)
@@ -235,6 +237,8 @@ class UndoGroupingTests(unittest.TestCase):
         controller.handle(ButtonPress(name="BROWSE"))
 
         controller.handle(PadPress(index=1))
+        self.assertEqual(song.undo_groups, [])
+        controller.handle(PadRelease(index=1))
 
         self.assertEqual(song.begin_undo_step_calls, 1)
         self.assertEqual(song.end_undo_step_calls, 1)
@@ -280,6 +284,8 @@ class UndoGroupingTests(unittest.TestCase):
         song.clear_undo_log()
 
         controller.handle(PadPress(index=0))
+        self.assertEqual(song.undo_groups, [])
+        controller.handle(PadRelease(index=0))
 
         self.assertEqual(song.begin_undo_step_calls, 1)
         self.assertEqual(song.end_undo_step_calls, 1)
@@ -287,7 +293,6 @@ class UndoGroupingTests(unittest.TestCase):
             song.undo_groups[0].mutations,
             [("add_notes", (60, 64, 67))],
         )
-        controller.handle(PadRelease(index=0))
 
         song.clear_undo_log()
         controller.handle(PadPress(index=0))
@@ -306,8 +311,13 @@ class UndoGroupingTests(unittest.TestCase):
         self.assertEqual(removed_pitches, (60, 64, 67))
         self.assertEqual(song.ungrouped_mutations, [])
 
-    def test_parameter_edit_creates_one_group_per_encoder_change(self):
+    def test_parameter_edit_creates_one_group_per_hold(self):
         song, track = drum_song(populated=(36,))
+        seed_notes(
+            track,
+            0,
+            [{"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}],
+        )
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(PadPress(index=0))
@@ -315,23 +325,40 @@ class UndoGroupingTests(unittest.TestCase):
 
         controller.handle(EncoderDelta(delta=1))
         controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(song.undo_groups, [])
+        self.assertEqual(
+            [n.velocity for n in controller.held_step_notes], [102]
+        )
+        self.assertEqual(
+            [n.velocity for n in track.clip_slots[0].clip.notes], [100]
+        )
+        controller.handle(PadRelease(index=0))
 
-        self.assertEqual(song.begin_undo_step_calls, 2)
-        self.assertEqual(song.end_undo_step_calls, 2)
-        self.assertEqual(len(song.undo_groups), 2)
-        for group, expected_velocity in zip(song.undo_groups, (101, 102)):
-            self.assertEqual(len(group.mutations), 1)
-            kind, payload = group.mutations[0]
-            self.assertEqual(kind, "update_notes")
-            self.assertEqual(len(payload), 1)
-            self.assertEqual(payload[0][1], 36)
-            self.assertEqual(payload[0][2], 0.0)
-            self.assertEqual(payload[0][3], 0.25)
-            self.assertEqual(payload[0][4], expected_velocity)
+        self.assertEqual(song.begin_undo_step_calls, 1)
+        self.assertEqual(song.end_undo_step_calls, 1)
+        self.assertEqual(len(song.undo_groups), 1)
+        group = song.undo_groups[0]
+        self.assertEqual(len(group.mutations), 1)
+        kind, payload = group.mutations[0]
+        self.assertEqual(kind, "update_notes")
+        self.assertEqual(len(payload), 1)
+        self.assertEqual(payload[0][1], 36)
+        self.assertEqual(payload[0][2], 0.0)
+        self.assertEqual(payload[0][3], 0.25)
+        self.assertEqual(payload[0][4], 102)
         self.assertEqual(song.ungrouped_mutations, [])
 
     def test_chord_pitch_edit_updates_all_tones_in_one_group(self):
         song, track, device = melodic_device_song()
+        seed_notes(
+            track,
+            0,
+            [
+                {"pitch": 60, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+                {"pitch": 64, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+                {"pitch": 67, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+            ],
+        )
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(ButtonRelease(name="TYPE"))
@@ -341,6 +368,16 @@ class UndoGroupingTests(unittest.TestCase):
         song.clear_undo_log()
 
         controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(song.undo_groups, [])
+        self.assertEqual(
+            tuple(n.pitch for n in controller.held_step_notes),
+            (62, 65, 69),
+        )
+        self.assertEqual(
+            tuple(n.pitch for n in track.clip_slots[0].clip.notes),
+            (60, 64, 67),
+        )
+        controller.handle(PadRelease(index=0))
 
         self.assertEqual(song.begin_undo_step_calls, 1)
         self.assertEqual(song.end_undo_step_calls, 1)
@@ -383,6 +420,15 @@ class UndoGroupingTests(unittest.TestCase):
         song.clear_undo_log()
 
         controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(song.undo_groups, [])
+        self.assertEqual(
+            [n.velocity for n in controller.held_step_notes], [101]
+        )
+        self.assertEqual(
+            [n.velocity for n in track.clip_slots[0].clip.notes], [100]
+        )
+        self.assertEqual(controller.display_value, 101)
+        controller.handle(PadRelease(index=0))
 
         self.assertEqual(len(song.undo_groups), 1)
         self.assertEqual(len(song.undo_groups[0].mutations), 1)
@@ -396,27 +442,33 @@ class UndoGroupingTests(unittest.TestCase):
         self.assertEqual(
             [(n.pitch, n.velocity) for n in updated], [(36, 101)]
         )
-        self.assertEqual(controller.display_value, 101)
-        controller.handle(PadRelease(index=0))
         self.assertEqual(len(track.clip_slots[0].clip.notes), 1)
 
     def test_failed_parameter_update_still_closes_group_and_reports(self):
         song, track = drum_song(populated=(36,))
+        seed_notes(
+            track,
+            0,
+            [{"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100}],
+        )
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=1))
         song.clear_undo_log()
 
         def boom(updates, tolerance):
             raise RuntimeError("update failed")
 
         backend.update_clip_notes = boom
-        controller.handle(EncoderDelta(delta=1))
+        controller.handle(PadRelease(index=0))
 
         self.assertEqual(song.begin_undo_step_calls, 1)
         self.assertEqual(song.end_undo_step_calls, 1)
         self.assertEqual(len(song.undo_groups), 1)
-        self.assertEqual(controller.display_value, 100)
+        self.assertEqual(
+            [n.velocity for n in track.clip_slots[0].clip.notes], [100]
+        )
         self.assertIn(STEP_EDIT_FAILED_MESSAGE, logs)
         self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
 
@@ -431,6 +483,8 @@ class UndoGroupingTests(unittest.TestCase):
 
         backend.add_clip_notes = boom
         controller.handle(PadPress(index=0))
+        self.assertEqual(song.undo_groups, [])
+        controller.handle(PadRelease(index=0))
 
         self.assertEqual(song.begin_undo_step_calls, 1)
         self.assertEqual(song.end_undo_step_calls, 1)

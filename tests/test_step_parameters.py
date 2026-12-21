@@ -53,6 +53,22 @@ def notes_at_step(track, step_index):
     ]
 
 
+def live_notes_at_step(controller, track, step_index):
+    """Draft notes for the held step, otherwise committed clip notes."""
+    start = step_index * STEP_BEATS
+    if controller.held_step_index is not None:
+        held = [
+            note
+            for note in controller.held_step_notes
+            if start - 1e-3
+            <= note.start_time
+            < start + STEP_BEATS - 1e-3
+        ]
+        if held:
+            return held
+    return notes_at_step(track, step_index)
+
+
 DRUM_ARMED_PRESSES = {"velocity": 0, "gate": 1, "nudge": 2}
 MELODIC_ARMED_PRESSES = {"velocity": 2, "gate": 3, "pitch": 0, "nudge": 1}
 
@@ -160,7 +176,7 @@ class StepEditingDefaultsTests(unittest.TestCase):
 
                 controller.handle(PadPress(index=2))
 
-                notes = notes_at_step(track, 2)
+                notes = live_notes_at_step(controller, track, 2)
                 self.assertEqual(
                     [n.pitch for n in notes], expected_pitches[mode]
                 )
@@ -189,7 +205,7 @@ class StepEditingDefaultsTests(unittest.TestCase):
                 controller.handle(PadPress(index=1))
                 controller.handle(EncoderDelta(delta=1))
 
-                notes = notes_at_step(track, 1)
+                notes = live_notes_at_step(controller, track, 1)
                 self.assertTrue(notes)
                 if mode == "drum":
                     self.assertTrue(
@@ -250,24 +266,24 @@ class VelocityParameterTests(unittest.TestCase):
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=1))
 
-        self.assertEqual(notes_at_step(track, 0)[0].velocity, 101)
+        self.assertEqual(live_notes_at_step(controller, track, 0)[0].velocity, 101)
         self.assertEqual(controller.display_value, 101)
         self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
 
         controller.handle(EncoderDelta(delta=100))
-        self.assertEqual(notes_at_step(track, 0)[0].velocity, 127)
+        self.assertEqual(live_notes_at_step(controller, track, 0)[0].velocity, 127)
         self.assertEqual(controller.display_value, 127)
 
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(notes_at_step(track, 0)[0].velocity, 127)
+        self.assertEqual(live_notes_at_step(controller, track, 0)[0].velocity, 127)
         self.assertEqual(controller.display_value, 127)
 
         controller.handle(EncoderDelta(delta=-200))
-        self.assertEqual(notes_at_step(track, 0)[0].velocity, 0)
+        self.assertEqual(live_notes_at_step(controller, track, 0)[0].velocity, 0)
         self.assertEqual(controller.display_value, 0)
 
         controller.handle(EncoderDelta(delta=-1))
-        self.assertEqual(notes_at_step(track, 0)[0].velocity, 0)
+        self.assertEqual(live_notes_at_step(controller, track, 0)[0].velocity, 0)
         self.assertEqual(controller.display_value, 0)
         self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
 
@@ -297,12 +313,12 @@ class VelocityParameterTests(unittest.TestCase):
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=-5))
 
-        stepped = notes_at_step(track, 0)
+        stepped = live_notes_at_step(controller, track, 0)
         self.assertEqual(
             [(n.pitch, n.velocity) for n in stepped], [(60, 95)]
         )
         self.assertEqual(controller.display_value, 95)
-        other = notes_at_step(track, 1)
+        other = live_notes_at_step(controller, track, 1)
         self.assertEqual(
             [(n.pitch, n.velocity) for n in other], [(60, 80)]
         )
@@ -332,13 +348,13 @@ class VelocityParameterTests(unittest.TestCase):
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=5))
 
-        stepped = notes_at_step(track, 0)
+        stepped = live_notes_at_step(controller, track, 0)
         self.assertEqual(
             [(n.pitch, n.velocity) for n in stepped],
             [(60, 105), (64, 105), (67, 105)],
         )
         self.assertEqual(controller.display_value, 105)
-        other = notes_at_step(track, 1)
+        other = live_notes_at_step(controller, track, 1)
         self.assertEqual(
             [(n.pitch, n.velocity) for n in other], [(60, 80)]
         )
@@ -381,14 +397,14 @@ class GateParameterTests(unittest.TestCase):
                 controller.handle(PadPress(index=2))
                 controller.handle(EncoderDelta(delta=3))
 
-                stepped = notes_at_step(track, 2)
+                stepped = live_notes_at_step(controller, track, 2)
                 self.assertTrue(stepped)
                 self.assertTrue(
                     all(note.duration == 1.0 for note in stepped)
                 )
                 self.assertEqual(controller.display_value, 4)
                 self.assertEqual(surface.displays[-1], 4)
-                other = notes_at_step(track, 0)
+                other = live_notes_at_step(controller, track, 0)
                 self.assertEqual(
                     [
                         (n.pitch, n.start_time, n.duration, n.velocity)
@@ -410,19 +426,19 @@ class GateParameterTests(unittest.TestCase):
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=20))
 
-        self.assertEqual(notes_at_step(track, 0)[0].duration, 4.0)
+        self.assertEqual(live_notes_at_step(controller, track, 0)[0].duration, 4.0)
         self.assertEqual(controller.display_value, 16)
 
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(notes_at_step(track, 0)[0].duration, 4.0)
+        self.assertEqual(live_notes_at_step(controller, track, 0)[0].duration, 4.0)
         self.assertEqual(controller.display_value, 16)
 
         controller.handle(EncoderDelta(delta=-30))
-        self.assertEqual(notes_at_step(track, 0)[0].duration, 0.0625)
+        self.assertEqual(live_notes_at_step(controller, track, 0)[0].duration, 0.0625)
         self.assertEqual(controller.display_value, 25)
 
         controller.handle(EncoderDelta(delta=-1))
-        self.assertEqual(notes_at_step(track, 0)[0].duration, 0.0625)
+        self.assertEqual(live_notes_at_step(controller, track, 0)[0].duration, 0.0625)
         self.assertEqual(controller.display_value, 25)
         self.assertEqual(surface.displays, [2, 16, 16, 25, 25])
 
@@ -446,7 +462,7 @@ class GateParameterTests(unittest.TestCase):
 
                 controller.handle(PadPress(index=2))
                 controller.handle(EncoderDelta(delta=-1))
-                step_notes = notes_at_step(track, 2)
+                step_notes = live_notes_at_step(controller, track, 2)
                 self.assertTrue(step_notes)
                 self.assertTrue(
                     all(note.duration == 0.1875 for note in step_notes)
@@ -459,7 +475,7 @@ class GateParameterTests(unittest.TestCase):
                 self.assertTrue(
                     all(
                         note.duration == 0.125
-                        for note in notes_at_step(track, 2)
+                        for note in live_notes_at_step(controller, track, 2)
                     )
                 )
                 self.assertEqual(controller.display_value, 50)
@@ -469,7 +485,7 @@ class GateParameterTests(unittest.TestCase):
                 self.assertTrue(
                     all(
                         note.duration == 0.0625
-                        for note in notes_at_step(track, 2)
+                        for note in live_notes_at_step(controller, track, 2)
                     )
                 )
                 self.assertEqual(controller.display_value, 25)
@@ -480,7 +496,7 @@ class GateParameterTests(unittest.TestCase):
                 self.assertTrue(
                     all(
                         note.duration == 0.0625
-                        for note in notes_at_step(track, 2)
+                        for note in live_notes_at_step(controller, track, 2)
                     )
                 )
 
@@ -488,13 +504,13 @@ class GateParameterTests(unittest.TestCase):
                 self.assertEqual(controller.display_value, 50)
                 controller.handle(EncoderDelta(delta=1))
                 self.assertEqual(controller.display_value, 75)
-                self.assertEqual(notes_at_step(track, 2)[0].duration, 0.1875)
+                self.assertEqual(live_notes_at_step(controller, track, 2)[0].duration, 0.1875)
                 controller.handle(EncoderDelta(delta=1))
                 self.assertEqual(controller.display_value, 1)
                 self.assertTrue(
                     all(
                         note.duration == 0.25
-                        for note in notes_at_step(track, 2)
+                        for note in live_notes_at_step(controller, track, 2)
                     )
                 )
 
@@ -532,32 +548,32 @@ class GateParameterTests(unittest.TestCase):
 
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(notes_at_step(track, 0)[0].duration, 0.1875)
+        self.assertEqual(live_notes_at_step(controller, track, 0)[0].duration, 0.1875)
         self.assertEqual(controller.display_value, 75)
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(notes_at_step(track, 0)[0].duration, 0.25)
+        self.assertEqual(live_notes_at_step(controller, track, 0)[0].duration, 0.25)
         self.assertEqual(controller.display_value, 1)
         controller.handle(PadRelease(index=0))
 
         controller.handle(PadPress(index=1))
         controller.handle(EncoderDelta(delta=-1))
-        self.assertEqual(notes_at_step(track, 1)[0].duration, 0.0625)
+        self.assertEqual(live_notes_at_step(controller, track, 1)[0].duration, 0.0625)
         self.assertEqual(controller.display_value, 25)
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(notes_at_step(track, 1)[0].duration, 0.125)
+        self.assertEqual(live_notes_at_step(controller, track, 1)[0].duration, 0.125)
         self.assertEqual(controller.display_value, 50)
         controller.handle(PadRelease(index=1))
 
         controller.handle(PadPress(index=2))
         controller.handle(EncoderDelta(delta=-1))
-        self.assertEqual(notes_at_step(track, 2)[0].duration, 0.125)
+        self.assertEqual(live_notes_at_step(controller, track, 2)[0].duration, 0.125)
         self.assertEqual(controller.display_value, 50)
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(notes_at_step(track, 2)[0].duration, 0.1875)
+        self.assertEqual(live_notes_at_step(controller, track, 2)[0].duration, 0.1875)
         self.assertEqual(controller.display_value, 75)
         controller.handle(PadRelease(index=2))
 
-class GateOverlapProtectionTests(unittest.TestCase):
+class DeferredHeldEditTests(unittest.TestCase):
     def _setup_repeated_notes(self):
         song, track = melodic_song(root_note=0)
         seed_notes(
@@ -578,81 +594,124 @@ class GateOverlapProtectionTests(unittest.TestCase):
         )
         enter_steps(controller)
         press_size(controller, MELODIC_ARMED_PRESSES["gate"])
-        return controller, surface, track
+        return song, track, controller, surface, logs, backend
 
-    def test_gate_growth_clamped_by_next_same_pitch_note_without_deleting_steps(self):
-        controller, surface, track = self._setup_repeated_notes()
-        controller.handle(PadPress(index=1))  # step 2, start 0.25
+    def test_deferred_gate_sweep_does_not_mutate_clip_until_release(self):
+        song, track, controller, surface, logs, backend = (
+            self._setup_repeated_notes()
+        )
+        calls = []
+        original_update = backend.update_clip_notes
 
+        def spy(updates, tolerance):
+            calls.append(list(updates))
+            return original_update(updates, tolerance)
+
+        backend.update_clip_notes = spy
+        before = [
+            (n.pitch, round(n.start_time, 6), round(n.duration, 6))
+            for n in clip_notes(track)
+        ]
+        controller.handle(PadPress(index=1))  # step 2 at 0.25
+
+        # Turn from 1 step through 2..16 and then Slide 127.
+        expected_displays = list(range(2, 17)) + [127]
+        for expected in expected_displays:
+            controller.handle(EncoderDelta(delta=1))
+            self.assertEqual(controller.display_value, expected)
+            self.assertEqual(calls, [])
+            self.assertEqual(
+                [
+                    (n.pitch, round(n.start_time, 6), round(n.duration, 6))
+                    for n in clip_notes(track)
+                ],
+                before,
+            )
+
+        controller.handle(PadRelease(index=1))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls[0]), 1)
+        updated = {
+            (n.pitch, round(n.start_time, 6)): round(n.duration, 6)
+            for n in clip_notes(track)
+        }
+        self.assertEqual(updated[(60, 0.25)], 0.375)
+        self.assertEqual(updated[(60, 0.0)], 0.25)
+        self.assertEqual(updated[(60, 0.5)], 0.25)
+        self.assertEqual(updated[(60, 0.75)], 0.25)
+        self.assertEqual(controller.display_value, 127)
+        self.assertIn("Gate Slide", surface.status_messages[-1])
+
+    def test_deferred_gate_sweep_and_release_commit_is_one_undo_group(self):
+        song, track, controller, surface, logs, backend = (
+            self._setup_repeated_notes()
+        )
+        before = list(clip_notes(track))
+        song.clear_undo_log()
+        controller.handle(PadPress(index=1))
+        for _ in range(2):
+            controller.handle(EncoderDelta(delta=1))
+        controller.handle(PadRelease(index=1))
+
+        self.assertEqual(song.begin_undo_step_calls, 1)
+        self.assertEqual(song.end_undo_step_calls, 1)
+        self.assertEqual(len(song.undo_groups), 1)
+        self.assertEqual(
+            [kind for kind, _payload in song.undo_groups[0].mutations],
+            ["update_notes"],
+        )
+        self.assertEqual(
+            notes_at_step(track, 1)[0].duration, 0.75
+        )
+        song.push_undo(
+            lambda: setattr(
+                track.clip_slots[0].clip, "notes", list(before)
+            )
+        )
+        controller.handle(ButtonPress(name="REVERSE"))
+        controller.handle(ButtonRelease(name="REVERSE"))
+        self.assertEqual(
+            [n.duration for n in clip_notes(track)], [0.25] * 4
+        )
+
+    def test_deferred_empty_step_creation_waits_until_release(self):
+        song, track = drum_song()
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        slot = track.clip_slots[0]
+        controller.handle(PadPress(index=0))
+        self.assertFalse(slot.has_clip)
+        self.assertEqual(
+            [(n.pitch, n.duration, n.velocity) for n in controller.held_step_notes],
+            [(36, 0.25, 100)],
+        )
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(
-            [n.duration for n in clip_notes(track)], [0.25] * 4
+            [(n.pitch, n.velocity) for n in controller.held_step_notes],
+            [(36, 101)],
         )
+        self.assertFalse(slot.has_clip)
+        controller.handle(PadRelease(index=0))
+        self.assertTrue(slot.has_clip)
         self.assertEqual(
-            [(n.pitch, n.start_time) for n in clip_notes(track)],
-            [(60, 0.0), (60, 0.25), (60, 0.5), (60, 0.75)],
-        )
-        self.assertEqual(controller.display_value, 1)
-        self.assertIn(
-            "limited by next same-pitch note",
-            surface.status_messages[-1],
+            [(n.pitch, n.duration, n.velocity) for n in slot.clip.notes],
+            [(36, 0.25, 101)],
         )
 
-        controller.handle(EncoderDelta(delta=10))
-        self.assertEqual(len(clip_notes(track)), 4)
-        self.assertEqual(
-            [n.duration for n in clip_notes(track)], [0.25] * 4
-        )
-        self.assertEqual(controller.display_value, 1)
-
-        # S2 (2-step preset) is clamped; S4 (Slide) is blocked.
-        controller.handle(ButtonPress(name="S2"))
-        controller.handle(ButtonRelease(name="S2"))
-        self.assertEqual(len(clip_notes(track)), 4)
-        self.assertEqual(
-            [n.duration for n in clip_notes(track)], [0.25] * 4
-        )
-        self.assertIn(
-            "limited by next same-pitch note",
-            surface.status_messages[-1],
-        )
-
-        controller.handle(ButtonPress(name="S4"))
-        controller.handle(ButtonRelease(name="S4"))
-        self.assertEqual(len(clip_notes(track)), 4)
-        self.assertEqual(
-            [n.duration for n in clip_notes(track)], [0.25] * 4
-        )
-        self.assertIn(
-            "Gate Slide blocked by next same-pitch note",
-            surface.status_messages[-1],
-        )
-        controller.handle(PadRelease(index=1))
-        self.assertEqual(len(clip_notes(track)), 4)
-
-    def test_gate_slide_allowed_when_next_same_pitch_note_is_farther(self):
+    def test_deferred_release_update_failure_keeps_original_notes(self):
         song, track = melodic_song(root_note=0)
         seed_notes(
             track,
             [
                 {
                     "pitch": 60,
-                    "start_time": 0.25,
+                    "start_time": 0.0,
                     "duration": 0.25,
                     "velocity": 100,
-                },
-                {
-                    "pitch": 62,
-                    "start_time": 0.5,
-                    "duration": 0.25,
-                    "velocity": 100,
-                },
-                {
-                    "pitch": 60,
-                    "start_time": 0.75,
-                    "duration": 0.25,
-                    "velocity": 100,
-                },
+                }
             ],
         )
         bridge = FakeNoteBridge()
@@ -660,36 +719,20 @@ class GateOverlapProtectionTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         enter_steps(controller)
-        press_size(controller, MELODIC_ARMED_PRESSES["gate"])
-        controller.handle(PadPress(index=1))  # step 2 at 0.25, next same pitch 0.75
-
-        # Slide duration 0.375 fits before step 4's same pitch at 0.75.
-        controller.handle(ButtonPress(name="S4"))
-        controller.handle(ButtonRelease(name="S4"))
-        self.assertEqual(
-            notes_at_step(track, 1)[0].duration, 0.375
-        )
-        self.assertEqual(controller.display_value, 127)
-        self.assertEqual(
-            [(n.pitch, round(n.start_time, 6)) for n in clip_notes(track)],
-            [(60, 0.25), (62, 0.5), (60, 0.75)],
-        )
-
-        # Two-step gate (0.5) also fits. Turning further skips the blocked
-        # 3..16-step values and lands on Slide because 0.375 still fits.
-        controller.handle(ButtonPress(name="S2"))
-        controller.handle(ButtonRelease(name="S2"))
-        self.assertEqual(notes_at_step(track, 1)[0].duration, 0.5)
+        press_size(controller, MELODIC_ARMED_PRESSES["velocity"])
+        controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(notes_at_step(track, 1)[0].duration, 0.375)
-        self.assertEqual(controller.display_value, 127)
-        self.assertIn("Gate Slide", surface.status_messages[-1])
-        self.assertEqual(
-            [(n.pitch, round(n.start_time, 6)) for n in clip_notes(track)],
-            [(60, 0.25), (62, 0.5), (60, 0.75)],
-        )
-        controller.handle(PadRelease(index=1))
-        self.assertEqual(len(clip_notes(track)), 3)
+        self.assertEqual(controller.held_step_notes[0].velocity, 101)
+        self.assertEqual(clip_notes(track)[0].velocity, 100)
+
+        def fail(updates, tolerance):
+            raise RuntimeError("update failed")
+
+        backend.update_clip_notes = fail
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(clip_notes(track)[0].velocity, 100)
+        self.assertIn(STEP_EDIT_FAILED_MESSAGE, logs)
+        self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
 
 
 class PitchParameterTests(unittest.TestCase):
@@ -716,31 +759,31 @@ class PitchParameterTests(unittest.TestCase):
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(
-            [n.pitch for n in notes_at_step(track, 0)], [62]
+            [n.pitch for n in live_notes_at_step(controller, track, 0)], [62]
         )
         self.assertEqual(controller.display_value, 2)
         self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
 
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(
-            [n.pitch for n in notes_at_step(track, 0)], [64]
+            [n.pitch for n in live_notes_at_step(controller, track, 0)], [64]
         )
         self.assertEqual(controller.display_value, 3)
 
         controller.handle(EncoderDelta(delta=-2))
         self.assertEqual(
-            [n.pitch for n in notes_at_step(track, 0)], [60]
+            [n.pitch for n in live_notes_at_step(controller, track, 0)], [60]
         )
         self.assertEqual(controller.display_value, 1)
 
         controller.handle(EncoderDelta(delta=3))
         self.assertEqual(
-            [n.pitch for n in notes_at_step(track, 0)], [65]
+            [n.pitch for n in live_notes_at_step(controller, track, 0)], [65]
         )
         self.assertEqual(controller.display_value, 4)
         self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
 
-        other = notes_at_step(track, 1)
+        other = live_notes_at_step(controller, track, 1)
         self.assertEqual(
             [(n.pitch, n.start_time, n.duration, n.velocity) for n in other],
             [(60, 0.25, 0.25, 70)],
@@ -773,7 +816,7 @@ class PitchParameterTests(unittest.TestCase):
                 for delta, expected_pitch, expected_degree in steps:
                     controller.handle(EncoderDelta(delta=delta))
                     self.assertEqual(
-                        [n.pitch for n in notes_at_step(track, 0)],
+                        [n.pitch for n in live_notes_at_step(controller, track, 0)],
                         [expected_pitch],
                     )
                     self.assertEqual(controller.display_value, expected_degree)
@@ -818,7 +861,7 @@ class PitchParameterTests(unittest.TestCase):
                 controller.handle(PadPress(index=0))
                 controller.handle(EncoderDelta(delta=1))
 
-                stepped = notes_at_step(track, 0)
+                stepped = live_notes_at_step(controller, track, 0)
                 pitches = tuple(n.pitch for n in stepped)
                 self.assertEqual(pitches, expected)
                 self.assertEqual(list(pitches), sorted(set(pitches)))
@@ -826,7 +869,7 @@ class PitchParameterTests(unittest.TestCase):
                     self.assertIn((pitch - root_note) % 12, intervals)
                 self.assertEqual(controller.display_value, 2)
                 self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
-                other = notes_at_step(track, 1)
+                other = live_notes_at_step(controller, track, 1)
                 self.assertEqual(
                     [(n.pitch, n.velocity) for n in other], [(61, 60)]
                 )
@@ -847,7 +890,7 @@ class PitchParameterTests(unittest.TestCase):
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=1))
 
-        pitches = tuple(n.pitch for n in notes_at_step(track, 0))
+        pitches = tuple(n.pitch for n in live_notes_at_step(controller, track, 0))
         self.assertEqual(pitches, (65, 69, 72, 74))
         self.assertEqual(list(pitches), sorted(set(pitches)))
         self.assertEqual(controller.display_value, 2)
@@ -868,16 +911,16 @@ class PitchParameterTests(unittest.TestCase):
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=4))
 
-        self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [127])
+        self.assertEqual([n.pitch for n in live_notes_at_step(controller, track, 0)], [127])
         self.assertEqual(controller.display_value, 5)
         self.assertEqual((127 - 0) % 12, 7)
 
         controller.handle(EncoderDelta(delta=3))
-        self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [127])
+        self.assertEqual([n.pitch for n in live_notes_at_step(controller, track, 0)], [127])
         self.assertEqual(controller.display_value, 5)
 
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [127])
+        self.assertEqual([n.pitch for n in live_notes_at_step(controller, track, 0)], [127])
         self.assertEqual(controller.display_value, 5)
     def test_pitch_transposition_clamps_at_low_midi_boundary_staying_in_scale(self):
         song, track = melodic_song(root_note=0)
@@ -892,11 +935,11 @@ class PitchParameterTests(unittest.TestCase):
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=-14))
 
-        self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [0])
+        self.assertEqual([n.pitch for n in live_notes_at_step(controller, track, 0)], [0])
         self.assertEqual(controller.display_value, 1)
 
         controller.handle(EncoderDelta(delta=-1))
-        self.assertEqual([n.pitch for n in notes_at_step(track, 0)], [0])
+        self.assertEqual([n.pitch for n in live_notes_at_step(controller, track, 0)], [0])
         self.assertEqual(controller.display_value, 1)
 class NudgeParameterTests(unittest.TestCase):
     def test_nudge_offsets_start_across_modes_and_step_remains_on_after_release(self):
@@ -935,11 +978,11 @@ class NudgeParameterTests(unittest.TestCase):
 
                 controller.handle(PadPress(index=2))
                 self.assertTrue(
-                    all(note.start_time == 0.5 for note in notes_at_step(track, 2))
+                    all(note.start_time == 0.5 for note in live_notes_at_step(controller, track, 2))
                 )
                 controller.handle(EncoderDelta(delta=10))
 
-                stepped = notes_at_step(track, 2)
+                stepped = live_notes_at_step(controller, track, 2)
                 self.assertTrue(stepped)
                 for note in stepped:
                     self.assertAlmostEqual(note.start_time, 0.525)
@@ -980,26 +1023,26 @@ class NudgeParameterTests(unittest.TestCase):
         controller.handle(PadPress(index=1))
         controller.handle(EncoderDelta(delta=150))
         self.assertEqual(controller.display_value, 99)
-        self.assertAlmostEqual(notes_at_step(track, 1)[0].start_time, 0.4975)
+        self.assertAlmostEqual(live_notes_at_step(controller, track, 1)[0].start_time, 0.4975)
         self.assertEqual(
-            [(n.pitch, n.start_time, n.velocity) for n in notes_at_step(track, 0)],
+            [(n.pitch, n.start_time, n.velocity) for n in live_notes_at_step(controller, track, 0)],
             [(60, 0.0, 55)],
         )
 
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.display_value, 99)
-        self.assertAlmostEqual(notes_at_step(track, 1)[0].start_time, 0.4975)
+        self.assertAlmostEqual(live_notes_at_step(controller, track, 1)[0].start_time, 0.4975)
 
         controller.handle(EncoderDelta(delta=-200))
         self.assertEqual(controller.display_value, 0)
-        self.assertEqual(notes_at_step(track, 1)[0].start_time, 0.25)
+        self.assertEqual(live_notes_at_step(controller, track, 1)[0].start_time, 0.25)
 
         controller.handle(EncoderDelta(delta=-1))
         self.assertEqual(controller.display_value, 0)
-        self.assertEqual(notes_at_step(track, 1)[0].start_time, 0.25)
+        self.assertEqual(live_notes_at_step(controller, track, 1)[0].start_time, 0.25)
         self.assertEqual(surface.displays, [4, 99, 99, 0, 0])
         self.assertEqual(
-            [(n.pitch, n.start_time, n.velocity) for n in notes_at_step(track, 0)],
+            [(n.pitch, n.start_time, n.velocity) for n in live_notes_at_step(controller, track, 0)],
             [(60, 0.0, 55)],
         )
 
@@ -1057,7 +1100,7 @@ class StepEditingSafetyTests(unittest.TestCase):
 
                     controller.handle(EncoderDelta(delta=delta))
 
-                    updated = notes_at_step(track, 0)
+                    updated = live_notes_at_step(controller, track, 0)
                     if parameter == "pitch":
                         expected_pitches = (
                             (62,) if mode == "melodic_notes" else (62, 65, 69)
@@ -1157,7 +1200,7 @@ class StepEditingSafetyTests(unittest.TestCase):
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=5))
 
-        self.assertEqual(notes_at_step(track, 0)[0].velocity, 105)
+        self.assertEqual(live_notes_at_step(controller, track, 0)[0].velocity, 105)
         self.assertEqual(controller.display_value, 105)
         self.assertIn(MISSING_BRIDGE_MESSAGE, logs)
         self.assertIn(MISSING_BRIDGE_MESSAGE, surface.status_messages)
@@ -1169,21 +1212,37 @@ class StepEditingSafetyTests(unittest.TestCase):
 
     def test_held_step_update_failure_logs_and_keeps_notes(self):
         song, track = drum_song()
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 36,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 100,
+                }
+            ],
+        )
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
         )
         enter_steps(controller)
         controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(
+            [n.velocity for n in controller.held_step_notes], [101]
+        )
 
         def fail(updates, tolerance):
             raise RuntimeError("update failed")
 
         backend.update_clip_notes = fail
-        controller.handle(EncoderDelta(delta=1))
+        controller.handle(PadRelease(index=0))
 
-        self.assertEqual(notes_at_step(track, 0)[0].velocity, 100)
-        self.assertEqual(controller.display_value, 100)
+        self.assertEqual(
+            [n.velocity for n in notes_at_step(track, 0)], [100]
+        )
         self.assertIn(STEP_EDIT_FAILED_MESSAGE, logs)
         self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
 

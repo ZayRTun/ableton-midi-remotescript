@@ -427,23 +427,32 @@ class HeldStepPresetTests(unittest.TestCase):
     def test_velocity_presets_apply_to_all_notes_at_held_step(self):
         c, surface, clip, track, backend = self._setup()
         _arm_parameter(c, StepParameter.VELOCITY)
-        # Hold pad 0: toggles ON chord C-E-G at step 1.
+        # Hold pad 0: chord C-E-G is drafted in memory until release.
         c.handle(PadPress(index=0))
-        self.assertEqual([n.velocity for n in clip.notes], [100, 100, 100])
+        self.assertEqual(clip.notes, [])
+        self.assertEqual(
+            [n.velocity for n in c.held_step_notes], [100, 100, 100]
+        )
         for name, expected in (("S1", 32), ("S2", 64), ("S3", 96), ("S4", 127)):
             c.handle(ButtonPress(name=name))
-            self.assertEqual([n.velocity for n in clip.notes], [expected] * 3)
+            self.assertEqual(
+                [n.velocity for n in c.held_step_notes], [expected] * 3
+            )
             self.assertEqual(c.display_value, expected)
             self.assertIn("Velocity %d" % expected, surface.status_messages[-1])
             c.handle(ButtonRelease(name=name))
         self.assertEqual(c.step_page, 1)
         c.handle(PadRelease(index=0))
+        self.assertEqual([n.velocity for n in clip.notes], [127] * 3)
 
-        # Step already ON: holding it keeps notes; S2 edits in place.
+        # Step already ON: holding it keeps notes; S2 edits draft.
         c.handle(PadPress(index=0))
         self.assertEqual([n.velocity for n in clip.notes], [127] * 3)
         c.handle(ButtonPress(name="S2"))
-        self.assertEqual([n.velocity for n in clip.notes], [64] * 3)
+        self.assertEqual(
+            [n.velocity for n in c.held_step_notes], [64] * 3
+        )
+        self.assertEqual([n.velocity for n in clip.notes], [127] * 3)
         c.handle(ButtonRelease(name="S2"))
         c.handle(PadRelease(index=0))
         self.assertEqual([n.velocity for n in clip.notes], [64] * 3)
@@ -456,11 +465,16 @@ class HeldStepPresetTests(unittest.TestCase):
         # In Chords, slide is unavailable; S4 falls back to the 16-step gate.
         for name, expected in (("S1", 1), ("S2", 2), ("S3", 4), ("S4", 16)):
             c.handle(ButtonPress(name=name))
-            self.assertEqual([n.duration for n in clip.notes], [expected * 0.25] * 3)
+            self.assertEqual(
+                [n.duration for n in c.held_step_notes],
+                [expected * 0.25] * 3,
+            )
+            self.assertEqual(clip.notes, [])
             self.assertEqual(c.display_value, expected)
             self.assertIn("Gate %d steps" % expected, surface.status_messages[-1])
             c.handle(ButtonRelease(name=name))
         c.handle(PadRelease(index=0))
+        self.assertEqual([n.duration for n in clip.notes], [4.0] * 3)
 
     def test_gate_slide_in_melodic_notes_and_encoder_entry(self):
         c, surface, clip, track, backend = self._setup(chords=False)
@@ -469,12 +483,14 @@ class HeldStepPresetTests(unittest.TestCase):
         c.handle(PadPress(index=0))
         for name, expected in (("S1", 1), ("S2", 2), ("S3", 4)):
             c.handle(ButtonPress(name=name))
-            self.assertAlmostEqual(clip.notes[0].duration, expected * 0.25)
+            self.assertAlmostEqual(
+                c.held_step_notes[0].duration, expected * 0.25
+            )
             self.assertEqual(c.display_value, expected)
             c.handle(ButtonRelease(name=name))
 
         c.handle(ButtonPress(name="S4"))
-        self.assertAlmostEqual(clip.notes[0].duration, 0.375)
+        self.assertAlmostEqual(c.held_step_notes[0].duration, 0.375)
         self.assertEqual(c.display_value, 127)
         self.assertIn("Gate Slide", surface.status_messages[-1])
         c.handle(ButtonRelease(name="S4"))
@@ -482,12 +498,13 @@ class HeldStepPresetTests(unittest.TestCase):
         # One encoder step down from Slide lands on 16 steps; one up from 16
         # returns to Slide.
         c.handle(EncoderDelta(delta=-1))
-        self.assertAlmostEqual(clip.notes[0].duration, 4.0)
+        self.assertAlmostEqual(c.held_step_notes[0].duration, 4.0)
         self.assertEqual(c.display_value, 16)
         c.handle(EncoderDelta(delta=1))
-        self.assertAlmostEqual(clip.notes[0].duration, 0.375)
+        self.assertAlmostEqual(c.held_step_notes[0].duration, 0.375)
         self.assertEqual(c.display_value, 127)
         self.assertIn("Gate Slide", surface.status_messages[-1])
+        self.assertEqual(clip.notes, [])
         c.handle(PadRelease(index=0))
         self.assertAlmostEqual(clip.notes[0].duration, 0.375)
 
@@ -496,17 +513,20 @@ class HeldStepPresetTests(unittest.TestCase):
         _arm_parameter(c, StepParameter.PITCH)
         self.assertEqual(c.armed_step_parameter, StepParameter.PITCH)
         c.handle(PadPress(index=0))
-        original = sorted(n.pitch for n in clip.notes)
+        original = sorted(n.pitch for n in c.held_step_notes)
         self.assertEqual(original, [60, 64, 67])
+        self.assertEqual(clip.notes, [])
         c.handle(ButtonPress(name="S3"))  # +1 octave
-        self.assertEqual(sorted(n.pitch for n in clip.notes), [72, 76, 79])
+        self.assertEqual(
+            sorted(n.pitch for n in c.held_step_notes), [72, 76, 79]
+        )
         self.assertIn("Pitch degree 1", surface.status_messages[-1])
         c.handle(ButtonRelease(name="S3"))
         c.handle(ButtonPress(name="S2"))  # -1 octave from current -> back
-        self.assertEqual(sorted(n.pitch for n in clip.notes), original)
+        self.assertEqual(sorted(n.pitch for n in c.held_step_notes), original)
         c.handle(ButtonRelease(name="S2"))
-        c.handle(ButtonRelease(index=None)) if False else None
         c.handle(PadRelease(index=0))
+        self.assertEqual(sorted(n.pitch for n in clip.notes), original)
 
     def test_nudge_presets_respect_size_nudge(self):
         c, surface, clip, track, backend = self._setup()
@@ -515,12 +535,14 @@ class HeldStepPresetTests(unittest.TestCase):
         c.handle(PadPress(index=0))
         for name, expected in (("S1", 0), ("S2", 33), ("S3", 66), ("S4", 99)):
             c.handle(ButtonPress(name=name))
-            offset = clip.notes[0].start_time
+            offset = c.held_step_notes[0].start_time
             self.assertAlmostEqual(offset, 0.25 * expected / 100.0)
             self.assertEqual(c.display_value, expected)
             self.assertIn("Nudge %d%%" % expected, surface.status_messages[-1])
             c.handle(ButtonRelease(name=name))
+        self.assertEqual(clip.notes, [])
         c.handle(PadRelease(index=0))
+        self.assertAlmostEqual(clip.notes[0].start_time, 0.25 * 0.99)
 
     def test_held_step_encoder_fine_tunes_after_preset(self):
         c, surface, clip, track, backend = self._setup()
@@ -528,11 +550,13 @@ class HeldStepPresetTests(unittest.TestCase):
         c.handle(PadPress(index=0))
         c.handle(ButtonPress(name="S1"))
         c.handle(ButtonRelease(name="S1"))
-        self.assertEqual([n.velocity for n in clip.notes], [32] * 3)
+        self.assertEqual([n.velocity for n in c.held_step_notes], [32] * 3)
         c.handle(EncoderDelta(delta=1))
-        self.assertEqual([n.velocity for n in clip.notes], [33] * 3)
+        self.assertEqual([n.velocity for n in c.held_step_notes], [33] * 3)
         self.assertEqual(c.display_value, 33)
+        self.assertEqual(clip.notes, [])
         c.handle(PadRelease(index=0))
+        self.assertEqual([n.velocity for n in clip.notes], [33] * 3)
 
 
 class StepEventRedesignTests(unittest.TestCase):
@@ -560,7 +584,7 @@ class StepEventRedesignTests(unittest.TestCase):
         c, surface, clip, track, song = self._setup_with_three_notes()
         self.assertEqual(c.armed_step_parameter, StepParameter.PITCH)
 
-        # Hold step 3 (C), repitch it to D in place, then release.
+        # Hold step 3 (C), repitch draft to D, then release to commit.
         c.handle(PadPress(index=2))
         self.assertEqual(
             [(n.pitch, n.start_time) for n in clip.notes],
@@ -568,9 +592,14 @@ class StepEventRedesignTests(unittest.TestCase):
         )
         c.handle(EncoderDelta(delta=1))
         self.assertEqual(
-            [(n.pitch, n.start_time) for n in clip.notes],
-            [(60, 0.0), (60, 0.25), (62, 0.5)],
+            [(n.pitch, n.start_time) for n in c.held_step_notes],
+            [(62, 0.5)],
         )
+        self.assertEqual(
+            [(n.pitch, n.start_time) for n in clip.notes],
+            [(60, 0.0), (60, 0.25), (60, 0.5)],
+        )
+        self.assertEqual(c.active_selection.notes, (60,))
         c.handle(PadRelease(index=2))
 
         self.assertEqual(
@@ -700,15 +729,17 @@ class StepEventRobustnessTests(unittest.TestCase):
 
         c.handle(PadPress(index=0))
         c.handle(EncoderDelta(delta=1))
-        self.assertEqual([n.velocity for n in clip.notes], [101])
+        self.assertEqual([n.velocity for n in c.held_step_notes], [101])
+        self.assertEqual([n.velocity for n in clip.notes], [100])
         self.assertEqual(c.pad_colour(0), PadColour.CYAN)
+        self.assertEqual(song.undo_groups, [])
+        c.handle(PadRelease(index=0))
+        self.assertEqual([n.velocity for n in clip.notes], [101])
+        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
         self.assertEqual(
             [kind for kind, _payload in song.undo_groups[0].mutations],
             ["update_notes"],
         )
-        c.handle(PadRelease(index=0))
-        self.assertEqual([n.velocity for n in clip.notes], [101])
-        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
 
         c.handle(ButtonPress(name="REVERSE"))
         c.handle(ButtonRelease(name="REVERSE"))
@@ -732,13 +763,12 @@ class StepEventRobustnessTests(unittest.TestCase):
         clip.apply_note_modifications = fail_apply
         c.handle(PadPress(index=0))
         c.handle(EncoderDelta(delta=1))
-        self.assertEqual([n.velocity for n in clip.notes], [101])
-        self.assertEqual(len(clip.notes), 1)
-        # Target must be rebound to the newly created fallback note id.
         c.handle(EncoderDelta(delta=1))
-        self.assertEqual([n.velocity for n in clip.notes], [102])
+        self.assertEqual([n.velocity for n in c.held_step_notes], [102])
+        self.assertEqual([n.velocity for n in clip.notes], [100])
         c.handle(PadRelease(index=0))
         self.assertEqual([n.velocity for n in clip.notes], [102])
+        self.assertEqual(len(clip.notes), 1)
 
     def test_failed_occupied_edit_keeps_event_and_does_not_clear_on_release(self):
         note = {
@@ -756,13 +786,16 @@ class StepEventRobustnessTests(unittest.TestCase):
 
         backend.update_clip_notes = fail
         c.handle(EncoderDelta(delta=1))
+        self.assertEqual([n.velocity for n in c.held_step_notes], [101])
         self.assertEqual([n.velocity for n in clip.notes], [100])
         self.assertEqual([n.pitch for n in clip.notes], [60])
-        self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
+        self.assertNotIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
 
         c.handle(PadRelease(index=0))
         self.assertEqual([n.pitch for n in clip.notes], [60])
+        self.assertEqual([n.velocity for n in clip.notes], [100])
         self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
 
     def test_external_change_while_held_fails_safely_without_clearing(self):
         note = {
@@ -777,11 +810,19 @@ class StepEventRobustnessTests(unittest.TestCase):
         clip.notes[0].pitch = 65
 
         c.handle(EncoderDelta(delta=1))
-        self.assertEqual([(n.pitch, n.velocity) for n in clip.notes], [(65, 100)])
-        self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in c.held_step_notes], [(60, 101)]
+        )
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in clip.notes], [(65, 100)]
+        )
+        self.assertNotIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
 
         c.handle(PadRelease(index=0))
-        self.assertEqual([(n.pitch, n.velocity) for n in clip.notes], [(65, 100)])
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in clip.notes], [(65, 100)]
+        )
+        self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
 
     def test_context_change_while_holding_occupied_step_keeps_notes(self):
         note = {
@@ -858,8 +899,12 @@ class StepEventRobustnessTests(unittest.TestCase):
         c.handle(PadPress(index=0))
         c.handle(EncoderDelta(delta=1))
         self.assertEqual(
+            [(n.pitch, n.velocity) for n in c.held_step_notes],
+            [(36, 101)],
+        )
+        self.assertEqual(
             [(n.pitch, n.velocity) for n in clip.notes],
-            [(36, 101), (38, 90)],
+            [(36, 100), (38, 90)],
         )
         c.handle(PadRelease(index=0))
         self.assertEqual(
@@ -915,11 +960,15 @@ class StepEventRobustnessTests(unittest.TestCase):
         c.handle(PadPress(index=0))
         c.handle(EncoderDelta(delta=1))
         self.assertEqual(
-            [n.pitch for n in clip.notes], [64, 67, 71]
+            [n.pitch for n in c.held_step_notes], [64, 67, 71]
         )
+        self.assertEqual(len(clip.notes), 3)
+        self.assertEqual([n.pitch for n in clip.notes], [62, 65, 69])
         self.assertEqual(c.display_value, 3)
-        self.assertEqual(c.active_selection.notes, (64, 67, 71))
+        self.assertEqual(c.active_selection.notes, (60, 64, 67))
         c.handle(PadRelease(index=0))
+        self.assertEqual([n.pitch for n in clip.notes], [64, 67, 71])
+        self.assertEqual(c.active_selection.notes, (64, 67, 71))
         self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
 
 

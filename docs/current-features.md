@@ -127,17 +127,30 @@ document wins.
 - **Press an empty step / an absent active drum hit:** adds the current active
   selection at the step start with defaults (velocity 100, gate 1 step, nudge
   0) and captures that new event for editing while held.
-- **Press an occupied step:** does not delete immediately. Captures the event
-  (all event notes for Melodic/Chords; active drum hit for Drum).
-  - While held, encoder changes and S1-S4 presets update the event in place.
+- **Press an occupied step:** does not delete or modify the Live clip. It
+  captures the event (all event notes for Melodic/Chords; active drum hit for
+  Drum) as an in-memory original/draft.
+  - While held, encoder changes and S1-S4 presets update only the draft; the
+    Live clip remains untouched until release.
   - Releasing without any edit/control interaction clears the event (or just
     the active drum hit), with one undo action and status
     `F1: Step N cleared — REVERSE to restore`.
+  - Releasing after edits commits the final draft to the clip in one
+    `update_clip_notes` call and one undo group. Intermediate encoder values
+    are never written to Live.
   - Any encoder, preset, `SIZE`, or other button interaction while held marks
-    the session as interacted; releasing then keeps the event.
-  - A failed update, external note change, or context change keeps the notes
-    and reports `F1Main: failed to edit the selected clip` rather than deleting.
+    the session as interacted; releasing then keeps/commits the event.
+  - A failed release-time update, external note change, missing clip identity,
+    or context change keeps the original clip notes intact and reports
+    `F1Main: failed to edit the selected clip` (context/mode changes simply
+    discard the draft). Pitch-follow active selection changes only after a
+    successful commit.
   - A second pad press while one step is held is ignored until release.
+  - Empty steps and absent active drum hits are also drafted in memory: the
+    clip is created (if needed) and final notes are added only on release, so
+    the whole press-edit-release gesture is one undo action.
+  - Track/clip changes during a hold discard the uncommitted draft; the clip
+    is unchanged.
 - Pad colours in Steps:
   - Held: bright cyan.
   - Active-loop playhead: yellow bright.
@@ -196,22 +209,18 @@ Held-step encoder and presets:
 - S1-S4 Gate presets remain 1 step, 2 steps, 4 steps, Slide/16 steps.
 - Existing notes are read back to the nearest gate code: below 0.375 step ->
   25%; below 0.625 -> 50%; below 0.875 -> 75%; otherwise rounded whole steps.
-- **Same-pitch overlap protection:** Live deletes/trims a later note with the
-  same pitch when a note edit extends a held note into that later note's
-  start. For any Gate edit, F1 therefore computes the nearest later
-  same-pitch note start (across all pitches in a chord event) and caps the
-  held event's gate duration before it.
-  - Encoder steps that would exceed the cap are skipped/clamped; if Slide
-    (1.5 steps, 0.375 beat) fits before the next same-pitch note, continued
-    clockwise turns can still reach Slide.
-  - S1-S4 presets are clamped to the largest fitting gate; Slide is blocked
-    when its 1.5-step duration does not fit.
-  - Status appends `— limited by next same-pitch note`, or shows
-    `Gate Slide blocked by next same-pitch note`.
-  - Later notes are never deleted by a Gate edit. To create a Slide into the
-    next step, that next step must not contain a shared pitch within the
-    1.5-step slide overlap window (use a different pitch/chord for melodic
-    slides; repeated identical notes cannot overlap in a MIDI clip).
+- **Same-pitch overlap behaviour:** Live removes/trims a later note with the
+  same pitch when a committed note extends into that later note's start. F1
+  does not cap Gate values to prevent this.
+  - While the pad is held, Gate sweeps are drafts; no Live write occurs, so
+    later steps are never deleted progressively while turning toward Slide.
+  - On release, the final draft is committed once. If the final Gate/Slide
+    duration overlaps a later same-pitch note, Live removes the conflicting
+    note as part of the commit (user-selected policy). The undo action for
+    that held gesture restores the clip.
+  - Step 1 before the held note remains; repeated identical notes after a
+    long/slide gate can be removed by Live only at final commit. For an
+    audible Slide, use a different pitch in the next step.
 
 ### Page copy
 
@@ -303,7 +312,7 @@ Held-step encoder and presets:
 ## 7. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (452 tests).
+  (456 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

@@ -9,10 +9,12 @@ macOS.
 - **F1Main**: 64-step (4 x 16) Steps sequencer with loop-length control,
   auto-follow, 64-step playback, active page persistence, and page-copy tiling
   for extended loops.
-- **Step event editing**: hold a step to edit its event in place with
-  Velocity/Gate/Pitch/Nudge via encoder and S1-S4 presets; release without
-  interaction clears it with undo support. Melodic/Chords use one event per
-  step; Drum keeps layered hits and edits the active voice.
+- **Step event editing**: hold a step to edit an in-memory draft with
+  Velocity/Gate/Pitch/Nudge via encoder and S1-S4 presets; the Live clip is
+  untouched until release, then the whole gesture commits once as one undo
+  action (or clears on tap-release with no interaction). Melodic/Chords use
+  one event per step; Drum keeps layered hits and edits the active voice.
+  Empty steps are drafted until release as well.
 - **Gate sub-steps**: Gate encoder spans 25%, 50%, 75% of a 1/16 step, whole
   steps 1-16, and TB-303-style Slide in Melodic Notes. Display codes 25/50/75
   identify sub-steps.

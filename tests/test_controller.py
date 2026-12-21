@@ -67,12 +67,12 @@ class StepsModeTests(unittest.TestCase):
 
         controller.handle(PadPress(index=0))
 
-        self.assertTrue(slot.has_clip)
-        self.assertEqual(slot.clip.length, 4.0)
+        # New steps are drafted in memory until release.
+        self.assertFalse(slot.has_clip)
         self.assertEqual(
             [
                 (n.pitch, n.start_time, n.duration, n.velocity)
-                for n in slot.clip.notes
+                for n in controller.held_step_notes
             ],
             [(36, 0.0, 0.25, 100)],
         )
@@ -82,8 +82,17 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
         self.assertEqual(surface.pad_colours[flip_pad_rows(0)], PadColour.CYAN)
 
-        # Releasing a steps pad clears the held state without a Note Off.
+        # Releasing commits the new step without a Note Off.
         controller.handle(PadRelease(index=0))
+        self.assertTrue(slot.has_clip)
+        self.assertEqual(slot.clip.length, 4.0)
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in slot.clip.notes
+            ],
+            [(36, 0.0, 0.25, 100)],
+        )
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
         self.assertEqual(surface.pad_colours[flip_pad_rows(0)], PadColour.BRIGHT_GREEN)
         self.assertEqual(bridge.events, [])
@@ -125,22 +134,37 @@ class StepsModeTests(unittest.TestCase):
         self.assertEqual(
             [
                 (n.pitch, n.start_time, n.duration, n.velocity)
-                for n in track.clip_slots[0].clip.notes
+                for n in controller.held_step_notes
             ],
             [(36, 3.75, 0.25, 100)],
         )
         controller.handle(PadRelease(index=15))
+        clip = track.clip_slots[0].clip
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in clip.notes
+            ],
+            [(36, 3.75, 0.25, 100)],
+        )
         self.assertEqual(controller.pad_colour(15), PadColour.BRIGHT_GREEN)
 
         controller.handle(PadPress(index=4))
         self.assertEqual(
             [
                 (n.pitch, n.start_time, n.duration, n.velocity)
-                for n in track.clip_slots[0].clip.notes
+                for n in controller.held_step_notes
+            ],
+            [(36, 1.0, 0.25, 100)],
+        )
+        controller.handle(PadRelease(index=4))
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in clip.notes
             ],
             [(36, 1.0, 0.25, 100), (36, 3.75, 0.25, 100)],
         )
-        controller.handle(PadRelease(index=4))
         self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
         self.assertEqual(bridge.events, [])
 
@@ -1386,6 +1410,18 @@ class MelodicPickerTests(unittest.TestCase):
         controller.handle(PadPress(index=1))  # step 2 at beat 0.25
 
         slot = track.clip_slots[0]
+        self.assertFalse(slot.has_clip)
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in controller.held_step_notes
+            ],
+            [(64, 0.25, 0.25, 100)],
+        )
+        self.assertEqual(bridge.events, [])
+        self.assertEqual(controller.pad_colour(1), PadColour.CYAN)
+
+        controller.handle(PadRelease(index=1))
         self.assertTrue(slot.has_clip)
         self.assertEqual(slot.clip.length, 4.0)
         self.assertEqual(
@@ -1395,10 +1431,6 @@ class MelodicPickerTests(unittest.TestCase):
             ],
             [(64, 0.25, 0.25, 100)],
         )
-        self.assertEqual(bridge.events, [])
-        self.assertEqual(controller.pad_colour(1), PadColour.CYAN)
-
-        controller.handle(PadRelease(index=1))
         self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
         self.assertEqual(bridge.events, [])
 
@@ -1846,6 +1878,23 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(PadPress(index=1))  # step 2 at beat 0.25
 
         slot = track.clip_slots[0]
+        self.assertFalse(slot.has_clip)
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in controller.held_step_notes
+            ],
+            [
+                (60, 0.25, 0.25, 100),
+                (64, 0.25, 0.25, 100),
+                (67, 0.25, 0.25, 100),
+            ],
+        )
+        self.assertEqual(bridge.events, [])
+        self.assertEqual(controller.pad_colour(1), PadColour.CYAN)
+        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+
+        controller.handle(PadRelease(index=1))
         self.assertTrue(slot.has_clip)
         self.assertEqual(slot.clip.length, 4.0)
         self.assertEqual(
@@ -1859,11 +1908,6 @@ class ChordsPickerTests(unittest.TestCase):
                 (67, 0.25, 0.25, 100),
             ],
         )
-        self.assertEqual(bridge.events, [])
-        self.assertEqual(controller.pad_colour(1), PadColour.CYAN)
-        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
-
-        controller.handle(PadRelease(index=1))
         self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
         self.assertEqual(len(bridge.events), 0)
 
@@ -2135,12 +2179,19 @@ class EncoderNavigationTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.notes, (36,))
         self.assertEqual(controller.display_value, 101)
         self.assertEqual(controller.held_step_index, 0)
+        self.assertEqual(
+            [(n.pitch, n.velocity) for n in controller.held_step_notes],
+            [(36, 101)],
+        )
+        # Clip is untouched until release.
         restored = track.clip_slots[0].clip.notes
-        self.assertEqual([(n.pitch, n.velocity) for n in restored], [(36, 101)])
+        self.assertEqual([(n.pitch, n.velocity) for n in restored], [(36, 100)])
 
         controller.handle(PadRelease(index=0))
 
         self.assertIsNone(controller.held_step_index)
+        restored = track.clip_slots[0].clip.notes
+        self.assertEqual([(n.pitch, n.velocity) for n in restored], [(36, 101)])
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.notes, (38,))
@@ -2192,14 +2243,21 @@ class EncoderNavigationTests(unittest.TestCase):
                 )
                 self.assertEqual(controller.active_selection.pad_index, 0)
                 self.assertEqual(controller.display_value, 101)
+                self.assertIsNone(track.clip_slots[0].clip)
+                self.assertTrue(
+                    all(
+                        note.velocity == 101
+                        for note in controller.held_step_notes
+                    )
+                )
+
+                controller.handle(PadRelease(index=1))
                 self.assertTrue(
                     all(
                         note.velocity == 101
                         for note in track.clip_slots[0].clip.notes
                     )
                 )
-
-                controller.handle(PadRelease(index=1))
                 controller.handle(EncoderDelta(delta=1))
                 self.assertEqual(controller.active_selection.pad_index, 1)
                 self.assertEqual(controller.display_value, 2)

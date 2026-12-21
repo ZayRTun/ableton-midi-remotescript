@@ -480,6 +480,23 @@ class ChordModifierPresenceAndStepsTests(unittest.TestCase):
         controller.handle(PadPress(index=0))
 
         slot = track.clip_slots[0]
+        self.assertFalse(slot.has_clip)
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration, n.velocity)
+                for n in controller.held_step_notes
+            ],
+            [
+                (64, 0.0, 0.25, 100),
+                (67, 0.0, 0.25, 100),
+                (71, 0.0, 0.25, 100),
+                (72, 0.0, 0.25, 100),
+            ],
+        )
+        self.assertEqual(bridge.events, [])
+        self.assertEqual(controller.held_step_index, 0)
+        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
+        controller.handle(PadRelease(index=0))
         self.assertTrue(slot.has_clip)
         self.assertEqual(slot.clip.length, 4.0)
         self.assertEqual(
@@ -494,10 +511,6 @@ class ChordModifierPresenceAndStepsTests(unittest.TestCase):
                 (72, 0.0, 0.25, 100),
             ],
         )
-        self.assertEqual(bridge.events, [])
-        self.assertEqual(controller.held_step_index, 0)
-        self.assertEqual(controller.pad_colour(0), PadColour.CYAN)
-        controller.handle(PadRelease(index=0))
         self.assertEqual(controller.held_step_index, None)
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
 

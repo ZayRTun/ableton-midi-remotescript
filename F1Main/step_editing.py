@@ -44,7 +44,6 @@ GATE_SLIDE_VALUE = 127
 GATE_SLIDE_STEPS = 1.5
 GATE_SLIDE_DURATION = STEP_BEATS * GATE_SLIDE_STEPS
 GATE_SLIDE_TOLERANCE = 1e-3
-GATE_OVERLAP_TOLERANCE = 1e-6
 NUDGE_MIN = 0
 NUDGE_MAX = 99
 NUDGE_DEFAULT = 0
@@ -157,59 +156,19 @@ def gate_duration(steps: int) -> float:
     return clamp_gate_steps(value) * STEP_BEATS
 
 
-def allowed_gate_values(
-    max_duration: float | None = None,
-    allow_slide: bool = False,
-):
-    """Return allowed gate codes in ascending duration order.
-
-    ``max_duration`` prevents extending a note into the start of a later
-    same-pitch note (Live removes overlapping same-pitch notes).
-    """
-    if max_duration is None:
-        values = list(GATE_VALUE_ORDER)
-        if allow_slide:
-            values.append(GATE_SLIDE_VALUE)
-        return tuple(values)
-    limit = float(max_duration) + GATE_OVERLAP_TOLERANCE
-    values = [
-        value
-        for value in GATE_VALUE_ORDER
-        if gate_duration(value) <= limit
-    ]
-    if allow_slide and GATE_SLIDE_DURATION <= limit:
+def next_gate_value(current: int, delta: int, allow_slide: bool = False) -> int:
+    values = list(GATE_VALUE_ORDER)
+    if allow_slide:
         values.append(GATE_SLIDE_VALUE)
-    return tuple(values)
-
-
-def next_gate_value(
-    current: int,
-    delta: int,
-    allow_slide: bool = False,
-    max_duration: float | None = None,
-) -> int:
-    values = list(allowed_gate_values(max_duration, allow_slide))
     try:
         current_int = int(current)
     except (TypeError, ValueError):
         current_int = GATE_DEFAULT
-    if not values:
-        return current_int
     if current_int not in values:
-        allowed_normal = [
-            value for value in values if value != GATE_SLIDE_VALUE
-        ]
-        max_allowed = allowed_normal[-1] if allowed_normal else values[-1]
-        current_duration = gate_duration(current_int)
-        if current_duration > gate_duration(max_allowed):
-            return max_allowed
-        lower = [
-            value
-            for value in values
-            if gate_duration(value) <= current_duration
-            + GATE_OVERLAP_TOLERANCE
-        ]
-        current_int = lower[-1] if lower else values[0]
+        if current_int == GATE_SLIDE_VALUE and not allow_slide:
+            current_int = GATE_MAX
+        else:
+            current_int = GATE_MIN
     index = values.index(current_int)
     try:
         delta_int = int(delta)
@@ -354,18 +313,10 @@ def _edit_numeric(
 
 
 def _edit_gate(
-    target: HeldStepTarget,
-    delta: int,
-    allow_slide: bool = False,
-    max_duration: float | None = None,
+    target: HeldStepTarget, delta: int, allow_slide: bool = False
 ) -> HeldStepEdit:
     current = _read_gate(target)
-    value = next_gate_value(
-        current,
-        delta,
-        allow_slide=allow_slide,
-        max_duration=max_duration,
-    )
+    value = next_gate_value(current, delta, allow_slide=allow_slide)
     notes = _write_gate(target, value)
     return HeldStepEdit(
         notes=notes,
@@ -382,15 +333,12 @@ def apply_held_step_preset(
     slot: int,
     scale,
     allow_slide: bool = False,
-    max_gate_duration: float | None = None,
 ) -> HeldStepEdit | None:
     """Apply the S1-S4 preset for an armed held-step parameter.
 
     Velocity, Gate and Nudge use absolute preset values. Pitch applies a
     relative octave move (-2, -1, +1, +2 octaves in scale degrees) from the
-    target's current root pitch. ``max_gate_duration`` caps Gate values at the
-    next later same-pitch note start so Live does not delete overlapping
-    notes.
+    target's current root pitch.
     """
     try:
         index = int(slot)
@@ -423,43 +371,8 @@ def apply_held_step_preset(
         return None
     previous = spec.read(target)
     raw_value = presets[index]
-    if parameter is StepParameter.GATE:
-        if is_gate_slide_value(raw_value):
-            if (
-                max_gate_duration is not None
-                and GATE_SLIDE_DURATION
-                > float(max_gate_duration) + GATE_OVERLAP_TOLERANCE
-            ):
-                return HeldStepEdit(
-                    notes=target.notes,
-                    root_pitch=target.root_pitch,
-                    value=previous,
-                    previous_value=previous,
-                    changed=False,
-                )
-            value = GATE_SLIDE_VALUE
-        elif max_gate_duration is not None:
-            allowed = allowed_gate_values(
-                max_gate_duration, allow_slide=False
-            )
-            if not allowed:
-                return HeldStepEdit(
-                    notes=target.notes,
-                    root_pitch=target.root_pitch,
-                    value=previous,
-                    previous_value=previous,
-                    changed=False,
-                )
-            wanted = gate_duration(clamp_gate_steps(raw_value))
-            candidates = [
-                candidate
-                for candidate in allowed
-                if gate_duration(candidate)
-                <= wanted + GATE_OVERLAP_TOLERANCE
-            ]
-            value = candidates[-1] if candidates else allowed[0]
-        else:
-            value = spec.clamp(raw_value)
+    if parameter is StepParameter.GATE and is_gate_slide_value(raw_value):
+        value = GATE_SLIDE_VALUE
     else:
         value = spec.clamp(raw_value)
     notes = spec.write(target, value)
@@ -478,7 +391,6 @@ def edit_held_step(
     delta: int,
     scale,
     allow_slide: bool = False,
-    max_gate_duration: float | None = None,
 ) -> HeldStepEdit | None:
     """Compute the held-step edit for ``parameter`` by ``delta`` ticks.
 
@@ -489,12 +401,7 @@ def edit_held_step(
     if parameter is StepParameter.PITCH:
         return _edit_pitch(target, delta, scale)
     if parameter is StepParameter.GATE:
-        return _edit_gate(
-            target,
-            delta,
-            allow_slide=allow_slide,
-            max_duration=max_gate_duration,
-        )
+        return _edit_gate(target, delta, allow_slide=allow_slide)
     spec = NUMERIC_STEP_EDITORS.get(parameter)
     if spec is None:
         return None

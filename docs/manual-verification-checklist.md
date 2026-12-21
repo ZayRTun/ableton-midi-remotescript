@@ -1017,12 +1017,15 @@ authoritative details are in [current-features.md](current-features.md).
       map back to codes when edited. S1-S4 Gate presets remain unchanged.
 - [ ] Slide overlaps next step for consistent TB-303 legato with the rack.
 - [ ] Repeated identical pitch/chord on steps 1-4: hold step 2 and turn Gate
-      clockwise; step 2 stops at 1 step, all step 1/3/4 notes remain, and
-      status says limited by next same-pitch note. S4 Slide on step 2 is
-      blocked with `Gate Slide blocked by next same-pitch note`.
-- [ ] Slide into a different-pitch next step sets 0.375-beat duration, display
-      127, and leaves later notes intact; longer gates clamp before the next
-      same-pitch note and skip over blocked values to Slide when it fits.
+      clockwise through 2..16 and Slide 127. While held, the Live clip notes
+      remain unchanged (no progressive deletion). On release, one update is
+      written for the final value; Live may remove the conflicting later
+      same-pitch note(s) at commit, while step 1 remains. One `REVERSE`
+      restores the clip state for the held gesture.
+- [ ] Multi-turn gate/velocity/pitch/nudge edits while one pad is held commit
+      once on release as one undo group; empty-step hold creates the clip and
+      final notes only on release. Context/track/clip change while held leaves
+      the clip untouched.
 
 ### Page copy
 

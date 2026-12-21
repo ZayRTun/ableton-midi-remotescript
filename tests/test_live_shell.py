@@ -436,6 +436,7 @@ class F1MainShellTests(unittest.TestCase):
         pad_1.receive_value(127)
         find_control(main, control_map.SIZE_CC).receive_value(127)
         find_control(main, control_map.ENCODER_TURN_CC).receive_value(2)
+        pad_1.receive_value(0)
 
         self.assertEqual(
             [

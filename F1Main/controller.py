@@ -255,6 +255,10 @@ class SequencerController:
         self._held_pads = {}
         self._held_step_index = None
         self._held_step_target = None
+        self._held_step_original_target = None
+        self._held_step_new_event = False
+        self._held_step_was_empty_clip = False
+        self._held_step_clip_key = None
         self._held_step_clear_on_release = False
         self._held_step_interacted = False
         self._armed_step_parameter = StepParameter.VELOCITY
@@ -366,6 +370,12 @@ class SequencerController:
         return self._armed_step_parameter
 
     @property
+    def held_step_notes(self):
+        """Current in-memory draft notes while a step pad is held."""
+        target = self._held_step_target
+        return () if target is None else tuple(target.notes)
+
+    @property
     def playhead_step(self):
         """1-based current step while the selected clip plays, else None."""
         return self._playhead_step
@@ -386,10 +396,7 @@ class SequencerController:
     def release_all(self) -> None:
         held = self._held_pads
         self._held_pads = {}
-        self._held_step_index = None
-        self._held_step_target = None
-        self._held_step_clear_on_release = False
-        self._held_step_interacted = False
+        self._reset_held_step_state()
         if self._bridge is None:
             return
         for notes in held.values():
@@ -466,10 +473,7 @@ class SequencerController:
         previous_clip_kind = self._refresh_clip_kind
         mode_before = self._track_mode
         self._handle_record_context_change()
-        self._held_step_index = None
-        self._held_step_target = None
-        self._held_step_clear_on_release = False
-        self._held_step_interacted = False
+        self._reset_held_step_state()
         self._track_mode = self._current_track_mode()
         mode_changed = self._track_mode is not mode_before
         if (
@@ -1922,6 +1926,16 @@ class SequencerController:
             return
         self._on_button_press(name)
 
+    def _reset_held_step_state(self) -> None:
+        self._held_step_index = None
+        self._held_step_target = None
+        self._held_step_original_target = None
+        self._held_step_new_event = False
+        self._held_step_was_empty_clip = False
+        self._held_step_clip_key = None
+        self._held_step_clear_on_release = False
+        self._held_step_interacted = False
+
     def _on_pad_press(self, index: int) -> None:
         if not 0 <= index < PAD_COUNT:
             return
@@ -1931,10 +1945,8 @@ class SequencerController:
                 and self._held_step_index != index
             ):
                 return
+            self._reset_held_step_state()
             self._held_step_index = index
-            self._held_step_target = None
-            self._held_step_clear_on_release = False
-            self._held_step_interacted = False
             self._start_step_hold(index)
             self._render_pads()
             return
@@ -1977,17 +1989,30 @@ class SequencerController:
 
     def _on_pad_release(self, index: int) -> None:
         if self._pad_mode is PadMode.STEPS and self._held_step_index == index:
-            target = self._held_step_target
+            draft = self._held_step_target
+            original = self._held_step_original_target
+            new_event = self._held_step_new_event
+            was_empty_clip = self._held_step_was_empty_clip
+            clip_key = self._held_step_clip_key
             clear_on_release = (
                 self._held_step_clear_on_release
                 and not self._held_step_interacted
             )
-            self._held_step_index = None
-            self._held_step_target = None
-            self._held_step_clear_on_release = False
-            self._held_step_interacted = False
-            if clear_on_release and target is not None:
-                self._clear_step_target(target)
+            interacted = self._held_step_interacted
+            self._reset_held_step_state()
+            if new_event and draft is not None:
+                self._commit_new_held_step(
+                    original, draft, clip_key, was_empty_clip
+                )
+            elif clear_on_release and original is not None:
+                self._clear_step_target(original)
+            elif (
+                interacted
+                and original is not None
+                and draft is not None
+                and draft.notes != original.notes
+            ):
+                self._commit_held_step_update(original, draft, clip_key)
             self._render_pads()
         notes = self._held_pads.pop(index, None)
         if notes is None or self._bridge is None:
@@ -2153,32 +2178,13 @@ class SequencerController:
         self._show_info(message)
 
     def _show_gate_slide_info(
-        self,
-        parameter,
-        value,
-        global_index: int,
-        limited: bool = False,
-        slide_blocked: bool = False,
+        self, parameter, value, global_index: int
     ) -> None:
         if parameter is not StepParameter.GATE:
             return
-        if slide_blocked:
-            label = "Gate Slide blocked by next same-pitch note"
-        else:
-            label = gate_display_label(value)
-            if label is None:
-                if not limited:
-                    return
-                try:
-                    step_value = int(value)
-                except (TypeError, ValueError):
-                    step_value = value
-                label = "Gate %s step%s" % (
-                    step_value,
-                    "" if step_value == 1 else "s",
-                )
-            if limited:
-                label += " — limited by next same-pitch note"
+        label = gate_display_label(value)
+        if label is None:
+            return
         suffix = (
             " (inactive)"
             if global_index >= self._sequence_steps
@@ -2227,44 +2233,16 @@ class SequencerController:
         if target is None or target.step_index != global_index:
             self._report_status(STEP_PARAMETER_NO_TARGET_MESSAGE)
             return
-        allow_slide = self._allow_gate_slide()
-        max_gate_duration = (
-            self._gate_duration_limit(target)
-            if parameter is StepParameter.GATE
-            else None
-        )
         edit = apply_held_step_preset(
             parameter,
             target,
             slot,
             self._scale,
-            allow_slide=allow_slide,
-            max_gate_duration=max_gate_duration,
+            allow_slide=self._allow_gate_slide(),
         )
         if edit is None:
             self._report_status(STEP_PARAMETER_NO_TARGET_MESSAGE)
             return
-        limited = False
-        slide_blocked = False
-        if parameter is StepParameter.GATE and max_gate_duration is not None:
-            unrestricted = apply_held_step_preset(
-                parameter,
-                target,
-                slot,
-                self._scale,
-                allow_slide=allow_slide,
-            )
-            if unrestricted is not None and (
-                unrestricted.value != edit.value
-                or unrestricted.changed != edit.changed
-            ):
-                limited = True
-                if (
-                    allow_slide
-                    and slot == 3
-                    and edit.value != GATE_SLIDE_VALUE
-                ):
-                    slide_blocked = True
         if edit.changed:
             if not self._apply_held_step_update(
                 target, edit.notes, edit.root_pitch
@@ -2272,16 +2250,7 @@ class SequencerController:
                 return
         if edit.value is not None:
             self._show_display(edit.value)
-        if parameter is StepParameter.GATE and (limited or slide_blocked):
-            self._show_gate_slide_info(
-                parameter,
-                edit.value,
-                global_index,
-                limited=limited,
-                slide_blocked=slide_blocked,
-            )
-        else:
-            self._show_step_preset_info(parameter, edit, global_index)
+        self._show_step_preset_info(parameter, edit, global_index)
 
     def _on_button_press(self, name: str) -> None:
         if self._held_step_index is not None:
@@ -2346,10 +2315,7 @@ class SequencerController:
             key, baseline = copy_undo[0], copy_undo[1]
             if key is not None:
                 self._pending_copy_baselines[key] = baseline
-        self._held_step_index = None
-        self._held_step_target = None
-        self._held_step_clear_on_release = False
-        self._held_step_interacted = False
+        self._reset_held_step_state()
         self._refresh_clip_state()
         self._refresh_playback_state()
         self._render_pads()
@@ -2455,10 +2421,7 @@ class SequencerController:
         )
 
     def _toggle_pad_mode(self) -> None:
-        self._held_step_index = None
-        self._held_step_target = None
-        self._held_step_clear_on_release = False
-        self._held_step_interacted = False
+        self._reset_held_step_state()
         self._s_pressed.clear()
         self._s_suppressed.clear()
         self._s_chord_consumed = False
@@ -2552,7 +2515,11 @@ class SequencerController:
             return
         target = self._held_target_for_step(index)
         if target is not None:
+            self._held_step_original_target = target
             self._held_step_target = target
+            self._held_step_new_event = False
+            self._held_step_was_empty_clip = False
+            self._held_step_clip_key = self._clip_copy_key()
             self._held_step_clear_on_release = True
             return
         selection = self._active_selection
@@ -2563,26 +2530,35 @@ class SequencerController:
         ):
             self._report_status(NO_TARGET_CLIP_MESSAGE)
             return
+        if state.kind not in (ClipKind.EMPTY, ClipKind.MIDI):
+            self._report_status(NO_TARGET_CLIP_MESSAGE)
+            return
         global_index = self._global_step_index(index)
         step_start = self._step_start(global_index)
-        added = False
-        with self._undo_transaction():
-            if state.kind is ClipKind.EMPTY:
-                if not self._create_target_clip():
-                    return
-                self._refresh_clip_state()
-                state = self._clip_state
-                if state.kind is not ClipKind.MIDI:
-                    self._report_status(CLIP_CREATE_FAILED_MESSAGE)
-                    return
-            elif state.kind is not ClipKind.MIDI:
-                self._report_status(NO_TARGET_CLIP_MESSAGE)
-                return
-            added = self._add_step_notes(selection, step_start)
-            self._refresh_clip_state()
-        if added:
-            self._held_step_target = self._held_target_for_step(index)
-            self._held_step_clear_on_release = False
+        draft_notes = tuple(
+            ClipNote(
+                pitch=int(pitch),
+                start_time=step_start,
+                duration=STEP_BEATS,
+                velocity=PAD_VELOCITY,
+            )
+            for pitch in selection.notes
+        )
+        draft = HeldStepTarget(
+            step_index=global_index,
+            notes=draft_notes,
+            root_pitch=self._selection_root_pitch(selection),
+        )
+        self._held_step_original_target = draft
+        self._held_step_target = draft
+        self._held_step_new_event = True
+        self._held_step_was_empty_clip = state.kind is ClipKind.EMPTY
+        self._held_step_clip_key = (
+            self._clip_copy_key()
+            if state.kind is ClipKind.MIDI
+            else None
+        )
+        self._held_step_clear_on_release = False
 
     def _create_target_clip(self) -> bool:
         if self._working_loop_initialized:
@@ -2597,24 +2573,6 @@ class SequencerController:
             return False
         self._apply_working_scale_to_selected_clip()
         return True
-
-    def _add_step_notes(self, selection, step_start: float) -> bool:
-        self._last_copy_undo = None
-        notes = [
-            ClipNote(
-                pitch=pitch,
-                start_time=step_start,
-                duration=STEP_BEATS,
-                velocity=PAD_VELOCITY,
-            )
-            for pitch in selection.notes
-        ]
-        if not notes:
-            return True
-        edited = safe_bool(self._backend.add_clip_notes, notes)
-        if not edited:
-            self._report_status(STEP_EDIT_FAILED_MESSAGE)
-        return edited
 
     def _remove_step_event(self, step_notes) -> bool:
         edited = True
@@ -2851,44 +2809,6 @@ class SequencerController:
             return
         self._follow_pitched_selection(root_pitch)
 
-    def _gate_duration_limit(self, target: HeldStepTarget) -> float | None:
-        if not target.notes:
-            return None
-        self._refresh_clip_state()
-        target_ids = {
-            note.note_id
-            for note in target.notes
-            if note.note_id is not None
-        }
-        limit = None
-        for held in target.notes:
-            for other in self._clip_state.notes:
-                if other.pitch != held.pitch:
-                    continue
-                if (
-                    other.note_id is not None
-                    and other.note_id in target_ids
-                ):
-                    continue
-                if (
-                    other.note_id is None
-                    and held.note_id is None
-                    and abs(other.start_time - held.start_time)
-                    <= STEP_MATCH_TOLERANCE
-                ):
-                    continue
-                if (
-                    other.start_time
-                    <= held.start_time + STEP_MATCH_TOLERANCE
-                ):
-                    continue
-                distance = float(other.start_time) - float(held.start_time)
-                if distance <= 0.0:
-                    continue
-                if limit is None or distance < limit:
-                    limit = distance
-        return limit
-
     def _edit_held_step(self, delta: int) -> None:
         self._held_step_interacted = True
         target = self._held_step_target
@@ -2901,19 +2821,12 @@ class SequencerController:
             self._report_status(STEP_PARAMETER_NO_TARGET_MESSAGE)
             return
         parameter = self._armed_step_parameter
-        allow_slide = self._allow_gate_slide()
-        max_gate_duration = (
-            self._gate_duration_limit(target)
-            if parameter is StepParameter.GATE
-            else None
-        )
         edit = edit_held_step(
             parameter,
             target,
             delta,
             self._scale,
-            allow_slide=allow_slide,
-            max_gate_duration=max_gate_duration,
+            allow_slide=self._allow_gate_slide(),
         )
         if edit is None:
             if parameter is StepParameter.PITCH:
@@ -2922,38 +2835,7 @@ class SequencerController:
                     % (target.step_index + 1)
                 )
             return
-        limited = False
-        slide_blocked = False
-        if parameter is StepParameter.GATE and max_gate_duration is not None:
-            unrestricted = edit_held_step(
-                parameter,
-                target,
-                delta,
-                self._scale,
-                allow_slide=allow_slide,
-            )
-            if unrestricted is not None and (
-                unrestricted.value != edit.value
-                or unrestricted.changed != edit.changed
-            ):
-                limited = True
-                if (
-                    unrestricted.value == GATE_SLIDE_VALUE
-                    and edit.value != GATE_SLIDE_VALUE
-                ):
-                    slide_blocked = True
         if not edit.changed:
-            if parameter is StepParameter.GATE and limited:
-                if edit.value is not None:
-                    self._show_display(edit.value)
-                self._show_gate_slide_info(
-                    parameter,
-                    edit.value,
-                    target.step_index,
-                    limited=limited,
-                    slide_blocked=slide_blocked,
-                )
-                return
             if edit.value is not None:
                 self._show_display(edit.value)
                 self._show_gate_slide_info(
@@ -2969,11 +2851,7 @@ class SequencerController:
             if edit.value is not None:
                 self._show_display(edit.value)
                 self._show_gate_slide_info(
-                    parameter,
-                    edit.value,
-                    target.step_index,
-                    limited=limited,
-                    slide_blocked=slide_blocked,
+                    parameter, edit.value, target.step_index
                 )
         elif edit.previous_value is not None:
             self._show_display(edit.previous_value)
@@ -2992,6 +2870,8 @@ class SequencerController:
                     or live.pitch != note.pitch
                     or abs(live.start_time - note.start_time)
                     > STEP_MATCH_TOLERANCE
+                    or abs(live.duration - note.duration) > 1e-6
+                    or live.velocity != note.velocity
                 ):
                     return False
             else:
@@ -3012,8 +2892,27 @@ class SequencerController:
         updated_notes: tuple[ClipNote, ...],
         root_pitch: int | None,
     ) -> bool:
+        """Update the held-step draft in memory; commit on pad release."""
+        self._held_step_target = HeldStepTarget(
+            step_index=target.step_index,
+            notes=tuple(updated_notes),
+            root_pitch=root_pitch,
+        )
+        self._render_pads()
+        return True
+
+    def _commit_held_step_update(
+        self,
+        original: HeldStepTarget,
+        draft: HeldStepTarget,
+        clip_key,
+    ) -> bool:
         self._refresh_clip_state()
-        if not self._held_target_is_current(target):
+        if (
+            self._clip_state.kind is not ClipKind.MIDI
+            or self._clip_copy_key() != clip_key
+            or not self._held_target_is_current(original)
+        ):
             self._report_status(STEP_EDIT_FAILED_MESSAGE)
             return False
         updates = [
@@ -3026,7 +2925,7 @@ class SequencerController:
                 duration=new_note.duration,
                 velocity=new_note.velocity,
             )
-            for note, new_note in zip(target.notes, updated_notes)
+            for note, new_note in zip(original.notes, draft.notes)
         ]
         updated = False
         with self._undo_transaction():
@@ -3040,20 +2939,59 @@ class SequencerController:
             self._report_status(STEP_EDIT_FAILED_MESSAGE)
             return False
         self._last_copy_undo = None
-        self._maybe_follow_pitch_change(
-            target.notes, updated_notes, root_pitch
-        )
         self._refresh_clip_state()
-        rebound = None
-        if self._held_step_index is not None:
-            rebound = self._held_target_for_step(self._held_step_index)
-        if rebound is not None and rebound.step_index == target.step_index:
-            self._held_step_target = rebound
+        self._maybe_follow_pitch_change(
+            original.notes, draft.notes, draft.root_pitch
+        )
+        self._render_pads()
+        return True
+
+    def _commit_new_held_step(
+        self,
+        original: HeldStepTarget | None,
+        draft: HeldStepTarget,
+        clip_key,
+        was_empty_clip: bool,
+    ) -> bool:
+        self._refresh_clip_state()
+        if was_empty_clip:
+            if self._clip_state.kind is not ClipKind.EMPTY:
+                self._report_status(STEP_EDIT_FAILED_MESSAGE)
+                return False
         else:
-            self._held_step_target = HeldStepTarget(
-                step_index=target.step_index,
-                notes=updated_notes,
-                root_pitch=root_pitch,
+            if (
+                self._clip_state.kind is not ClipKind.MIDI
+                or self._clip_copy_key() != clip_key
+            ):
+                self._report_status(STEP_EDIT_FAILED_MESSAGE)
+                return False
+            local_index = draft.step_index % STEPS_PER_PAGE
+            if self._held_target_for_step(local_index) is not None:
+                self._report_status(STEP_EDIT_FAILED_MESSAGE)
+                return False
+        notes = tuple(draft.notes)
+        if not notes:
+            return True
+        added = False
+        with self._undo_transaction():
+            if was_empty_clip:
+                if not self._create_target_clip():
+                    return False
+                self._refresh_clip_state()
+                if self._clip_state.kind is not ClipKind.MIDI:
+                    self._report_status(CLIP_CREATE_FAILED_MESSAGE)
+                    return False
+            added = safe_bool(self._backend.add_clip_notes, notes)
+            if not added:
+                self._report_status(STEP_EDIT_FAILED_MESSAGE)
+        if not added:
+            self._refresh_clip_state()
+            return False
+        self._last_copy_undo = None
+        self._refresh_clip_state()
+        if original is not None:
+            self._maybe_follow_pitch_change(
+                original.notes, draft.notes, draft.root_pitch
             )
         self._render_pads()
         return True
