@@ -722,8 +722,8 @@ class DeviceBankNavigationTests(unittest.TestCase):
 
 DRIFT_PERSONAL_NAMES = (
     "Osc 1 Wave",
-    "Osc 1 Shape",
     "Osc 1 Oct",
+    "Osc 1 Shape",
     "Osc 1 Gain",
     "Env 1 Attack",
     "Env 1 Decay",
@@ -738,13 +738,13 @@ DRIFT_PERSONAL_NAMES = (
     "Env 2 Sustain",
     "Env 2 Release",
     "Osc 2 Wave",
-    "Osc 2 Shape",
     "Osc 2 Oct",
-    "Osc 2 Gain",
     "Osc 2 Detune",
-    "LP Type",
+    "Osc 2 Gain",
     "Noise Gain",
-    "Volume",
+    "LP Type",
+    "Key > LPF",
+    "LP Mod Src 1",
 )
 
 DRIFT_EXTRA_NAMES = (
@@ -758,6 +758,7 @@ DRIFT_EXTRA_NAMES = (
     "Spread",
     "Strength",
     "Thickness",
+    "Volume",
 )
 
 
@@ -827,8 +828,8 @@ class DriftPersonalBankTests(unittest.TestCase):
             by_name,
             (
                 "Osc 1 Wave",
-                "Osc 1 Shape",
                 "Osc 1 Oct",
+                "Osc 1 Shape",
                 "Osc 1 Gain",
                 "Env 1 Attack",
                 "Env 1 Decay",
@@ -863,7 +864,7 @@ class DriftPersonalBankTests(unittest.TestCase):
         _enter_bank(controller, 1)
         self.assertEqual(controller.display_value, 3)
         self.assertIn(
-            "F1: Parameter bank 3/5 — Osc 2 + Character — K: Osc 2 Wave, Osc 2 Shape, Osc 2 Oct, Osc 2 Gain; F: Osc 2 Detune, LP Type, Noise Gain, Volume",
+            "F1: Parameter bank 3/5 — Osc 2 + Character — K: Osc 2 Wave, Osc 2 Oct, Osc 2 Detune, Osc 2 Gain; F: Noise Gain, LP Type, Key > LPF, LP Mod Src 1",
             surface.status_messages[-1],
         )
         self._assert_bank_controls(
@@ -871,13 +872,13 @@ class DriftPersonalBankTests(unittest.TestCase):
             by_name,
             (
                 "Osc 2 Wave",
-                "Osc 2 Shape",
                 "Osc 2 Oct",
-                "Osc 2 Gain",
                 "Osc 2 Detune",
-                "LP Type",
+                "Osc 2 Gain",
                 "Noise Gain",
-                "Volume",
+                "LP Type",
+                "Key > LPF",
+                "LP Mod Src 1",
             ),
         )
         self.assertEqual(by_name["LP Freq"].value, 1.0)
@@ -902,15 +903,18 @@ class DriftPersonalBankTests(unittest.TestCase):
         _enter_bank(controller, 1)
         self.assertEqual(controller.display_value, 5)
         self.assertIn(
-            "F1: Parameter bank 5/5 — Default 2 — K: Strength, Thickness",
+            "F1: Parameter bank 5/5 — Default 2 — K: Strength, Thickness, Volume",
             surface.status_messages[-1],
         )
         send_control(controller, 0, 64)
         send_control(controller, 0, 127)
         send_control(controller, 1, 64)
         send_control(controller, 1, 127)
+        send_control(controller, 2, 64)
+        send_control(controller, 2, 127)
         self.assertAlmostEqual(by_name["Strength"].value, 1.0)
         self.assertAlmostEqual(by_name["Thickness"].value, 1.0)
+        self.assertAlmostEqual(by_name["Volume"].value, 1.0)
 
         # Wrap back to bank 1 and confirm personal bank name.
         _enter_bank(controller, 1)
@@ -926,15 +930,15 @@ class DriftPersonalBankTests(unittest.TestCase):
 
         displays_before = len(surface.displays)
         status_before = surface.status_messages[-1]
-        send_control(controller, 6, 64)  # F3 placeholder
-        send_control(controller, 6, 127)
+        send_control(controller, 4, 64)  # F1 Noise Gain placeholder
+        send_control(controller, 4, 127)
         self.assertEqual(len(surface.displays), displays_before)
         self.assertEqual(surface.status_messages[-1], status_before)
 
-        # Following slot F4 still maps to Volume.
-        send_control(controller, 7, 64)
-        send_control(controller, 7, 127)
-        self.assertAlmostEqual(by_name["Volume"].value, 1.0)
+        # Following slot F2 still maps to LP Type.
+        send_control(controller, 5, 64)
+        send_control(controller, 5, 127)
+        self.assertAlmostEqual(by_name["LP Type"].value, 1.0)
 
     def test_drift_with_only_personal_parameters_has_no_default_banks(self):
         device, by_name, controller, surface = self._setup(extras=())
@@ -956,7 +960,7 @@ class DriftPersonalBankTests(unittest.TestCase):
         # Raw order after filtered Device On begins with reversed personal list.
         send_control(controller, 0, 64)
         send_control(controller, 0, 127)
-        self.assertAlmostEqual(by_name["Volume"].value, 1.0)
+        self.assertAlmostEqual(by_name["LP Mod Src 1"].value, 1.0)
 
     def test_drift_bank_memory_restores_between_tracks(self):
         device = make_drift_device()

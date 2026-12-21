@@ -82,14 +82,14 @@ document wins.
 - **Curated Drift personal banks** are matched by normalized parameter name
   (not raw LOM order), then remaining real Drift parameters follow in original
   Live order, compacted 8 per bank as `Default 1`, `Default 2`, ...:
-  - `Osc 1 + Amp Env`: K `Osc 1 Wave`, `Osc 1 Shape`, `Osc 1 Oct`,
+  - `Osc 1 + Amp Env`: K `Osc 1 Wave`, `Osc 1 Oct`, `Osc 1 Shape`,
     `Osc 1 Gain`; F `Env 1 Attack`, `Env 1 Decay`, `Env 1 Sustain`,
     `Env 1 Release`.
   - `Filter + Filter Env`: K `LP Freq`, `LP Res`, `HP Freq`,
     `LP Mod Amt 1`; F `Env 2 Attack`, `Env 2 Decay`, `Env 2 Sustain`,
     `Env 2 Release`.
-  - `Osc 2 + Character`: K `Osc 2 Wave`, `Osc 2 Shape`, `Osc 2 Oct`,
-    `Osc 2 Gain`; F `Osc 2 Detune`, `LP Type`, `Noise Gain`, `Volume`.
+  - `Osc 2 + Character`: K `Osc 2 Wave`, `Osc 2 Oct`, `Osc 2 Detune`,
+    `Osc 2 Gain`; F `Noise Gain`, `LP Type`, `Key > LPF`, `LP Mod Src 1`.
   - Parameters in personal banks are excluded from all default banks.
     Missing optional Drift parameters leave only that control unassigned.
     Devices without a matching curated layout keep the automatic 8-parameter

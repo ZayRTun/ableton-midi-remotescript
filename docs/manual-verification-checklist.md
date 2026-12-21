@@ -399,12 +399,13 @@
 
 - [ ] **V1 — Drift personal banks**: Select the Drift instrument track. Move
       K1-F4. Expected: Bank 1 `Osc 1 + Amp Env` maps K1 Osc 1 Wave, K2 Osc 1
-      Shape, K3 Osc 1 Oct, K4 Osc 1 Gain, and F1-F4 Env 1 ADSR; Drift power
+      Oct, K3 Osc 1 Shape, K4 Osc 1 Gain, and F1-F4 Env 1 ADSR; Drift power
       remains on. `CAPTURE+encoder` moves to Bank 2 `Filter + Filter Env` (K1
       LP Freq, K2 LP Res, K3 HP Freq, K4 LP Mod Amt 1; F1-F4 Env 2 ADSR) and
-      Bank 3 `Osc 2 + Character` (K1 Osc 2 Wave, K2 Shape, K3 Oct, K4 Gain;
-      F1 Osc 2 Detune, F2 LP Type, F3 Noise Gain, F4 Volume). Move a control
-      on each and confirm the named parameter changes.
+      Bank 3 `Osc 2 + Character` (K1 Osc 2 Wave, K2 Osc 2 Oct, K3 Osc 2
+      Detune, K4 Osc 2 Gain; F1 Noise Gain, F2 LP Type, F3 Key > LPF, F4 LP
+      Mod Src 1). Move a control on each and confirm the named parameter
+      changes.
 - [ ] **V1b — Default remainder banks**: Continue `CAPTURE+encoder` to Bank 4
       (`Default 1`) and later. Expected: remaining real Drift params in
       original order compacted 8 per bank, with none of the personal-bank
