@@ -1,5 +1,10 @@
 # Manual End-to-End Verification Checklist — Kontrol F1 Sequencer V1/V2
 
+> **Current implementation notice.** Sections 0-14 are the baseline V1/V2
+> checklist. Current post-V2 behaviour to verify is in section 15 at the end,
+> and the authoritative behaviour reference is
+> [Current F1 Sequencer Reference](current-features.md).
+>
 > **Status: pending human execution on Ableton Live 12.1.11 with F1 hardware.**
 > This checklist cannot be executed in the development environment (no Live or
 > F1 hardware). It is intended to be complete enough to run top to bottom
@@ -919,3 +924,137 @@ setup guide §9:
 
 Checklist status: **NOT YET RUN on Live 12.1.11 with F1 hardware** (pending
 human execution).
+
+
+## 15. Current post-V2 feature checks
+
+These checks cover behaviour added after the baseline V1/V2 checklist. The
+authoritative details are in [current-features.md](current-features.md).
+
+### Context, startup, and device controls
+
+- [ ] Start Live with the Drift/melodic instrument track selected. F1 loads
+      without `Script could not be loaded`; log shows
+      `F1Main: init context track=... mode=MELODIC` and
+      `F1Main loaded controls=38`; Select pads light normally.
+- [ ] Select a Drum Rack track, then double-click an empty slot on a Drift or
+      Instrument Rack track. F1 switches to Melodic context for the new clip;
+      no `F1Main: drum pad is empty` message appears.
+- [ ] Select a track header while an old clip slot remains highlighted; F1
+      follows the selected track. Highlight/select a clip slot on another
+      track; F1 follows that slot's track.
+- [ ] Confirm no device-bank behaviour exists: K1-K4/F1-F4 always control the
+      selected device parameters 1-8; S3/S4 do not change device banks.
+- [ ] Melodic Select S3/S4 shift octave down/up; Drum Select S3/S4 report the
+      octave-unavailable message. Overlay S3/S4 still switch scale banks.
+
+### Per-clip scale and status feedback
+
+- [ ] Selecting clips with different root/scale adopts each clip's scale;
+      global Song root/scale never changes.
+- [ ] New empty clip slot inherits pending root/scale before notes are added;
+      existing MIDI clips are not overwritten.
+- [ ] Chromatic local-mode status/message appears when Live rejects clip
+      scale write; exiting on clip/scale change works.
+- [ ] `F1: ...` informational messages appear in the status bar for overlay,
+      root/scale, picker, formula, octave, selection, SIZE, gate sub-step,
+      step clear, and page copy.
+
+### Steps pages, loop length, and auto-follow
+
+- [ ] BROWSE enters Steps mode; selected page S LED bright, playing page (if
+      different) dim; a manual page tap turns auto-follow OFF.
+- [ ] Tap S1-S4 selects pages 1-4; page selection persists across BROWSE,
+      track changes, and clip selection.
+- [ ] Hold S1 + encoder changes loop length 16/32/48/64, clamps, does not wrap,
+      stays on selected page; display shows length; status shows
+      `S1 + Encoder Push copies ...` hint when pages are extendable.
+- [ ] All four S buttons toggle auto-follow ON/OFF; auto-follow follows only
+      page transitions; manual page tap disables it.
+- [ ] Steps playhead is global step 1-64 wrapping at loop length; display never
+      counts running steps. Out-of-loop steps remain editable/stored dim
+      blue-grey with no playhead.
+
+### Step event editing, clearing, and undo
+
+- [ ] Melodic/Chords: place notes/chord on steps; hold an occupied step and
+      edit Velocity/Gate/Pitch/Nudge with encoder or S1-S4. Notes edit in place
+      while held; releasing after an edit keeps them; `REVERSE` undoes one edit
+      action and restores original event.
+- [ ] Tap an occupied Melodic/Chords step and release without touching another
+      control: clears the whole step event with
+      `F1: Step N cleared — REVERSE to restore`; one `REVERSE` restores exact
+      notes (pitch/chord, velocity, gate/slide, nudge).
+- [ ] Press an occupied step, press SIZE or another control, then release:
+      step is not cleared.
+- [ ] Drum Steps: layer two different hits on one step. Holding/editing and
+      tap-release clear affect only the active drum voice; the other hit
+      remains. Pressing the step while active hit absent layers it.
+- [ ] Pitch edit/follow: repitch held step (SIZE=Pitch) and release; pad stays
+      lit, active selection follows new pitch/chord root, Select mode shows new
+      note/chord. Out-of-scale event reports pitch unavailable and keeps notes.
+- [ ] Failed update or external note change while held keeps the event; clip/
+      track change while held keeps original notes.
+
+### SIZE defaults and presets
+
+- [ ] Drum track starts with SIZE = Velocity (code 1); Melodic Notes/Chords
+      starts with SIZE = Pitch (code 3); status message shows parameter label.
+- [ ] Switching between Drum and Melodic track types resets the default;
+      switching between same-type tracks preserves current armed parameter.
+- [ ] Presets match the table in current-features.md (Velocity 32/64/96/127,
+      Gate 1/2/4/Slide or 16, Pitch -2/-1/+1/+2 octaves, Nudge 0/33/66/99).
+
+### Gate sub-steps and Slide
+
+- [ ] SIZE=Gate, hold a step, encoder down from 1 step: 75 (3/4 step, 0.1875
+      beat) -> 50 (1/32, 0.125 beat) -> 25 (1/64, 0.0625 beat) -> clamps at 25.
+- [ ] Encoder up from 25 -> 50 -> 75 -> 1 step -> 2 ... 16 -> Slide in Melodic
+      Notes; Chords/Drum clamp at 16 and S4 gives 16 steps.
+- [ ] Displays show codes 75, 50, 25 (or 1-16 whole steps or 27+dot for Slide);
+      status shows `Gate 3/4 step`, `Gate 1/32`, `Gate 1/64`, `Gate Slide`.
+- [ ] Audibly short 25/50/75 triggers work; existing 1/32, 1/64, 3/4-step notes
+      map back to codes when edited. S1-S4 Gate presets remain unchanged.
+- [ ] Slide overlaps next step for consistent TB-303 legato with the rack.
+
+### Page copy
+
+- [ ] Extend 16 -> 32 with S1+encoder; page 2 stays empty until copy. Hold S1 +
+      encoder push; page 2 becomes a copy of page 1 with full note properties;
+      status shows `Copied P1 into P2`; S1 release does not jump page.
+- [ ] Extend 16 -> 48 and copy: P1 copied into P2 and P3. Extend 32 -> 64 and
+      copy: P1->P3, P2->P4. Extend 48 -> 64: P1->P4.
+- [ ] Multiple extensions before copy (`16->32->48`) fill P2 and P3 from P1.
+      After copy, extend again and copy uses the new length baseline.
+- [ ] Pending copy survives switching clips; status hint appears when returning
+      to a pending clip in Steps mode.
+- [ ] Target pages with existing notes are replaced; overlapping notes from an
+      earlier page are preserved; one `REVERSE` restores replaced target notes
+      and pending copy state.
+- [ ] Empty overall source pages: copy does nothing, target notes remain,
+      status says source pages empty. Mixed source pages: empty source page
+      clears mapped target page.
+- [ ] Shrinking before copy keeps pending while above baseline; shrinking to or
+      below baseline clears pending; no pending shows no-extended-pages message.
+- [ ] Copy is refused while a step pad or another S button is held; refused
+      while selected clip slot is recording; failure reports error and keeps
+      pending. Confirm pending memory is lost after script/Live restart as
+      documented.
+
+### TB-303 Acid Rack
+
+- [ ] Load `TB-303 Acid Rack.adg` from User Library Instrument Racks; Drift
+      loads inside Instrument Rack with expected acid sound.
+- [ ] Select rack header; F1 K1-K4/F1-F4 control macros 1-8: Cutoff,
+      Resonance, Env Mod, Filter Decay, Accent, Glide, Drive, Volume.
+- [ ] Confirm macros 9-16 (Shape, Noise, Drift, HP, Release, Res Mod, Tracking,
+      Attack) exist in Live rack UI.
+- [ ] Verify Slide Gate from Melodic Notes produces audible glide/overlap with
+      adjacent notes.
+
+### Regression
+
+- [ ] Existing V1/V2 flows in sections 0-14 still pass: audition, Select/Steps,
+      recording/quantization, transport, overlay, scale banks, formulas,
+      inversion, palette/display. Run full headless suite separately:
+      `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`.

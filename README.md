@@ -4,78 +4,61 @@ Custom Ableton Live MIDI Remote Scripts for using a **Native Instruments
 Traktor Kontrol F1 (mk1)** as a step sequencer in **Ableton Live 12 Lite** on
 macOS.
 
-V1 implements the Controller Editor **Page 1 (Sequencer)**:
+## Current features
 
-- Drum, melodic-note, and diatonic-chord step sequencing into the selected
-  MIDI clip slot (1/16 steps, first bar / 16 steps);
-- automatic Drum Rack / melodic / no-op mode detection from the selected track;
-- Select and Steps pad modes, live audition through a small in-Live note
-  bridge (`F1Bridge`) with a bundled macOS CoreMIDI child helper (Live
-  ignores timestamp-0 IAC packets from Control Surface outputs);
-- device parameter banks via the four knobs and faders, held-step editing of
-  Velocity/Gate/Pitch/Nudge, native Live record/overdub with quantization
-  cycle, transport, undo, and playhead/display feedback.
-
-V2 completes the F1 Sequencer with per-clip scale/root control, a
-Harmonizer chord-formula selector, and role-based pad colours. V2 stage 1
-adds the explicit control framework and Scale/Key overlay: TYPE is a
-tap/hold gesture (tap toggles Notes/Chords, hold opens the overlay), and
-overlay pads 1-12 select root notes C-B through safe selected-clip root
-writes (or an F1 pending working root when no MIDI clip is selected), with
-numeric root codes and overlay pad colours. New empty MIDI clips inherit
-the F1 working root/scale; existing clips are adopted without overwriting
-their scale/notes; the global Song scale is never changed by the F1. V2
-stage 2 adds the defensive Live scale catalog (normalization, fallback,
-Chromatic synthesis, and unknown active-scale injection), three scale banks
-(Main, Pentatonic/Blues/Symmetric, Other) with 1-based global scale index
-codes, overlay encoder scale cycling with wrap-around, S3/S4 bank switching,
-and safe clip scale-name writes with failure/retry and external clip-change
-synchronization. Live 12.4 has no settable Chromatic scale, so synthesized
-Chromatic runs as an F1-local 12-tone mode. Successful actions also report
-short `F1: ...` informational messages to Live's status bar. V2 stage 3 adds the Harmonizer chord formula selector:
-scale-bound formulas (Triad, Seventh, Ninth, Sus4, Fifth, Third, 1-4-7,
-Octave) and Chromatic fixed-semitone formulas (Major through Trichord), with
-S1 formula cycling/display/LED, S2 shared inversion, retained formula family
-indices, MIDI-safe 16-pad voicing/inversion fallback, and formula-aware
-audition, presence hints, and Steps add/remove matching. The final V2 stage
-adds role-based Melodic pad colours: active selection bright green always
-wins; Melodic Notes tonic/root pads are bright warm yellow and present-in-clip
-tonics dim warm yellow; Melodic Chords tonic chord-root pads (degree 1 across
-octaves) use the same warm-yellow roles based on the complete current chord
-voicing; non-tonic pads use dim blue and dim green for clip presence; the
-overlay root selector uses bright warm yellow for the selected root and dim
-blue for other roots, with pads 13-16 off. Drum and Steps colours and
-precedence stay unchanged from V1.
+- **F1Main**: 64-step (4 x 16) Steps sequencer with loop-length control,
+  auto-follow, 64-step playback, active page persistence, and page-copy tiling
+  for extended loops.
+- **Step event editing**: hold a step to edit its event in place with
+  Velocity/Gate/Pitch/Nudge via encoder and S1-S4 presets; release without
+  interaction clears it with undo support. Melodic/Chords use one event per
+  step; Drum keeps layered hits and edits the active voice.
+- **Gate sub-steps**: Gate encoder spans 25%, 50%, 75% of a 1/16 step, whole
+  steps 1-16, and TB-303-style Slide in Melodic Notes. Display codes 25/50/75
+  identify sub-steps.
+- **Select mode and scales**: per-clip root/scale control with pending
+  inheritance for new clips, defensive Live scale catalog, three scale banks,
+  a Scale/Key overlay (TYPE hold), chord formula families (scale-bound 8 /
+  Chromatic 15), shared inversion, and S3/S4 octave controls in Melodic Select.
+- **Drum / Melodic / none context detection**, including Drum Racks nested in
+  rack chains, plus defensive handling of Live's non-drum pad query exception.
+- **Context device controls**: K1-K4/F1-F4 always control the selected device's
+  parameters 1-8 (device banks removed).
+- **Live status feedback**: short `F1: ...` informational messages, including
+  pending page-copy hints and SIZE/Gate/step edit feedback; errors/blocked
+  controls use `F1Main: ...`.
+- **F1Bridge**: small note bridge using a bundled Swift CoreMIDI child helper
+  to send audition and recording notes to IAC `from_python` with valid
+  timestamps (Live ignores timestamp-0 control-surface output on IAC and its
+  embedded Python lacks `ctypes`).
+- **TB-303 Acid Rack**: User Library Instrument Rack preset wrapping Drift with
+  macros 1-8 mapped to the F1 device controls (Cutoff, Resonance, Env Mod,
+  Filter Decay, Accent, Glide, Drive, Volume) and additional hidden macros.
 
 ## Documentation
 
+- [Current F1 Sequencer Reference](docs/current-features.md) — authoritative
+  current control map, Steps/page-copy/gate semantics, status messages, and
+  TB-303 rack mapping. Supersedes older baseline statements in the documents
+  below.
 - [Setup and user guide](docs/setup.md) — installation, Controller Editor
-  template and LED setup, Live preferences and routing, full V1/V2 behaviour
-  reference (control framework, Scale/Key overlay, scale banks and catalog
-  codes, root selection/write/reset/error behaviour, chord formulas and
-  S1/S2, final pad colour roles, F1 Indexed palette values, numeric display
-  codes), pending hardware verification items, and troubleshooting.
-- [Final manual end-to-end verification checklist](docs/manual-verification-checklist.md)
-  — checkbox checklist covering every V1 flow and error state plus V2
-  TYPE tap/hold, overlay modality, root/scale writes, formula cycles,
-  role-based colour precedence, display-code transients, and V1 no-regression
-  checks. **Pending human execution on Live 12.1.11 with F1 hardware.**
+  template and LED setup, Live preferences/routing, baseline V1/V2 reference.
+  See the notice at the top for items superseded by the current reference.
+- [Manual verification checklist](docs/manual-verification-checklist.md) —
+  baseline V1/V2 checklist plus appended checklist for current post-V2
+  features. Hardware execution is pending.
+- [Control framework and quick reference](docs/control-framework.md) — baseline
+  V2 control ownership, overlay, scale catalog/bank, formula, and palette
+  reference. See the notice at the top for current changes.
 - [V1 Sequencer page specification](docs/specs/kontrol-f1-sequencer-v1.md)
-- [Control framework and quick reference](docs/control-framework.md) —
-  control ownership matrix, layer and overlay modality rules, TYPE tap/hold
-  rules, status-message behavior, Scale/Key overlay, scale catalog/bank
-  ordering and numeric scale index codes, chord formula tables and indices,
-  inversion codes, blocked controls, final pad colour role table and
-  precedence, and numeric display code tables.
 - [Ableton 12 Lite + F1/X1 feasibility research](docs/research/ableton12-lite-ni-kontrol-feasibility.md)
 
 ## Packages and tests
 
 - `F1Main/` — main Sequencer page Remote Script.
-- `F1Bridge/` — tiny note-bridge Remote Script. Build its bundled CoreMIDI
-  helper with `bash F1Bridge/build_helper.sh`; it sends notes to IAC
-  `from_python` with valid timestamps (the compiled binary is local).
-- `spikes/` — reference-only verification spikes (do not install them; remove
-  any copies from the Live User Library as described in the setup guide).
-- Run the pure-Python unit tests with:
-  `python3 -m unittest discover -s tests -v`
+- `F1Bridge/` — note-bridge Remote Script plus bundled macOS Swift CoreMIDI
+  helper. Build locally with `bash F1Bridge/build_helper.sh`; the compiled
+  binary is gitignored.
+- `spikes/` — reference-only verification spikes (do not install them).
+- Run the headless unit tests with:
+  `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests -v`

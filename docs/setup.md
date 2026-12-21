@@ -1,5 +1,16 @@
 # Setup and User Guide: Kontrol F1 Sequencer Remote Scripts (V1/V2)
 
+> **Current implementation notice.** The baseline setup/routing and V1/V2
+> documentation below is retained, but several behaviours have changed or
+> expanded since it was written. See
+> [Current F1 Sequencer Reference](current-features.md) for the authoritative
+> current behaviour: device parameter banks were removed (K1-K4/F1-F4 always
+> control parameters 1-8); Select S3/S4 are octave down/up; Steps mode now has
+> 64 steps/pages, auto-follow, loop-length control, explicit page-copy tiling,
+> per-step event editing/clear semantics, mode-dependent SIZE defaults,
+> Gate sub-steps 25/50/75 and Slide, status-bar hints, and the TB-303 rack
+> preset. Routing and installation instructions below remain valid.
+
 This is the complete setup and behaviour guide for the **V1 Sequencer page**
 and the V2 control framework, Scale/Key overlay, scale banks, chord formulas,
 and role-based pad colours of the Kontrol F1 MIDI Remote Scripts: Ableton

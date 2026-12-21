@@ -1,5 +1,15 @@
 # Control Framework and Quick Reference (V2)
 
+> **Current implementation notice.** This baseline V2 reference is retained
+> for historical context (TYPE gesture, Scale/Key overlay, scale banks,
+> chord formulas, palette roles). Several details are superseded by the
+> [Current F1 Sequencer Reference](current-features.md): device banks are
+> removed; S3/S4 are Select octave controls / overlay scale-bank selectors /
+> Steps page buttons; Steps mode has 64 steps, page copy, event editing,
+> mode-dependent SIZE defaults, Gate sub-steps 25/50/75 and Slide; track
+> context follows highlighted clip slots with startup selected-track
+> precedence; and the TB-303 rack preset documents rack macro controls.
+
 This reference defines the F1 control layers, ownership rules, TYPE
 tap/hold gesture, modal Scale/Key overlay, scale banks and catalog codes,
 blocked-control feedback, and numeric display codes. It applies to the
