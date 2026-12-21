@@ -334,8 +334,13 @@ dim-flash, bright, flash: black 0, red 4, orange 8, light orange 12, warm
 yellow 16, yellow 20, lime 24, green 28, mint 32, cyan 36, turquoise 40,
 blue 44, plum 48, violet 52, purple 56, magenta 60, fuchsia 64, white 68.
 For time-based blinking (queued clip launch, pending stop, recording), the
-script toggles between the bright colour value and 0 (off) every 0.25 s rather
-than relying on a built-in flash bit.
+script toggles between the bright colour value and 0 (off) rather than relying
+on a built-in flash bit. While `Song.is_playing` is true the phase is synced to
+the song's beat position (`Song.current_song_time`, in beats): bright during
+the first half of each beat and off during the second half (so it follows the
+set tempo). With transport stopped it falls back to a free-running 0.25 s
+half-period clock. This keeps visual feedback simple without a timer thread:
+the 50 ms poll / song-time tick advances the phase.
 The values below are from `F1Main/feedback.py` (`PAD_COLOUR_MIDI_VALUES`):
 
 | PadColour semantic | Used in V1/V2 UI for | Raw value | F1 Indexed colour / state |
@@ -1163,8 +1168,10 @@ section 7.7. Authoritative detailed behaviour is in
   `BROWSE` + encoder moves one scene row, both clamp at edges.
 - Clip pads always launch/restart clips from the beginning (never toggle stop);
   colors mirror clip color with dim/bright states; queued/triggered pads
-  software-blink bright ↔ off at 0.5 s (recording/triggered recording blink red
-  bright ↔ off); audio and MIDI clips launch. Pressing an empty Clip Pad on a MIDI track creates an empty
+  software-blink bright ↔ off on the playing song's beat (first half of each
+  beat bright, second half off; 0.25 s fallback while stopped), and
+  recording/triggered recording blink red bright ↔ off; audio and MIDI clips
+  launch. Pressing an empty Clip Pad on a MIDI track creates an empty
   1-bar (4-beat) MIDI clip in that slot (one undo group, not launched, playing
   clip on the track unaffected) and targets it for Select/Steps; empty slots
   on non-MIDI tracks report `CLIP_CREATE_FAILED_MESSAGE`; missing slots report
@@ -1182,8 +1189,8 @@ section 7.7. Authoritative detailed behaviour is in
   slot (`SIZE`+encoder cycles Send A/B/...); `S1`-`S4`+encoder = lane pans in
   all Shift layers; value scaling on faders and send knobs; `S1`-`S4` tap stops
   the lane's clip on release if encoder not turned (S LED blinks bright ↔ off
-  at 0.5 s while the stop is pending with `fired_slot_index == -2`);
-  `ENCODER_PUSH` stops all clips.
+  synced to the song's beat while the stop is pending with
+  `fired_slot_index == -2`); `ENCODER_PUSH` stops all clips.
 - `REVERSE` toggles Clip/Device detail view on Shift page (LED dim Clip, bright
   Device, off hidden); Basic page REVERSE remains undo.
 

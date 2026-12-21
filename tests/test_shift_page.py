@@ -673,6 +673,39 @@ class ShiftClipGridTests(unittest.TestCase):
             IndexedPadColour(F1BaseColour.BLUE, PadFlashState.DIM),
         )
 
+    def test_blink_phase_syncs_to_current_song_beats(self):
+        song, tracks, _returns = make_shift_song(4, 4, 2)
+        green = add_clip(tracks[0], 0, color=0x00E676)
+        clock = FakeClock(12.34)  # free-running clock phase differs from beat phase
+        controller, surface, logs, backend = build_controller(
+            song, clock=clock
+        )
+        activate_shift(controller)
+        green.is_triggered = True
+        song.start_playing()
+
+        song.current_song_time = 0.10
+        controller.tick()
+        self.assertEqual(
+            controller.shift_pad_colour(0),
+            IndexedPadColour(F1BaseColour.GREEN, PadFlashState.BRIGHT),
+        )
+
+        song.current_song_time = 0.60
+        controller.tick()
+        self.assertEqual(controller.shift_pad_colour(0), PadColour.OFF)
+
+        song.current_song_time = 0.90
+        controller.tick()
+        self.assertEqual(controller.shift_pad_colour(0), PadColour.OFF)
+
+        song.current_song_time = 1.10
+        controller.tick()
+        self.assertEqual(
+            controller.shift_pad_colour(0),
+            IndexedPadColour(F1BaseColour.GREEN, PadFlashState.BRIGHT),
+        )
+
     def test_audio_clip_and_triggered_not_recording_colors(self):
         song, tracks, _returns = make_shift_song(4, 4, 2)
         slot = add_clip(tracks[0], 0, color=0xFF3636, audio=True)
@@ -1185,6 +1218,30 @@ class ShiftMixerTests(unittest.TestCase):
         tracks[0].playing_slot_index = -1
         controller.tick()
         self.assertEqual(controller.shift_button_led("S1"), LedState.OFF)
+
+    def test_s_button_pending_stop_blinks_on_song_beats(self):
+        song, tracks, _returns = make_shift_song(4, 4, 2)
+        slot = add_clip(tracks[0], 0)
+        slot.fire()
+        clock = FakeClock(3.7)
+        controller, surface, logs, backend = build_controller(
+            song, clock=clock
+        )
+        activate_shift(controller)
+        tracks[0].fired_slot_index = -2
+        song.start_playing()
+
+        song.current_song_time = 0.10
+        controller.tick()
+        self.assertEqual(controller.shift_button_led("S1"), LedState.BRIGHT)
+
+        song.current_song_time = 0.60
+        controller.tick()
+        self.assertEqual(controller.shift_button_led("S1"), LedState.OFF)
+
+        song.current_song_time = 2.10
+        controller.tick()
+        self.assertEqual(controller.shift_button_led("S1"), LedState.BRIGHT)
 
     def test_stop_track_failure_and_stop_all(self):
         song, tracks, _returns = make_shift_song(4, 4, 2)

@@ -497,10 +497,12 @@ beside `TraktorKontrolF1.ncs`.
   RGB palette) to the nearest F1 Indexed base colour; if the clip has no usable
   color, fall back to the track color, then default blue.
 - Clip state encoding: empty/off; stopped = dim clip colour; playing = bright
-  clip colour; triggered/queued = software blink bright clip colour ↔ off at a
-  0.5 s cycle; triggered recording = red blink bright ↔ off; recording = red
-  blink bright ↔ off. Tick refresh updates pad colors/blink phase as Live's
-  clip state changes.
+  clip colour; triggered/queued = software blink bright clip colour ↔ off
+  synced to the playing song's beats (bright on the first half of each beat,
+  off on the second half; free-running 0.25 s half-period fallback while
+  transport is stopped); triggered recording = red blink bright ↔ off;
+  recording = red blink bright ↔ off. Tick refresh updates pad colors/blink
+  phase as Live's clip state and beat position change.
 
 ### 7.5 Track Controls layer
 
@@ -575,9 +577,10 @@ Vertical lane columns, bottom -> top pads:
   with status when the lane has no active clip; missing lane inert.
 - LEDs bright when that lane's track has a playing/recording/triggered clip;
   if a stop is pending (`Track.fired_slot_index == -2`, e.g. waiting for launch
-  quantization to stop the clip), the S LED software-blinks bright ↔ off at a
-  0.5 s cycle; off otherwise and once the stop completes. Updated on
-  launch/stop and tick.
+  quantization to stop the clip), the S LED software-blinks bright ↔ off
+  synced to the playing song's beats (bright first half of each beat, off
+  second half; 0.25 s half-period fallback while transport is stopped); off
+  otherwise and once the stop completes. Updated on launch/stop and tick.
 - `ENCODER_PUSH` stops all clips (`Song.stop_all_clips()`), status
   `F1: Stopped all clips` or failure status.
 
@@ -611,7 +614,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (572 tests).
+  (574 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

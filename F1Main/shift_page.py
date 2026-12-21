@@ -515,6 +515,13 @@ class ShiftPage:
             )
 
     def _blink_on(self) -> bool:
+        # When the transport is running, sync blink phase to the song's beat
+        # position (Song.current_song_time is in beats): bright on the first
+        # half of each beat, off on the second half. With transport stopped,
+        # fall back to a free-running 0.25 s half-period clock.
+        if safe_bool(self._backend.song_is_playing):
+            beats = safe_float(self._backend.song_current_time, default=0.0)
+            return (beats % 1.0) < 0.5
         now = safe_float(self._clock, default=0.0)
         half = SHIFT_BLINK_HALF_PERIOD
         return int(now / half) % 2 == 0

@@ -1162,14 +1162,16 @@ authoritative details are in [current-features.md](current-features.md).
       report `F1Main: failed to create a clip in the selected clip slot`; missing window
       cells report `F1: no clip slot at this position`.
 - [ ] Clip pads show pad colors: stopped dim clip color, playing bright clip
-      color, triggered/queued software-blinks bright color ↔ off at ~0.5 s
-      cycle while waiting to launch, recording/triggered recording red
+      color, triggered/queued software-blinks bright color ↔ off synced to the
+      song's beat while waiting to launch, recording/triggered recording red
       bright ↔ off blink, empty off; track color fallback and default blue
       fallback. Live external color/play/stop changes refresh on tick.
 - [ ] Queue a clip launch under launch quantization (while another clip plays)
-      and confirm the queued clip's pad blinks until it starts playing, then
-      becomes steady bright; confirm the blink stops if playback starts/stops
-      or the queue is removed.
+      and confirm the queued clip's pad blinks in time with the song's beat
+      (bright on the beat / first half, off on the second half) until it starts
+      playing, then becomes steady bright. Change the set tempo and verify the
+      blink rate follows; with transport stopped the 0.25 s half-period
+      fallback applies.
 - [ ] Confirm exact Indexed flash/dim values look distinct on hardware; adjust
       palette mapping only if controller Indexed table differs.
 
@@ -1215,9 +1217,10 @@ authoritative details are in [current-features.md](current-features.md).
       turned; LED bright when lane clip playing/recording/triggered, off
       otherwise; status for no clip/failure.
 - [ ] With launch quantization active, tap S1 (or another S button) to stop a
-      playing lane clip: the S LED blinks bright ↔ off while the stop is
-      pending, then turns off when the clip actually stops. If the stop is
-      canceled/fails, the LED returns to its steady state.
+      playing lane clip: the S LED blinks bright ↔ off synced to the song's
+      beat while the stop is pending, then turns off when the clip actually
+      stops. If the stop is canceled/fails, the LED returns to its steady
+      state.
 - [ ] `ENCODER_PUSH` stops all clips with status; failure safe.
 - [ ] Mixer write failures report `F1Main: failed to set mixer control` /
       `failed to set track pan`.
