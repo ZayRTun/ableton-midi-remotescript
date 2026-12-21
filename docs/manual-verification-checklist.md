@@ -267,7 +267,9 @@
   immediately moves to clip 2; switching to the step/select page in Steps mode
   already targets clip 2 (grid/scale/playhead) without pressing BROWSE or
   another control first; the F1 step-page pads should already show clip 2's
-  step grid on page switch. Pressing an empty clip pad does not change the
+  step grid on page switch and the playhead should move with the playing clip
+  even if Steps mode was already latched while on the session page (no extra
+  button press required). Pressing an empty clip pad does not change the
   highlighted clip.
 - [ ] **ST2 — First step ON creates 1-bar clip + notes (silent)**: On an
   empty MIDI clip slot, enter Steps, press step 1 (top-left pad, CC 32).

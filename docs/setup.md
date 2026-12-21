@@ -490,7 +490,10 @@ another clip with a clip pad, the launched clip is already the Select/Steps
 target when you switch to the step/select page. The Basic pad/button LEDs are
 pre-rendered on their disjoint Basic CCs at that moment (no Basic display CC
 is sent while the Shift page is active), so the step-page grid is ready on
-page switch.
+page switch. While the session page stays active in Steps mode, every playhead
+step change keeps pre-rendering the hidden Basic step pads/page LEDs, so the
+playhead moves on the physical step page without waiting for a step-page
+event.
 
 Switching to Steps with an audio/non-MIDI clip or on an audio/empty track
 reports the corresponding status message safely.

@@ -191,7 +191,10 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   in Live and refreshes the Basic Select/Steps context, so the launched clip
   is already the target when you later switch to the step/select page. Manual
   clip selection in Live always wins; empty/failed launches never change the
-  highlighted slot.
+  highlighted slot. While the session page remains active in Steps mode, each
+  playhead step change continues pre-rendering the hidden Basic step pads and
+  page LEDs on disjoint Basic CCs, so the playhead is already moving on the
+  physical step page without needing a step-page event first.
 
 ### Step cells and editing
 
@@ -597,7 +600,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (566 tests).
+  (567 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

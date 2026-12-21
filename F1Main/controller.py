@@ -584,6 +584,16 @@ class SequencerController:
             if self._shift_page.active:
                 self._shift_page.tick()
         else:
+            if self._pad_mode is PadMode.STEPS and (
+                self._playhead_step != previous_playhead
+                or self._step_page != previous_page
+            ):
+                # Session page is active, but the physical step page may be
+                # the one the user is viewing (physical page switches send no
+                # MIDI, so active_page has not switched yet). Keep the hidden
+                # Basic step grid/playhead pre-rendered on disjoint Basic CCs.
+                self._render_pads(include_hidden_page=True)
+                self._render_button_leds(include_hidden_page=True)
             self._shift_page.tick()
 
     def _current_track_mode(self) -> TrackMode:

@@ -1,6 +1,6 @@
 import unittest
 
-from F1Main.control_map import PAGE_BASIC, PAGE_SHIFT
+from F1Main.control_map import PAGE_BASIC, PAGE_SHIFT, flip_pad_rows
 from F1Main.device_controls import (
     NO_CONTEXT_DEVICE_MESSAGE,
     VALUE_SCALING_LATCH_TOLERANCE,
@@ -456,6 +456,38 @@ class ShiftClipGridTests(unittest.TestCase):
         controller.handle(ButtonPress(name="SIZE", page=PAGE_BASIC))
         self.assertIs(song.view.highlighted_clip_slot, clip1)
         self.assertIs(backend.selected_clip_slot(), clip1)
+
+    def test_playhead_updates_hidden_basic_steps_grid_while_shift_page_active(self):
+        song, tracks, _returns = make_shift_song(2, 4, 2)
+        add_clip(tracks[0], 0, name="Clip 1")
+        slot1 = add_clip(tracks[0], 1, name="Clip 2")
+        controller, surface, logs, backend = build_controller(song)
+
+        # Steps mode latched on the step page, then switch to the session page.
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(ButtonRelease(name="BROWSE"))
+        self.assertEqual(controller.pad_mode.name, "STEPS")
+
+        slot1.clip.playing_position = 0.0
+        song.start_playing()
+        controller.handle(shift_pad(4))  # launch clip 2 on track 1 from session page
+        self.assertEqual(controller.active_page, PAGE_SHIFT)
+        self.assertIs(song.view.highlighted_clip_slot, slot1)
+        self.assertEqual(controller.playhead_step, 1)
+        self.assertEqual(
+            surface.pad_colours[flip_pad_rows(0)], PadColour.PLAYHEAD
+        )
+
+        # Background tick while still on the session page must pre-render the
+        # playhead movement for the hidden Basic step page.
+        slot1.clip.playing_position = 0.25
+        controller.tick()
+
+        self.assertEqual(controller.active_page, PAGE_SHIFT)
+        self.assertEqual(controller.playhead_step, 2)
+        self.assertEqual(
+            surface.pad_colours[flip_pad_rows(1)], PadColour.PLAYHEAD
+        )
 
     def test_audio_clip_launch_and_missing_or_empty_slots(self):
         song, tracks, _returns = make_shift_song(2, 2, 2)
