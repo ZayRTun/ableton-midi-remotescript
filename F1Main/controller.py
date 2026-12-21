@@ -566,6 +566,10 @@ class SequencerController:
             self._show_info(
                 "F1: %s scale — %s" % (source, self._scale_summary())
             )
+        if selection_changed and self._pad_mode is PadMode.STEPS:
+            hint = self._pending_copy_hint()
+            if hint is not None:
+                self._show_info("F1: Pending page copy — %s" % hint)
 
     def _observed_song_scale(self):
         root_raw = safe_call(self._backend.song_root_note, default=0)
@@ -984,6 +988,26 @@ class SequencerController:
                 )
                 for note in notes
             )
+        )
+
+    def _pending_copy_hint(self) -> str | None:
+        if self._clip_state.kind is not ClipKind.MIDI:
+            return None
+        key = self._clip_copy_key()
+        if key is None:
+            return None
+        baseline = self._pending_copy_baselines.get(key)
+        current_pages = self._pages_from_steps(self._sequence_steps)
+        if baseline is None or current_pages <= baseline:
+            return None
+        source_label = "P1" if baseline == 1 else "P1-P%d" % baseline
+        target_label = ", ".join(
+            "P%d" % (page + 1)
+            for page in range(baseline, current_pages)
+        )
+        return "S1 + Encoder Push copies %s into %s" % (
+            source_label,
+            target_label,
         )
 
     def _page_index_for_note(self, note):
@@ -2117,15 +2141,16 @@ class SequencerController:
             self._render_pads()
             self._render_button_leds()
         self._show_display(new_steps)
-        self._show_info(
-            "F1: Loop length %d steps (%d bar%s) — %s"
-            % (
-                new_steps,
-                new_pages,
-                "" if new_pages == 1 else "s",
-                "clip" if has_clip else "pending clip",
-            )
+        message = "F1: Loop length %d steps (%d bar%s) — %s" % (
+            new_steps,
+            new_pages,
+            "" if new_pages == 1 else "s",
+            "clip" if has_clip else "pending clip",
         )
+        hint = self._pending_copy_hint()
+        if hint is not None:
+            message += " — " + hint
+        self._show_info(message)
 
     def _show_gate_slide_info(
         self, parameter, value, global_index: int

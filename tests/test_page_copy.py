@@ -72,6 +72,10 @@ class PageCopyTests(unittest.TestCase):
         self.assertEqual(c.sequence_steps, 32)
         self.assertEqual(_clip_notes(clip), [(60, 0.0, 0.25, 100)])
         self.assertEqual(c.pad_mode, PadMode.STEPS)
+        self.assertIn(
+            "S1 + Encoder Push copies P1 into P2",
+            surface.status_messages[-1],
+        )
 
         self._copy(c)
         self.assertEqual(
@@ -383,6 +387,35 @@ class PageCopyTests(unittest.TestCase):
         )
         self.assertEqual(
             [(n.pitch, n.start_time) for n in clip_b.notes], [(65, 0.0)]
+        )
+
+    def test_returning_to_clip_with_pending_copy_shows_hint(self):
+        note = {"pitch": 60, "start_time": 0.0, "duration": 0.25, "velocity": 100}
+        track = _track()
+        song = FakeSong(tracks=[track], root_note=0)
+        song.select_track(track, 0)
+        track.clip_slots[0].create_clip(4.0)
+        clip_a = track.clip_slots[0].clip
+        clip_a.add_new_notes({"notes": [note]})
+        track.clip_slots[1].create_clip(4.0)
+        clip_b = track.clip_slots[1].clip
+        clip_b.add_new_notes({"notes": [note]})
+        clock = FakeClock()
+        c, surface, logs, backend = build_controller(
+            song=song, bridge=FakeNoteBridge(), clock=clock
+        )
+        c.handle(ButtonPress(name="BROWSE"))
+        self._extend(c, 1)
+
+        song.select_track(track, clip_slot_index=1)
+        c.handle(Refresh())
+        song.select_track(track, clip_slot_index=0)
+        c.handle(Refresh())
+        self.assertIn(
+            "Pending page copy", surface.status_messages[-1]
+        )
+        self.assertIn(
+            "copies P1 into P2", surface.status_messages[-1]
         )
 
     def test_copy_with_step_held_or_other_s_buttons_does_not_run(self):
