@@ -169,6 +169,8 @@ class DeviceParameter:
     min: float
     max: float
     value: float
+    is_quantized: bool = False
+    value_items: tuple[str, ...] = ()
 
 
 class LiveBackend(Protocol):
@@ -552,6 +554,26 @@ def _float_attribute(source, name, default):
         return float(default)
 
 
+def _bool_attribute(source, name, default=False):
+    try:
+        return bool(getattr(source, name, default))
+    except Exception:
+        return bool(default)
+
+
+def _parameter_value_items(raw) -> tuple[str, ...]:
+    try:
+        items = getattr(raw, "value_items", None) or ()
+    except Exception:
+        return ()
+    if isinstance(items, (str, bytes)):
+        return ()
+    try:
+        return tuple(str(item) for item in items)
+    except Exception:
+        return ()
+
+
 def _drum_pads_by_note(device) -> dict:
     pads_by_note = {}
     for attribute in ("drum_pads", "visible_drum_pads"):
@@ -804,6 +826,10 @@ class LomLiveBackend:
                     min=minimum,
                     max=maximum,
                     value=value,
+                    is_quantized=_bool_attribute(
+                        raw, "is_quantized", False
+                    ),
+                    value_items=_parameter_value_items(raw),
                 )
             )
         return tuple(parameters)

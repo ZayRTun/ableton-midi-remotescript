@@ -407,7 +407,7 @@ Numeric codes sent by the script:
 | S1 press (Chords Select only) | `1`–`8` or `1`–`15` | 1-based chord formula index in the active family: scale-bound `1` Triad … `8` Octave; Chromatic `1` Major … `15` Trichord. Wraps to `1`; see section 8.4 and [control-framework.md](control-framework.md) section 7.4. |
 | S2 press (Chords Select only) | `1`, `2`, `0` | New inversion after cycling: first press `1`, second `2`, third wraps to `0` (root). |
 | Select pad press / encoder selection cycle | `1`–`16` or `1`–`N` | Drum pad number `1`–`16` (local to the 16-pad window); melodic note scale degree `1`–`N` (usually `1`–`7`); chord root degree `1`–`N`. |
-| S3/S4 outside the overlay | `1`–`NN` | Device parameter bank number (intended as two-digit `01`–`NN`); script sends integer 1–NN. |
+| `CAPTURE` + encoder (device bank) | `1`–`N` | Device parameter bank number; status shows bank name and control names (Drift has three curated personal banks before `Default 1`, `Default 2`, ...). |
 | Held-step parameter edit | See table below | Armed parameter's current value on every encoder tick. |
 
 Held-step edit values:
@@ -724,21 +724,34 @@ overlay. This is independent of the armed step parameter.
 - **Context device**: Drum mode = first device in the active drum pad's first
   chain; Melodic mode = the selected ("blue hand") device on the selected
   track. No device/parameter = idle.
+- **Curated Drift performance banks**: Drift uses three personal banks
+  matched by parameter name before its default banks:
+  `Osc 1 + Amp Env` (Osc 1 Wave/Shape/Oct/Gain on K; Env 1 ADSR on F),
+  `Filter + Filter Env` (LP Freq, LP Res, HP Freq, LP Mod Amt 1 on K; Env 2
+  ADSR on F), and `Osc 2 + Character` (Osc 2 Wave/Shape/Oct/Gain on K; Osc 2
+  Detune, LP Type, Noise Gain, Volume on F). Remaining real Drift parameters
+  then appear in original order as compacted `Default 1`, `Default 2`, ...
+  banks, excluding parameters already in personal banks. Other devices use
+  default banks from bank 1.
 - **Bank navigation**: hold `CAPTURE` and turn the encoder clockwise/next or
   counter-clockwise/previous; banks wrap. The display shows bank `1`–`N` and
-  status shows `F1: Parameter bank N/M — K: <names>; F: <names>`. Pressing
-  and holding `CAPTURE` does not toggle recording; a tap on release still
-  toggles record/overdub in Select (Steps unavailable status).
+  status shows `F1: Parameter bank N/M — <bank name> — K: <names>; F: <names>`.
+  Pressing and holding `CAPTURE` does not toggle recording; a tap on release
+  still toggles record/overdub in Select (Steps unavailable status).
 - **Bank memory**: each track + device keeps its last bank; switching away
   and back restores it. First visit starts at bank 1. In-session only.
 - **Value scaling**: after a bank/device/track change, movement immediately
   changes the parameter and scales smoothly toward the nearest rail until
   physical and parameter positions converge, then tracks 1:1. The first CC
   after startup seeds the physical position; no pickup wait is required.
-- **Display**: successful knob/fader writes show the parameter's normalized
-  value 0–127 on the display. A failed write reports
-  `PARAMETER_WRITE_FAILED_MESSAGE` and leaves the display unchanged. No
-  device reports `NO_CONTEXT_DEVICE_MESSAGE`.
+- **Display/status**: successful continuous writes show the parameter's
+  normalized value 0–127 on the display and `F1: <name> — <value>` in status.
+  Quantized/selector parameters (Osc 1 Wave, Osc 2 Wave, LP Type, switches)
+  step through their value items; the display shows the 1-based option number
+  and status shows the option name (e.g. `F1: LP Type — Bandpass`). A failed
+  write reports `PARAMETER_WRITE_FAILED_MESSAGE` and leaves the display
+  unchanged. Unassigned controls (partial banks/missing layout slots) are
+  inert; no context device reports `NO_CONTEXT_DEVICE_MESSAGE`.
 
 ### 8.8 SIZE and held-step parameter editing
 

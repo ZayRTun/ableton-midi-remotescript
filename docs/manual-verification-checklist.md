@@ -397,19 +397,28 @@
 
 ## 8. Device controls (K1–K4, F1–F4) and parameter banks (CAPTURE + encoder)
 
-- [ ] **V1 — Filtered parameters**: Select the Drift instrument track. Move
-      K1. Expected: it changes the first real Drift parameter, not Drift
-      power/on-off. Verify `Device On`/`Device Active` are not mapped and the
-      instrument stays enabled.
+- [ ] **V1 — Drift personal banks**: Select the Drift instrument track. Move
+      K1-F4. Expected: Bank 1 `Osc 1 + Amp Env` maps K1 Osc 1 Wave, K2 Osc 1
+      Shape, K3 Osc 1 Oct, K4 Osc 1 Gain, and F1-F4 Env 1 ADSR; Drift power
+      remains on. `CAPTURE+encoder` moves to Bank 2 `Filter + Filter Env` (K1
+      LP Freq, K2 LP Res, K3 HP Freq, K4 LP Mod Amt 1; F1-F4 Env 2 ADSR) and
+      Bank 3 `Osc 2 + Character` (K1 Osc 2 Wave, K2 Shape, K3 Oct, K4 Gain;
+      F1 Osc 2 Detune, F2 LP Type, F3 Noise Gain, F4 Volume). Move a control
+      on each and confirm the named parameter changes.
+- [ ] **V1b — Default remainder banks**: Continue `CAPTURE+encoder` to Bank 4
+      (`Default 1`) and later. Expected: remaining real Drift params in
+      original order compacted 8 per bank, with none of the personal-bank
+      params duplicated; status names the bank and parameters. If Drift lacks
+      an optional mapped param, only that slot is inert.
 - [ ] **V2 — Context device**: Melodic mode targets the blue-hand device; Drum
       mode targets the first device of the active pad's first chain. Move
       K1–F4 and confirm parameters 1–8 of that device change.
 - [ ] **V3 — Bank navigation**: With a device having >8 parameters, hold
       CAPTURE and turn the encoder clockwise, then counterclockwise. Expected:
       bank wraps (display `2`, then `1` or `2/2`); status shows
-      `F1: Parameter bank N/M — K: ...; F: ...`; K/F control the new bank's
-      parameters; bank change writes no parameter. Release CAPTURE: record
-      state must not change.
+      `F1: Parameter bank N/M — <bank name> — K: ...; F: ...`; K/F control
+      the new bank's parameters; bank change writes no parameter. Release
+      CAPTURE: record state must not change.
 - [ ] **V4 — CAPTURE tap**: Press and release CAPTURE without turning the
       encoder. Expected: Select record/overdub toggles on release; pressing
       and holding CAPTURE alone does not toggle record. In Steps, tap reports
@@ -424,10 +433,13 @@
       the parameter changes immediately without pickup wait; movement is
       scaled and converges smoothly, then tracks 1:1 near the rail. No jump
       on the first movement; first CC after startup only seeds position.
-- [ ] **V7 — Parameter value display**: While turning K1–K4/F1–F4, the F1
-      display shows the parameter's normalized value 0–127 (100–127 as
-      00–27+dot). Failed writes do not change the display and report
-      `F1Main: failed to set device parameter`.
+- [ ] **V7 — Parameter value display/status**: While turning K1–K4/F1–F4,
+      continuous parameters show normalized 0–127 on the display and
+      `F1: <name> — <value>` in status. Quantized parameters (Osc 1 Wave,
+      Osc 2 Wave, LP Type) step cleanly through options; display shows the
+      1-based option number and status shows option name. Repeating the same
+      option is inert. Failed writes leave display/status unchanged apart
+      from `F1Main: failed to set device parameter`.
 - [ ] **V8 — Controls in Select/Steps/overlay**: Repeat K/F moves and bank
       navigation in Select, Steps, and with Scale/Key overlay open. Expected:
       device controls work in all modes; CAPTURE+encoder takes precedence over

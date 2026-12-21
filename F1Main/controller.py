@@ -3100,26 +3100,33 @@ class SequencerController:
         )
 
     def _on_knob_value(self, index: int, value: int) -> None:
-        display_value = self._device_controls.handle_knob(
+        feedback = self._device_controls.handle_knob(
             self._track_mode,
             self._active_selection,
             index,
             value,
             self._report_status,
         )
-        if display_value is not None:
-            self._show_display(display_value)
+        self._show_control_feedback(feedback)
 
     def _on_fader_value(self, index: int, value: int) -> None:
-        display_value = self._device_controls.handle_fader(
+        feedback = self._device_controls.handle_fader(
             self._track_mode,
             self._active_selection,
             index,
             value,
             self._report_status,
         )
-        if display_value is not None:
-            self._show_display(display_value)
+        self._show_control_feedback(feedback)
+
+    def _show_control_feedback(self, feedback) -> None:
+        if feedback is None:
+            return
+        self._show_display(feedback.display_value)
+        self._show_info(
+            "F1: %s — %s"
+            % (feedback.parameter_name, feedback.value_label)
+        )
 
     def _on_capture_release(self) -> None:
         pressed = self._capture_pressed
@@ -3150,7 +3157,11 @@ class SequencerController:
             parts.append("K: " + ", ".join(knobs))
         if faders:
             parts.append("F: " + ", ".join(faders))
-        message = "F1: Parameter bank %d/%d" % (bank.number, bank.count)
+        message = "F1: Parameter bank %d/%d — %s" % (
+            bank.number,
+            bank.count,
+            bank.name,
+        )
         if parts:
             message += " — " + "; ".join(parts)
         self._show_info(message)

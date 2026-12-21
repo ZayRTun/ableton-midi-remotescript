@@ -450,14 +450,17 @@ class DeviceParameterDisplayTests(unittest.TestCase):
         send_control(controller, 0, 127)
         self.assertAlmostEqual(device.parameters[0].value, 20.0)
         self.assertEqual(controller.display_value, 127)
+        self.assertEqual(surface.status_messages[-1], "F1: Cutoff — 127")
 
         # F1 maps to the fifth parameter; its display also uses 0-127.
         send_control(controller, 4, 64)
         send_control(controller, 4, 0)
         self.assertAlmostEqual(device.parameters[4].value, 0.0)
         self.assertEqual(controller.display_value, 0)
+        self.assertEqual(surface.status_messages[-1], "F1: Level — 0")
         send_control(controller, 4, 32)
         self.assertEqual(controller.display_value, 32)
+        self.assertEqual(surface.status_messages[-1], "F1: Level — 32")
 
     def test_failed_parameter_write_does_not_change_display(self):
         device = FakeDevice(
@@ -578,7 +581,7 @@ class DeviceBankNavigationTests(unittest.TestCase):
         self.assertFalse(song.session_record)
         self.assertEqual(controller.display_value, 2)
         self.assertIn(
-            "F1: Parameter bank 2/2 — K: P8, P9, P10, P11; F: P12, P13, P14, P15",
+            "F1: Parameter bank 2/2 — Default 2 — K: P8, P9, P10, P11; F: P12, P13, P14, P15",
             surface.status_messages[-1],
         )
 
@@ -716,6 +719,427 @@ class DeviceBankNavigationTests(unittest.TestCase):
         track.view.selected_device = device_a
         controller.handle(Refresh())
         self.assertEqual(controller._device_controls.bank_number, 2)
+
+DRIFT_PERSONAL_NAMES = (
+    "Osc 1 Wave",
+    "Osc 1 Shape",
+    "Osc 1 Oct",
+    "Osc 1 Gain",
+    "Env 1 Attack",
+    "Env 1 Decay",
+    "Env 1 Sustain",
+    "Env 1 Release",
+    "LP Freq",
+    "LP Res",
+    "HP Freq",
+    "LP Mod Amt 1",
+    "Env 2 Attack",
+    "Env 2 Decay",
+    "Env 2 Sustain",
+    "Env 2 Release",
+    "Osc 2 Wave",
+    "Osc 2 Shape",
+    "Osc 2 Oct",
+    "Osc 2 Gain",
+    "Osc 2 Detune",
+    "LP Type",
+    "Noise Gain",
+    "Volume",
+)
+
+DRIFT_EXTRA_NAMES = (
+    "Glide Time",
+    "LFO Mode",
+    "Voice Count",
+    "Drift",
+    "Noise On",
+    "Transpose",
+    "Osc 2 Flt On",
+    "Spread",
+    "Strength",
+    "Thickness",
+)
+
+
+def make_drift_device(
+    extras=DRIFT_EXTRA_NAMES, omit=(), quantized=False
+):
+    names = ["Device On", *reversed(DRIFT_PERSONAL_NAMES), *extras]
+    parameters = []
+    for name in names:
+        if name in omit:
+            continue
+        kwargs = {"name": name, "value": 0.5, "min": 0.0, "max": 1.0}
+        if quantized and name in ("Osc 1 Wave", "Osc 2 Wave"):
+            kwargs.update(
+                value=0.0,
+                min=0.0,
+                max=4.0,
+                is_quantized=True,
+                value_items=["Sine", "Triangle", "Saw", "Square", "Wavetable"],
+            )
+        elif quantized and name == "LP Type":
+            kwargs.update(
+                value=0.0,
+                min=0.0,
+                max=2.0,
+                is_quantized=True,
+                value_items=["Lowpass", "Highpass", "Bandpass"],
+            )
+        parameters.append(FakeDeviceParameter(**kwargs))
+    return FakeDevice(name="Drift", parameters=parameters)
+
+
+def _enter_bank(controller, delta):
+    controller.handle(ButtonPress(name="CAPTURE"))
+    controller.handle(EncoderDelta(delta=delta))
+    controller.handle(ButtonRelease(name="CAPTURE"))
+
+
+class DriftPersonalBankTests(unittest.TestCase):
+    def _setup(self, **kwargs):
+        device = make_drift_device(**kwargs)
+        song, track, _ = melodic_device_song(device=device)
+        controller, surface, logs, backend = build_controller(song)
+        by_name = {parameter.name: parameter for parameter in device.parameters}
+        return device, by_name, controller, surface
+
+    def _assert_bank_controls(self, controller, by_name, expected):
+        self.assertEqual(len(expected), 8)
+        for control_index, name in enumerate(expected):
+            send_control(controller, control_index, 64)
+            send_control(controller, control_index, 127)
+            self.assertAlmostEqual(
+                by_name[name].value,
+                1.0,
+                msg="%s at control %d" % (name, control_index),
+            )
+
+    def test_drift_personal_banks_map_by_name_not_raw_order(self):
+        device, by_name, controller, surface = self._setup()
+
+        self.assertEqual(controller._device_controls.bank_number, 1)
+        self.assertEqual(
+            controller._device_controls.bank_name, "Osc 1 + Amp Env"
+        )
+        self._assert_bank_controls(
+            controller,
+            by_name,
+            (
+                "Osc 1 Wave",
+                "Osc 1 Shape",
+                "Osc 1 Oct",
+                "Osc 1 Gain",
+                "Env 1 Attack",
+                "Env 1 Decay",
+                "Env 1 Sustain",
+                "Env 1 Release",
+            ),
+        )
+        self.assertEqual(by_name["LP Freq"].value, 0.5)
+
+        _enter_bank(controller, 1)
+        self.assertEqual(controller.display_value, 2)
+        self.assertIn(
+            "F1: Parameter bank 2/5 — Filter + Filter Env — K: LP Freq, LP Res, HP Freq, LP Mod Amt 1; F: Env 2 Attack, Env 2 Decay, Env 2 Sustain, Env 2 Release",
+            surface.status_messages[-1],
+        )
+        self._assert_bank_controls(
+            controller,
+            by_name,
+            (
+                "LP Freq",
+                "LP Res",
+                "HP Freq",
+                "LP Mod Amt 1",
+                "Env 2 Attack",
+                "Env 2 Decay",
+                "Env 2 Sustain",
+                "Env 2 Release",
+            ),
+        )
+        self.assertEqual(by_name["Osc 2 Wave"].value, 0.5)
+
+        _enter_bank(controller, 1)
+        self.assertEqual(controller.display_value, 3)
+        self.assertIn(
+            "F1: Parameter bank 3/5 — Osc 2 + Character — K: Osc 2 Wave, Osc 2 Shape, Osc 2 Oct, Osc 2 Gain; F: Osc 2 Detune, LP Type, Noise Gain, Volume",
+            surface.status_messages[-1],
+        )
+        self._assert_bank_controls(
+            controller,
+            by_name,
+            (
+                "Osc 2 Wave",
+                "Osc 2 Shape",
+                "Osc 2 Oct",
+                "Osc 2 Gain",
+                "Osc 2 Detune",
+                "LP Type",
+                "Noise Gain",
+                "Volume",
+            ),
+        )
+        self.assertEqual(by_name["LP Freq"].value, 1.0)
+
+    def test_drift_default_banks_compact_remaining_parameters(self):
+        device, by_name, controller, surface = self._setup()
+
+        _enter_bank(controller, 1)
+        _enter_bank(controller, 1)
+        _enter_bank(controller, 1)
+        self.assertEqual(controller.display_value, 4)
+        self.assertIn(
+            "F1: Parameter bank 4/5 — Default 1 — K: Glide Time, LFO Mode, Voice Count, Drift; F: Noise On, Transpose, Osc 2 Flt On, Spread",
+            surface.status_messages[-1],
+        )
+        self._assert_bank_controls(
+            controller,
+            by_name,
+            DRIFT_EXTRA_NAMES[:8],
+        )
+
+        _enter_bank(controller, 1)
+        self.assertEqual(controller.display_value, 5)
+        self.assertIn(
+            "F1: Parameter bank 5/5 — Default 2 — K: Strength, Thickness",
+            surface.status_messages[-1],
+        )
+        send_control(controller, 0, 64)
+        send_control(controller, 0, 127)
+        send_control(controller, 1, 64)
+        send_control(controller, 1, 127)
+        self.assertAlmostEqual(by_name["Strength"].value, 1.0)
+        self.assertAlmostEqual(by_name["Thickness"].value, 1.0)
+
+        # Wrap back to bank 1 and confirm personal bank name.
+        _enter_bank(controller, 1)
+        self.assertEqual(controller.display_value, 1)
+        self.assertIn(
+            "F1: Parameter bank 1/5 — Osc 1 + Amp Env", surface.status_messages[-1]
+        )
+
+    def test_drift_missing_non_signature_parameter_leaves_control_empty(self):
+        device, by_name, controller, surface = self._setup(omit=("Noise Gain",))
+        _enter_bank(controller, 1)
+        _enter_bank(controller, 1)  # bank 3, Osc 2 + Character
+
+        displays_before = len(surface.displays)
+        status_before = surface.status_messages[-1]
+        send_control(controller, 6, 64)  # F3 placeholder
+        send_control(controller, 6, 127)
+        self.assertEqual(len(surface.displays), displays_before)
+        self.assertEqual(surface.status_messages[-1], status_before)
+
+        # Following slot F4 still maps to Volume.
+        send_control(controller, 7, 64)
+        send_control(controller, 7, 127)
+        self.assertAlmostEqual(by_name["Volume"].value, 1.0)
+
+    def test_drift_with_only_personal_parameters_has_no_default_banks(self):
+        device, by_name, controller, surface = self._setup(extras=())
+        self.assertEqual(controller._device_controls.bank_count, 3)
+        _enter_bank(controller, 1)
+        _enter_bank(controller, 1)
+        self.assertEqual(controller.display_value, 3)
+        _enter_bank(controller, 1)
+        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(
+            controller._device_controls.bank_name, "Osc 1 + Amp Env"
+        )
+
+    def test_partial_drift_signature_falls_back_to_default_banks(self):
+        device, by_name, controller, surface = self._setup(omit=("LP Type",))
+        self.assertEqual(
+            controller._device_controls.bank_name, "Default 1"
+        )
+        # Raw order after filtered Device On begins with reversed personal list.
+        send_control(controller, 0, 64)
+        send_control(controller, 0, 127)
+        self.assertAlmostEqual(by_name["Volume"].value, 1.0)
+
+    def test_drift_bank_memory_restores_between_tracks(self):
+        device = make_drift_device()
+        track_a = FakeTrack(name="DriftTrack", devices=[device])
+        track_a.view.selected_device = device
+        other = make_device("Other", 8, value=0.5)
+        track_b = FakeTrack(name="OtherTrack", devices=[other])
+        track_b.view.selected_device = other
+        song = FakeSong(tracks=[track_a, track_b])
+        song.select_track(track_a)
+        controller, surface, logs, backend = build_controller(song)
+        by_name = {parameter.name: parameter for parameter in device.parameters}
+
+        _enter_bank(controller, 1)
+        _enter_bank(controller, 1)
+        self.assertEqual(controller._device_controls.bank_number, 3)
+
+        song.select_track(track_b)
+        controller.handle(Refresh())
+        self.assertEqual(controller._device_controls.bank_number, 1)
+
+        song.select_track(track_a)
+        controller.handle(Refresh())
+        self.assertEqual(controller._device_controls.bank_number, 3)
+        self.assertEqual(
+            controller._device_controls.bank_name, "Osc 2 + Character"
+        )
+        send_control(controller, 0, 64)
+        send_control(controller, 0, 127)
+        self.assertAlmostEqual(by_name["Osc 2 Wave"].value, 1.0)
+        self.assertEqual(by_name["LP Freq"].value, 0.5)
+
+    def test_drift_quantized_parameters_display_option_names(self):
+        device, by_name, controller, surface = self._setup(quantized=True)
+        wave = by_name["Osc 1 Wave"]
+
+        # Seed the physical position at option 0, then choose option 5.
+        send_control(controller, 0, 0)
+        send_control(controller, 0, 127)
+        self.assertEqual(wave.value, 4.0)
+        self.assertEqual(controller.display_value, 5)
+        self.assertEqual(
+            surface.status_messages[-1], "F1: Osc 1 Wave — Wavetable"
+        )
+
+        send_control(controller, 0, 32)
+        self.assertEqual(wave.value, 1.0)
+        self.assertEqual(controller.display_value, 2)
+        self.assertEqual(
+            surface.status_messages[-1], "F1: Osc 1 Wave — Triangle"
+        )
+
+        _enter_bank(controller, 1)
+        _enter_bank(controller, 1)  # Bank 3; F2 = LP Type
+        lp_type = by_name["LP Type"]
+        send_control(controller, 5, 0)
+        send_control(controller, 5, 127)
+        self.assertEqual(lp_type.value, 2.0)
+        self.assertEqual(controller.display_value, 3)
+        self.assertEqual(surface.status_messages[-1], "F1: LP Type — Bandpass")
+
+
+class QuantizedParameterEdgeTests(unittest.TestCase):
+    def test_quantized_value_scaling_and_duplicate_option_coalescing(self):
+        wave = FakeDeviceParameter(
+            name="Wave",
+            value=2.0,
+            min=0.0,
+            max=3.0,
+            is_quantized=True,
+            value_items=["Sine", "Triangle", "Saw", "Square"],
+        )
+        device = FakeDevice(name="Synth", parameters=[wave])
+        song, track, _ = melodic_device_song(device=device)
+        controller, surface, logs, backend = build_controller(song)
+
+        send_control(controller, 0, 0)
+        self.assertEqual(wave.value, 2.0)
+        send_control(controller, 0, 127)
+        self.assertEqual(wave.value, 3.0)
+        self.assertEqual(controller.display_value, 4)
+        self.assertEqual(surface.status_messages[-1], "F1: Wave — Square")
+
+        # Direct absolute movement now; repeated CC for the same option is inert.
+        send_control(controller, 0, 64)
+        self.assertEqual(wave.value, 2.0)
+        self.assertEqual(controller.display_value, 3)
+        self.assertEqual(surface.status_messages[-1], "F1: Wave — Saw")
+        count = len(surface.status_messages)
+        send_control(controller, 0, 64)
+        self.assertEqual(len(surface.status_messages), count)
+
+        send_control(controller, 0, 0)
+        self.assertEqual(wave.value, 0.0)
+        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(surface.status_messages[-1], "F1: Wave — Sine")
+
+    def test_quantized_boolean_without_value_items_steps_in_two_values(self):
+        gate = FakeDeviceParameter(
+            name="Gate",
+            value=1.0,
+            min=0.0,
+            max=1.0,
+            is_quantized=True,
+        )
+        device = FakeDevice(name="Synth", parameters=[gate])
+        song, track, _ = melodic_device_song(device=device)
+        controller, surface, logs, backend = build_controller(song)
+
+        send_control(controller, 0, 127)  # baseline matches current 1.0
+        send_control(controller, 0, 0)
+        self.assertEqual(gate.value, 0.0)
+        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(surface.status_messages[-1], "F1: Gate — 1")
+        send_control(controller, 0, 127)
+        self.assertEqual(gate.value, 1.0)
+        self.assertEqual(controller.display_value, 2)
+        self.assertEqual(surface.status_messages[-1], "F1: Gate — 2")
+
+    def test_quantized_write_failure_leaves_display_and_status_intact(self):
+        wave = FakeDeviceParameter(
+            name="Wave",
+            value=0.0,
+            min=0.0,
+            max=2.0,
+            is_quantized=True,
+            value_items=["Sine", "Triangle", "Saw"],
+        )
+        device = FakeDevice(name="Synth", parameters=[wave])
+        song, track, _ = melodic_device_song(device=device)
+        controller, surface, logs, backend = build_controller(song)
+        send_control(controller, 0, 0)
+        send_control(controller, 0, 127)
+        display_before = controller.display_value
+        status_before = surface.status_messages[-1]
+        backend.set_device_parameter = lambda *args: False
+        send_control(controller, 0, 64)
+        self.assertEqual(controller.display_value, display_before)
+        self.assertEqual(surface.status_messages[-1], "F1Main: failed to set device parameter")
+        self.assertNotEqual(surface.status_messages[-1], status_before)
+        self.assertEqual(wave.value, 2.0)
+
+
+class DeviceParameterMetadataTests(unittest.TestCase):
+    def test_backend_reads_quantized_and_value_items_metadata(self):
+        raw = FakeDeviceParameter(
+            name="Wave",
+            value=2.0,
+            min=0.0,
+            max=3.0,
+            is_quantized=True,
+            value_items=["Sine", "Triangle", "Saw", "Square"],
+        )
+        device = FakeDevice(name="Synth", parameters=[raw])
+        backend = FakeLomBackend(FakeSong())
+        parameters = backend.device_parameters(device)
+        self.assertEqual(len(parameters), 1)
+        self.assertTrue(parameters[0].is_quantized)
+        self.assertEqual(
+            parameters[0].value_items, ("Sine", "Triangle", "Saw", "Square")
+        )
+
+    def test_backend_malformed_value_items_is_safe(self):
+        class BadItems:
+            name = "Wave"
+            min = 0.0
+            max = 1.0
+            value = 0.5
+            is_quantized = True
+
+            @property
+            def value_items(self):
+                raise RuntimeError("unavailable")
+
+        class StringItems(BadItems):
+            value_items = "not-a-list"
+
+        backend = FakeLomBackend(FakeSong())
+        first = backend.device_parameters(FakeDevice(parameters=[BadItems()]))[0]
+        self.assertEqual(first.value_items, ())
+        second = backend.device_parameters(FakeDevice(parameters=[StringItems()]))[0]
+        self.assertEqual(second.value_items, ())
+
 
 class DeviceBackendTests(unittest.TestCase):
     def test_backend_device_parameters_read_and_write_with_clamping(self):

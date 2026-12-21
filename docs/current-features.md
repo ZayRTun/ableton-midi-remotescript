@@ -19,9 +19,11 @@ document wins.
   instrument track receiving it.
 - Device parameters are filtered to remove utility entries (`Device On`,
   `Device Active`). K1-K4 and F1-F4 control 8 real parameters per bank of the
-  selected/context device. Hold `CAPTURE` + turn the encoder to change banks;
-  banks are remembered per track + device. Knob/fader takeover uses value
-  scaling, and the display shows the normalized parameter value while moving.
+  selected/context device. Drift has three curated personal banks followed by
+  compacted default banks; other devices use default banks. Hold `CAPTURE` +
+  turn the encoder to change banks; banks are remembered per track + device.
+  Knob/fader takeover uses value scaling; continuous values show 0-127 on the
+  display, quantized values show their option number and name.
 
 ## 2. Track and clip context
 
@@ -77,6 +79,21 @@ document wins.
   LOM parameter indexes are preserved for writes. K1 starts on the first real
   parameter (for example Drift Cutoff or Rack Macro 1).
 - Bank size is 8: K1-K4 = positions 1-4, F1-F4 = positions 5-8; banks wrap.
+- **Curated Drift personal banks** are matched by normalized parameter name
+  (not raw LOM order), then remaining real Drift parameters follow in original
+  Live order, compacted 8 per bank as `Default 1`, `Default 2`, ...:
+  - `Osc 1 + Amp Env`: K `Osc 1 Wave`, `Osc 1 Shape`, `Osc 1 Oct`,
+    `Osc 1 Gain`; F `Env 1 Attack`, `Env 1 Decay`, `Env 1 Sustain`,
+    `Env 1 Release`.
+  - `Filter + Filter Env`: K `LP Freq`, `LP Res`, `HP Freq`,
+    `LP Mod Amt 1`; F `Env 2 Attack`, `Env 2 Decay`, `Env 2 Sustain`,
+    `Env 2 Release`.
+  - `Osc 2 + Character`: K `Osc 2 Wave`, `Osc 2 Shape`, `Osc 2 Oct`,
+    `Osc 2 Gain`; F `Osc 2 Detune`, `LP Type`, `Noise Gain`, `Volume`.
+  - Parameters in personal banks are excluded from all default banks.
+    Missing optional Drift parameters leave only that control unassigned.
+    Devices without a matching curated layout keep the automatic 8-parameter
+    default banks.
 - Hold `CAPTURE` + turn encoder clockwise/counterclockwise to change bank.
   The gesture takes precedence over overlay scale cycling, Steps selection,
   held-step editing, and `S1`+encoder loop-length control. Bank changes do not
@@ -91,12 +108,21 @@ document wins.
   it then follows 1:1. The first CC after startup seeds the physical position
   without a jump. Changing bank/context re-engages value scaling without
   jumping or writing.
-- Each successful parameter write shows its normalized value 0-127 on the
-  display while it changes. Write failures leave the display unchanged and
-  report `F1Main: failed to set device parameter`.
+- Quantized/selector parameters (`Osc 1 Wave`, `Osc 2 Wave`, `LP Type`,
+  switches, etc.) step through their discrete options using the parameter's
+  `value_items` (or integer range); repeated CC values for the same option are
+  ignored. The display shows the 1-based option number; status shows the
+  option name (e.g. `F1: Osc 1 Wave — Saw`).
+- Each successful continuous parameter write shows its normalized value
+  0-127 on the display while it changes; status shows
+  `F1: <parameter name> — <value>` (e.g. `F1: LP Res — 78`). Write failures
+  leave display/status unchanged by the write and report
+  `F1Main: failed to set device parameter`.
 - Bank feedback: display shows the bank number `1`-`N`; status shows
-  `F1: Parameter bank N/M — K: <names>; F: <names>` (partial last banks list
-  only assigned controls; unused controls are inert).
+  `F1: Parameter bank N/M — <bank name> — K: <names>; F: <names>`, e.g.
+  `F1: Parameter bank 2/5 — Filter + Filter Env — K: ...; F: ...` or
+  `Default 1`. Partial last banks list only assigned controls; unused controls
+  (including missing personal-bank slots) are inert.
 - `CAPTURE` toggles recording on release when tapped without turning the
   encoder; pressing and holding `CAPTURE` does not toggle recording.
 - Device controls remain live in Select, Steps, and the Scale/Key overlay.
@@ -316,8 +342,9 @@ Held-step encoder and presets:
 - Codes: root 1-12; global scale index 1-N; chord formula 1-8 or 1-15;
   inversion 0-2; SIZE parameter 1-4; loop length 16/32/48/64; record
   quantization codes; Velocity 0-127; Gate 25/50/75 or 1-16 or Slide 127;
-  Pitch degree 1-N; Nudge 0-99; page 1-4; device parameter bank 1-N; device
-  parameter normalized value 0-127.
+  Pitch degree 1-N; Nudge 0-99; page 1-4; device parameter bank 1-N;
+  continuous device parameter value 0-127; quantized device parameter option
+  number 1-N.
 - Informational status uses `F1: ...`; errors use `F1Main: ...`.
 - `SIZE` status: `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Nudge`.
 - Scale/selection status: `F1: Clip/Pending scale — ...` and
@@ -347,7 +374,7 @@ Held-step encoder and presets:
 ## 7. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (470 tests).
+  (482 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

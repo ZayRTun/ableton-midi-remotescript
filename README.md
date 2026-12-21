@@ -26,11 +26,14 @@ macOS.
   rack chains, plus defensive handling of Live's non-drum pad query exception.
 - **Context device controls**: K1-K4/F1-F4 control 8 real parameters per bank
   of the selected/context device. Utility entries (`Device On`, `Device Active`)
-  are filtered out so K1 starts on the first real parameter. Hold `CAPTURE` +
-  turn the encoder to switch banks (wrapping; bank number on the display and
-  parameter names in Live's status bar). Banks are remembered per track and
-  device. Knob/fader takeover uses value scaling (no pickup wait), and the
-  display shows the normalized parameter value 0-127 while editing.
+  are filtered out. Drift has three curated personal banks first (`Osc 1 +
+  Amp Env`, `Filter + Filter Env`, `Osc 2 + Character`) with both Drift ADSR
+  envelopes on the faders, followed by compacted default banks for the
+  remaining parameters; other devices use automatic default banks. Hold
+  `CAPTURE` + turn the encoder to switch banks (wrapping; bank number/name on
+  display/status). Banks are remembered per track and device. Knob/fader
+  takeover uses value scaling; continuous values show 0-127, quantized values
+  step through options with display option number and status name.
 - **Live status feedback**: short `F1: ...` informational messages, including
   pending page-copy hints and SIZE/Gate/step edit feedback; errors/blocked
   controls use `F1Main: ...`.

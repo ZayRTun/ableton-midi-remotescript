@@ -368,7 +368,9 @@ Selecting the already-active scale still shows its code.
 | `S2` in Chords Select | `0`, `1`, `2` | Chord inversion: root, first, second |
 | `SIZE` | `1`, `2`, `3`, `4` | Armed step parameter: Velocity, Gate/Length, Pitch (Melodic only), Nudge |
 | `QUANT` | `0`, `4`, `8`, `108`, `16`, `116`, `32` | Off, 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32 |
-| `CAPTURE` + encoder (device bank) | `1`-`N` | Device parameter bank number |
+| `CAPTURE` + encoder (device bank) | `1`-`N` | Device parameter bank number (status shows curated/default bank name and parameter names) |
+| Knob/fader continuous write | `0`-`127` | Normalized device parameter value (status `F1: <name> — <value>`) |
+| Knob/fader quantized write | `1`-`N` | 1-based option in the parameter's `value_items` (status shows option name) |
 | Overlay scale entry, scale cycle, bank switch | `1`-`NN` | 1-based global scale catalog index |
 | Held-step edit | Parameter value | Velocity 0-127, Gate 1-16, Pitch degree 1-N, Nudge 0-99 |
 
