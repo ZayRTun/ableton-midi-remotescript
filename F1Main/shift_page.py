@@ -1,6 +1,7 @@
 """Shift page: session window, track controls, device layer, and mixer layer."""
 
 from enum import Enum
+import time
 
 from .backend import ShiftWindowState, TrackMode
 from .control_map import BUTTON_NAMES, SHIFT_PAD_COUNT
@@ -34,10 +35,11 @@ from .palette import (
     SOLO_ON,
     clip_base_colour,
 )
-from .safety import safe_bool, safe_call
+from .safety import safe_bool, safe_call, safe_float
 
 WINDOW_WIDTH = 4
 WINDOW_HEIGHT = 4
+SHIFT_BLINK_HALF_PERIOD = 0.25
 S_BUTTONS = ("S1", "S2", "S3", "S4")
 SHIFT_BUTTON_NAMES = tuple(BUTTON_NAMES)
 
@@ -97,8 +99,10 @@ class ShiftPage:
         toggle_recording=None,
         on_track_context_changed=None,
         session_highlight=None,
+        clock=None,
     ):
         self._backend = backend
+        self._clock = clock if callable(clock) else time.monotonic
         self._device_controls = device_controls
         self._surface = surface
         self._display = display
@@ -510,6 +514,16 @@ class ShiftPage:
                 "F1: %s Arm %s" % (track_name, "ON" if target else "OFF")
             )
 
+    def _blink_on(self) -> bool:
+        now = safe_float(self._clock, default=0.0)
+        half = SHIFT_BLINK_HALF_PERIOD
+        return int(now / half) % 2 == 0
+
+    def _blink_pad_colour(self, base: F1BaseColour):
+        if self._blink_on():
+            return IndexedPadColour(base, PadFlashState.BRIGHT)
+        return PadColour.OFF
+
     def _pad_colour_for(self, index: int):
         if self._pad_layer is ShiftPadLayer.CLIP_GRID:
             return self._clip_pad_colour(index)
@@ -535,13 +549,11 @@ class ShiftPage:
             track_state.color_rgb if track_state is not None else None,
         )
         if slot.is_recording:
-            return IndexedPadColour(F1BaseColour.RED, PadFlashState.FLASH)
+            return self._blink_pad_colour(F1BaseColour.RED)
         if slot.is_triggered:
             if slot.will_record_on_start:
-                return IndexedPadColour(
-                    F1BaseColour.RED, PadFlashState.FLASH
-                )
-            return IndexedPadColour(base, PadFlashState.FLASH)
+                return self._blink_pad_colour(F1BaseColour.RED)
+            return self._blink_pad_colour(base)
         if slot.is_playing:
             return IndexedPadColour(base, PadFlashState.BRIGHT)
         return IndexedPadColour(base, PadFlashState.DIM)
@@ -770,7 +782,11 @@ class ShiftPage:
             if state is None or lane >= len(state.tracks):
                 return LedState.OFF
             track_state = state.tracks[lane]
-            if track_state is None or not track_state.active_clip:
+            if track_state is None:
+                return LedState.OFF
+            if track_state.stop_pending:
+                return LedState.BRIGHT if self._blink_on() else LedState.OFF
+            if not track_state.active_clip:
                 return LedState.OFF
             return LedState.BRIGHT
         return LedState.OFF

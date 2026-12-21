@@ -98,6 +98,16 @@ class ShiftBackendSessionTests(unittest.TestCase):
         self.assertTrue(state.is_triggered)
         self.assertTrue(state.will_record_on_start)
 
+    def test_window_snapshot_reports_pending_stop_from_fired_slot_index(self):
+        song, tracks, _returns = make_song(track_count=2, scene_count=2)
+        tracks[0].fired_slot_index = -2
+        backend = FakeLomBackend(song)
+
+        window = backend.session_window_state(0, 0, 4, 4)
+
+        self.assertTrue(window.tracks[0].stop_pending)
+        self.assertFalse(window.tracks[1].stop_pending)
+
     def test_audio_clip_is_reported_as_audio_not_midi(self):
         song, tracks, _returns = make_song(track_count=4, scene_count=4)
         tracks[1].clip_slots[0]._clip = FakeClip(

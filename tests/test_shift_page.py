@@ -55,7 +55,7 @@ from tests.fakes.live import (
     FakeSong,
     FakeTrack,
 )
-from tests.fixtures import build_controller
+from tests.fixtures import FakeClock, build_controller
 
 
 def make_parameters(count=8, value=0.5):
@@ -585,7 +585,10 @@ class ShiftClipGridTests(unittest.TestCase):
         )
         no_color = add_clip(tracks[0], 1, color=None)
         tracks[0].color = 0x00F2FF  # fallback track colour -> cyan
-        controller, surface, logs, backend = build_controller(song)
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song, clock=clock
+        )
         activate_shift(controller)
 
         # stopped clips show dim clip colour
@@ -621,31 +624,48 @@ class ShiftClipGridTests(unittest.TestCase):
             IndexedPadColour(F1BaseColour.RED, PadFlashState.BRIGHT),
         )
 
-        # triggered clip -> flashing
+        # triggered clip -> software blink bright/off
         green.is_triggered = True
         controller.tick()
         self.assertEqual(
             controller.shift_pad_colour(1),
-            IndexedPadColour(F1BaseColour.GREEN, PadFlashState.FLASH),
+            IndexedPadColour(F1BaseColour.GREEN, PadFlashState.BRIGHT),
+        )
+        clock.advance(0.25)
+        controller.tick()
+        self.assertEqual(controller.shift_pad_colour(1), PadColour.OFF)
+        clock.advance(0.25)
+        controller.tick()
+        self.assertEqual(
+            controller.shift_pad_colour(1),
+            IndexedPadColour(F1BaseColour.GREEN, PadFlashState.BRIGHT),
         )
 
-        # triggered recording -> red flashing
+        # triggered recording -> red blink
         green.will_record_on_start = True
         controller.tick()
         self.assertEqual(
             controller.shift_pad_colour(1),
-            IndexedPadColour(F1BaseColour.RED, PadFlashState.FLASH),
+            IndexedPadColour(F1BaseColour.RED, PadFlashState.BRIGHT),
         )
+        clock.advance(0.25)
+        controller.tick()
+        self.assertEqual(controller.shift_pad_colour(1), PadColour.OFF)
 
-        # recording -> red flashing regardless of clip colour
+        # recording -> red blink regardless of clip colour
+        clock.advance(0.25)
         blue.is_recording = True
         controller.tick()
         self.assertEqual(
             controller.shift_pad_colour(2),
-            IndexedPadColour(F1BaseColour.RED, PadFlashState.FLASH),
+            IndexedPadColour(F1BaseColour.RED, PadFlashState.BRIGHT),
         )
+        clock.advance(0.25)
+        controller.tick()
+        self.assertEqual(controller.shift_pad_colour(2), PadColour.OFF)
 
         # track colour missing and clip colour missing -> default blue
+        clock.advance(0.25)
         tracks[0].color = None
         controller.tick()
         self.assertEqual(
@@ -656,7 +676,10 @@ class ShiftClipGridTests(unittest.TestCase):
     def test_audio_clip_and_triggered_not_recording_colors(self):
         song, tracks, _returns = make_shift_song(4, 4, 2)
         slot = add_clip(tracks[0], 0, color=0xFF3636, audio=True)
-        controller, surface, logs, backend = build_controller(song)
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song, clock=clock
+        )
         activate_shift(controller)
         self.assertEqual(
             controller.shift_pad_colour(0),
@@ -666,7 +689,16 @@ class ShiftClipGridTests(unittest.TestCase):
         controller.tick()
         self.assertEqual(
             controller.shift_pad_colour(0),
-            IndexedPadColour(F1BaseColour.RED, PadFlashState.FLASH),
+            IndexedPadColour(F1BaseColour.RED, PadFlashState.BRIGHT),
+        )
+        clock.advance(0.25)
+        controller.tick()
+        self.assertEqual(controller.shift_pad_colour(0), PadColour.OFF)
+        clock.advance(0.25)
+        controller.tick()
+        self.assertEqual(
+            controller.shift_pad_colour(0),
+            IndexedPadColour(F1BaseColour.RED, PadFlashState.BRIGHT),
         )
 
 
@@ -1113,6 +1145,46 @@ class ShiftMixerTests(unittest.TestCase):
         controller.handle(shift_button("S2"))
         controller.handle(shift_button_release("S2"))
         self.assertIn("no clip playing", surface.status_messages[-1])
+
+    def test_s_button_blinks_while_stop_is_pending(self):
+        song, tracks, _returns = make_shift_song(4, 4, 2)
+        slot = add_clip(tracks[0], 0)
+        slot.fire()
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song, clock=clock
+        )
+        activate_shift(controller)
+        controller.tick()
+        self.assertEqual(controller.shift_button_led("S1"), LedState.BRIGHT)
+
+        def begin_pending_stop(track_index):
+            if track_index != 0:
+                return False
+            tracks[0].fired_slot_index = -2
+            return True
+
+        backend.stop_track_clips = begin_pending_stop
+        controller.handle(shift_button("S1"))
+        controller.handle(shift_button_release("S1"))
+        self.assertTrue(tracks[0].fired_slot_index == -2)
+        self.assertEqual(controller.shift_button_led("S1"), LedState.BRIGHT)
+
+        clock.advance(0.25)
+        controller.tick()
+        self.assertEqual(controller.shift_button_led("S1"), LedState.OFF)
+
+        clock.advance(0.25)
+        controller.tick()
+        self.assertEqual(controller.shift_button_led("S1"), LedState.BRIGHT)
+
+        # Stop completes: pending flag clears and the LED turns off.
+        tracks[0].fired_slot_index = -1
+        slot.is_playing = False
+        slot.is_triggered = False
+        tracks[0].playing_slot_index = -1
+        controller.tick()
+        self.assertEqual(controller.shift_button_led("S1"), LedState.OFF)
 
     def test_stop_track_failure_and_stop_all(self):
         song, tracks, _returns = make_shift_song(4, 4, 2)

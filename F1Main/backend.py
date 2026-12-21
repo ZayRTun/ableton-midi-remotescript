@@ -184,6 +184,7 @@ class ShiftTrackState:
     solo: bool = False
     mute: bool = False
     active_clip: bool = False
+    stop_pending: bool = False
     color_rgb: int | None = None
     color_index: int | None = None
     selected: bool = False
@@ -1941,6 +1942,18 @@ class LomLiveBackend:
                 return True
         return False
 
+    @staticmethod
+    def _track_stop_pending(track) -> bool:
+        if track is None:
+            return False
+        raw = _safe_attribute(track, "fired_slot_index", None)
+        if isinstance(raw, bool):
+            return False
+        try:
+            return int(raw) == -2
+        except (TypeError, ValueError):
+            return False
+
     def _shift_track_state(self, track, track_index, selected_track):
         if track is None:
             return None
@@ -1957,6 +1970,7 @@ class LomLiveBackend:
             solo=_bool_attribute(track, "solo", False),
             mute=_bool_attribute(track, "mute", False),
             active_clip=self._track_has_active_clip(track),
+            stop_pending=self._track_stop_pending(track),
             color_rgb=_source_color_rgb(track),
             color_index=_source_color_index(track),
             selected=_same_live_object(track, selected_track),

@@ -497,9 +497,10 @@ beside `TraktorKontrolF1.ncs`.
   RGB palette) to the nearest F1 Indexed base colour; if the clip has no usable
   color, fall back to the track color, then default blue.
 - Clip state encoding: empty/off; stopped = dim clip colour; playing = bright
-  clip colour; triggered/queued = flashing clip colour; triggered recording =
-  red flashing; recording = red flashing. Tick refresh updates pad colors as
-  Live's clip state changes.
+  clip colour; triggered/queued = software blink bright clip colour ↔ off at a
+  0.5 s cycle; triggered recording = red blink bright ↔ off; recording = red
+  blink bright ↔ off. Tick refresh updates pad colors/blink phase as Live's
+  clip state changes.
 
 ### 7.5 Track Controls layer
 
@@ -573,7 +574,10 @@ Vertical lane columns, bottom -> top pads:
   (release-time; suppressed if the encoder was turned while held). Safe no-op
   with status when the lane has no active clip; missing lane inert.
 - LEDs bright when that lane's track has a playing/recording/triggered clip;
-  off otherwise; updated on launch/stop and tick.
+  if a stop is pending (`Track.fired_slot_index == -2`, e.g. waiting for launch
+  quantization to stop the clip), the S LED software-blinks bright ↔ off at a
+  0.5 s cycle; off otherwise and once the stop completes. Updated on
+  launch/stop and tick.
 - `ENCODER_PUSH` stops all clips (`Song.stop_all_clips()`), status
   `F1: Stopped all clips` or failure status.
 
@@ -607,7 +611,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (570 tests).
+  (572 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

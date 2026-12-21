@@ -305,6 +305,7 @@ class SequencerController:
             toggle_recording=self._toggle_shift_recording,
             on_track_context_changed=self._on_shift_track_context_changed,
             session_highlight=session_highlight,
+            clock=self._clock,
         )
         self._refresh_state()
         # The template starts on the page carrying the Shift CC map (Session
