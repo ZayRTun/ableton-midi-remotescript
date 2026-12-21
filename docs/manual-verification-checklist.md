@@ -1205,6 +1205,12 @@ authoritative details are in [current-features.md](current-features.md).
 - [ ] F1–F4 control visible track volumes with value scaling (first CC seeds;
       movement converges without jumps; 1:1 after engage), display/status show
       `F1: Track N Volume — value`; changing window tracks re-seeds.
+- [ ] Push an F1–F4 volume fader to the physical top: expected display and
+      status cap at `108`, the track's normalized volume stops at `108/127`
+      (~0.8504) instead of 1.0, and values 108–127 all produce the same capped
+      volume with no jump. Moving back below 108 responds normally. Verify
+      send knobs (`K1–K4`), lane pan (`S1–S4`+encoder), and Device Controls
+      faders are not capped at 108.
 - [ ] K1–K4 control selected Send Slot for visible tracks 1–4; `SIZE`+encoder
       cycles Send A/B/... with wrap; `SIZE` tap shows Send slot; display and
       status show `Send slot N/M — Send A` and `F1: Track N Send A — value`.

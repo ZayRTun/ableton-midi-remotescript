@@ -1185,8 +1185,11 @@ section 7.7. Authoritative detailed behaviour is in
   device), `SIZE`+encoder cycles devices depth-first including rack chains,
   `CAPTURE`+encoder switches banks in Device Controls layer only; Basic Drift
   banks/value scaling/feedback apply.
-- Mixer: faders = visible track volumes; knobs = send level for selected send
-  slot (`SIZE`+encoder cycles Send A/B/...); `S1`-`S4`+encoder = lane pans in
+- Mixer: faders = visible track volumes, **capped at 108** (`108/127` normalized
+  volume; values above 108 clamp to 108 and status/display cap at 108; cap
+  applies only to track-volume faders, not sends/pan/device controls); knobs =
+  send level for selected send slot (`SIZE`+encoder cycles Send A/B/...);
+  `S1`-`S4`+encoder = lane pans in
   all Shift layers; value scaling on faders and send knobs; `S1`-`S4` tap stops
   the lane's clip on release if encoder not turned (S LED blinks bright ↔ off
   synced to the song's beat while the stop is pending with
@@ -1261,7 +1264,7 @@ if the hardware/Live differs.
 | Steps targets stopped clip while another clip plays | Normal if the stopped clip is highlighted in Live. F1 always targets Live's highlighted clip slot and does not override manual selection. | Launch the playing clip from the session Clip Grid (which highlights it immediately) or highlight the playing clip in Live before switching to the step page. |
 
 | Shift page controls show right feedback but pads don't reset after page switch | Controller Editor Shift page CCs don't match section 7.7 or Shift pad LEDs not configured with channel 13 / Indexed mode. | Confirm `F1Main_Sequencer` Shift page map matches section 7.7; in MIDI Monitor Shift controls must send `0xBC` on CC 44–80, Shift display feedback is CC 81. Pads must be `LED On = For MIDI In`, `Color Mode = Indexed`, channel 13. |
-| Shift page Mixer knobs/faders don't move or jump | Mixer layer not active (`TYPE` toggles K/F layer; Session mode default = Mixer), no sends on the Set, or value scaling seeded at first CC. | Confirm `TYPE` LED dim (Mixer) and status shows `F1: ... Volume/Send`; first CC after startup/window/send change only seeds physical position; with no return tracks status says `F1: no sends available`. |
+| Shift page Mixer knobs/faders don't move or jump | Mixer layer not active (`TYPE` toggles K/F layer; Session mode default = Mixer), no sends on the Set, or value scaling seeded at first CC. | Confirm `TYPE` LED dim (Mixer) and status shows `F1: ... Volume/Send`; first CC after startup/window/send change only seeds physical position; with no return tracks status says `F1: no sends available`. Track-volume faders intentionally cap at 108 in the display/status and write at most `108/127` normalized; values above 108 all map to 108. |
 | Shift page `CAPTURE` + encoder doesn't switch banks | K/F layer is Mixer rather than Device Controls, or selected track/device has no context parameters. | Switch to Track/Device or press `TYPE` until Device Controls LED is bright; status otherwise says `Parameter bank requires Device Controls layer` or `no context device parameter available`. |
 
 ### Status/log message reference

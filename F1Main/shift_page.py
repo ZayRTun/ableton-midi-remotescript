@@ -40,6 +40,8 @@ from .safety import safe_bool, safe_call, safe_float
 WINDOW_WIDTH = 4
 WINDOW_HEIGHT = 4
 SHIFT_BLINK_HALF_PERIOD = 0.25
+TRACK_VOLUME_FADER_MAX_CC = 108
+TRACK_VOLUME_FADER_MAX_NORM = TRACK_VOLUME_FADER_MAX_CC / float(MIDI_CC_MAX)
 S_BUTTONS = ("S1", "S2", "S3", "S4")
 SHIFT_BUTTON_NAMES = tuple(BUTTON_NAMES)
 
@@ -1126,9 +1128,11 @@ class ShiftPage:
 
     @staticmethod
     def _scaled_absolute_target(
-        parameter_norm, previous_cc, cc, engaged
+        parameter_norm, previous_cc, cc, engaged, max_norm=1.0
     ) -> tuple[float | None, bool]:
-        control_norm = cc / float(MIDI_CC_MAX)
+        max_norm = max(0.0, min(1.0, float(max_norm)))
+        raw_control_norm = cc / float(MIDI_CC_MAX)
+        control_norm = min(raw_control_norm, max_norm)
         if engaged:
             return control_norm, True
         if previous_cc is None:
@@ -1138,11 +1142,14 @@ class ShiftPage:
         previous_norm = max(
             0.0, min(1.0, previous_cc / float(MIDI_CC_MAX))
         )
-        delta = control_norm - previous_norm
+        delta = raw_control_norm - previous_norm
         if delta == 0:
             return None, False
-        target_norm = _value_scaling_norm(
-            parameter_norm, previous_norm, delta
+        target_norm = min(
+            max_norm,
+            _value_scaling_norm(
+                parameter_norm, previous_norm, delta
+            ),
         )
         engaged_now = (
             abs(target_norm - control_norm) <= VALUE_SCALING_LATCH_TOLERANCE
@@ -1172,6 +1179,7 @@ class ShiftPage:
             previous_cc,
             cc,
             self._fader_engaged[index],
+            max_norm=TRACK_VOLUME_FADER_MAX_NORM,
         )
         if engaged_now:
             self._fader_engaged[index] = True
@@ -1185,7 +1193,10 @@ class ShiftPage:
         if not written:
             self._report_status(MIXER_WRITE_FAILED_MESSAGE)
             return
-        code = int(round(target_norm * MIDI_CC_MAX))
+        code = min(
+            TRACK_VOLUME_FADER_MAX_CC,
+            int(round(target_norm * MIDI_CC_MAX)),
+        )
         self._display.show(code)
         self._show_info(
             "F1: %s Volume — %d"

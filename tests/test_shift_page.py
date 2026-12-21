@@ -31,6 +31,8 @@ from F1Main.palette import (
 )
 from F1Main.shift_page import (
     BANK_LAYER_MESSAGE,
+    TRACK_VOLUME_FADER_MAX_CC,
+    TRACK_VOLUME_FADER_MAX_NORM,
     CLIP_CREATE_FAILED_MESSAGE,
     CLIP_LAUNCH_FAILED_MESSAGE,
     CLIP_DEVICE_VIEW_FAILED_MESSAGE,
@@ -1028,6 +1030,52 @@ class ShiftMixerTests(unittest.TestCase):
         self.assertAlmostEqual(mixer.volume.value, 0.0)
         self.assertEqual(surface.status_messages[-1], "F1: Track 1 Volume — 0")
 
+    def test_volume_fader_caps_at_108_without_affecting_other_controls(self):
+        song, tracks, _returns = make_shift_song(4, 4, 2)
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+        mixer = tracks[0].mixer_device
+        mixer.volume.value = 0.5
+
+        # Seed takeover, then move to the physical top: capped at 108/127.
+        controller.handle(shift_fader(0, 64))
+        controller.handle(shift_fader(0, 127))
+        self.assertAlmostEqual(
+            mixer.volume.value, TRACK_VOLUME_FADER_MAX_NORM
+        )
+        self.assertEqual(controller.shift_display_value, 108)
+        self.assertEqual(surface.status_messages[-1], "F1: Track 1 Volume — 108")
+
+        # Engagement remains capped while the physical fader is above 108,
+        # and responds normally below the cap.
+        controller.handle(shift_fader(0, 120))
+        self.assertAlmostEqual(
+            mixer.volume.value, TRACK_VOLUME_FADER_MAX_NORM
+        )
+        controller.handle(shift_fader(0, 100))
+        self.assertAlmostEqual(mixer.volume.value, 100 / 127.0)
+        self.assertEqual(controller.shift_display_value, 100)
+        controller.handle(shift_fader(0, 127))
+        self.assertAlmostEqual(
+            mixer.volume.value, TRACK_VOLUME_FADER_MAX_NORM
+        )
+        # Send knobs are not capped by the track-volume fader limit.
+        send = tracks[0].mixer_device.sends[0]
+        send.value = 0.0
+        controller.handle(shift_knob(0, 64))
+        controller.handle(shift_knob(0, 127))
+        self.assertGreater(send.value, TRACK_VOLUME_FADER_MAX_NORM)
+
+        # Device-layer faders are not capped either.
+        device = FakeDevice(name="Synth", parameters=make_parameters(8, 0.5))
+        tracks[0].devices = [device]
+        tracks[0].view.selected_device = device
+        tap_shift_button(controller, "TYPE")  # Device Controls layer
+        controller.handle(shift_fader(0, 64))
+        controller.handle(shift_fader(0, 127))
+        self.assertAlmostEqual(device.parameters[4].value, 1.0)
+        self.assertEqual(controller.shift_display_value, 127)
+
     def test_send_slot_cycle_knob_scaling_and_feedback(self):
         song, tracks, _returns = make_shift_song(4, 4, 3)
         controller, surface, logs, backend = build_controller(song)
@@ -1279,7 +1327,10 @@ class ShiftMixerTests(unittest.TestCase):
 
         controller.handle(shift_fader(0, 64))
         controller.handle(shift_fader(0, 127))
-        self.assertAlmostEqual(tracks[0].mixer_device.volume.value, 1.0)
+        self.assertAlmostEqual(
+            tracks[0].mixer_device.volume.value,
+            TRACK_VOLUME_FADER_MAX_NORM,
+        )
 
         controller.handle(shift_encoder(1))  # track window moves right
         self.assertEqual(controller.shift_track_offset, 1)
@@ -1296,7 +1347,9 @@ class ShiftMixerTests(unittest.TestCase):
         volume.value = 0.75
         controller.handle(shift_fader(0, 64))
         controller.handle(shift_fader(0, 127))
-        self.assertAlmostEqual(volume.value, 1.0)
+        self.assertAlmostEqual(
+            volume.value, TRACK_VOLUME_FADER_MAX_NORM
+        )
 
         tap_shift_button(controller, "TYPE")  # Device layer
         tap_shift_button(controller, "TYPE")  # back to Mixer
@@ -1304,7 +1357,9 @@ class ShiftMixerTests(unittest.TestCase):
         controller.handle(shift_fader(0, 64))
         self.assertAlmostEqual(volume.value, 0.25)
         controller.handle(shift_fader(0, 127))
-        self.assertAlmostEqual(volume.value, 1.0)
+        self.assertAlmostEqual(
+            volume.value, TRACK_VOLUME_FADER_MAX_NORM
+        )
 
     def test_mixer_write_failures_report_status(self):
         song, tracks, _returns = make_shift_song(4, 4, 2)

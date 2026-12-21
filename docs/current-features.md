@@ -553,7 +553,11 @@ Vertical lane columns, bottom -> top pads:
 
 - F1-F4 = volume of the four visible lane tracks 1-4, with value-scaling
   takeover (first CC seeds; movement scales toward nearest rail; then 1:1).
-  Status `F1: <Track> Volume — <0-127>`; display 0-127.
+  Track-volume faders are **capped at 108**: physical CC values above 108
+  clamp the written normalized volume to `108/127` (~0.8504), display/status
+  also cap at 108, and 108..127 all map to that ceiling. This cap applies only
+  to mixer volume faders; send knobs, pan and Device Controls faders are
+  uncapped. Status `F1: <Track> Volume — <0-108>`; display 0-108 for volume.
 - K1-K4 = send level of the visible lane tracks 1-4 for the selected **Send
   Slot** (Send A, Send B, ... dynamically for all return tracks; Lite normally
   has 2). `SIZE` + encoder cycles send slots with wrap; `SIZE` tap shows current
@@ -614,7 +618,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (574 tests).
+  (575 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.
