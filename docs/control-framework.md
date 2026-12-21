@@ -9,7 +9,10 @@
 > / Steps page buttons; Steps mode has 64 steps, page copy, event editing,
 > mode-dependent SIZE defaults, Gate sub-steps 25/50/75 and Slide; track
 > context follows highlighted clip slots with startup selected-track
-> precedence; and the TB-303 rack preset documents rack macro controls.
+> precedence; and the TB-303 rack preset documents rack macro controls. The
+> **Shift page** (isolated CC 44–81, Session/Track/Device/Mixer layers, native
+> session window, clip color/state mirroring, lane pan/stop, detail-view toggle)
+> is documented in current-features.md section 7 and setup.md section 7.7.
 
 This reference defines the F1 control layers, ownership rules, TYPE
 tap/hold gesture, modal Scale/Key overlay, scale banks and catalog codes,
@@ -546,3 +549,29 @@ F1 hardware verification for the TYPE hold threshold, overlay gesture, scale
 banks/codes, scale writes, root colours, chord formulas, voicing/presence,
 and display codes is listed in the
 [manual verification checklist](manual-verification-checklist.md).
+
+
+## 9. Shift page ownership matrix (current)
+
+The Shift page has its own isolated CC map (setup.md section 7.7) and feedback
+page (Shift CS 44–81). This matrix summarizes ownership; see
+current-features.md section 7 for full details and status messages.
+
+| Control | Session mode (default) | Track/Device mode (BROWSE) | TYPE override |
+|---|---|---|---|
+| Pads | Clip Grid: launch/restart existing clip from start; clip colors/state | Track Controls: Arm, Solo, Track Activator, Select Track | Pads stay on current pad layer |
+| F1–F4 | Mixer: visible lane track volumes (value scaling) | Device Controls: selected device parameters 5–8 | K/F layer changes only |
+| K1–K4 | Mixer: selected send slot for visible lanes (value scaling) | Device Controls: selected device parameters 1–4 | K/F layer changes only |
+| Encoder turn | Session Window horizontally one track | Same horizontal navigation | Same horizontal navigation |
+| BROWSE + encoder | Session Window vertically one scene; suppresses BROWSE tap | Same vertical navigation | Same vertical navigation |
+| BROWSE tap | Switch to Track/Device mode (pads + K/F pair) | Switch to Session mode (pads + K/F pair) | Pairs/overrides layers |
+| TYPE tap | Override K/F to Device Controls | Override K/F to Mixer | Toggle K/F layer |
+| SIZE + encoder | Cycle send slot (Send A/B/...); wrap | Cycle devices depth-first incl. rack chains; wrap | Context is current K/F layer |
+| SIZE tap | Show current send slot | Show current device + bank | Context is current K/F layer |
+| CAPTURE + encoder | Safe no-op with layer status; suppresses record tap | Previous/next parameter bank; suppresses record tap | Context is current K/F layer |
+| CAPTURE tap release | Toggle recording | Toggle recording | Toggle recording |
+| S1–S4 tap release | Stop lane track clip (if encoder not turned) | Same | Same |
+| S1–S4 + encoder | Lane pan for visible tracks 1–4 | Lane pan for visible tracks 1–4 | Lane pan in all layers |
+| ENCODER_PUSH | Stop All Clips | Stop All Clips | Stop All Clips |
+| REVERSE tap | Clip/Device detail view toggle (LED off/dim/bright) | Same | Basic REVERSE remains undo |
+| SYNC / QUANT | Play-stop / record quantization (Shift display CC 81) | Same | Same |

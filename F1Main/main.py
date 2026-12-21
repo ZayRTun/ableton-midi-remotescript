@@ -13,7 +13,12 @@ from _Framework.ControlSurface import ControlSurface
 from _Framework.InputControlElement import MIDI_CC_TYPE
 
 from .backend import LomLiveBackend
-from .control_map import MIDI_CHANNEL, REGISTERED_CCS, flip_pad_rows
+from .control_map import (
+    MIDI_CHANNEL,
+    PAGE_BASIC,
+    REGISTERED_CCS,
+    flip_pad_rows,
+)
 from .controller import PadMode, SequencerController
 from .events import PadPress, PadRelease, Refresh
 from .midi_output import F1MidiOutput
@@ -38,6 +43,7 @@ class F1Main(ControlSurface):
             bridge=self._find_bridge(),
             surface=self._output,
             log_message=self.log_message,
+            session_highlight=self._set_shift_session_highlight,
         )
         self._poll_task = None
         self._start_playback_poll()
@@ -64,13 +70,53 @@ class F1Main(ControlSurface):
         event = translate_cc(sender.message_identifier(), value)
         if event is None:
             return
-        if self._controller.pad_mode is PadMode.STEPS:
+        if (
+            getattr(event, "page", PAGE_BASIC) == PAGE_BASIC
+            and self._controller.pad_mode is PadMode.STEPS
+        ):
             if isinstance(event, PadPress):
                 event = PadPress(index=flip_pad_rows(event.index))
             elif isinstance(event, PadRelease):
                 event = PadRelease(index=flip_pad_rows(event.index))
         self._ensure_bridge()
         self._controller.handle(event)
+
+    def _set_shift_session_highlight(
+        self,
+        track_offset,
+        scene_offset,
+        width,
+        height,
+        include_return_tracks=False,
+    ):
+        """Expose the 4x4 Shift session window through Live's session box."""
+        include_returns = bool(include_return_tracks)
+        setter = getattr(self, "_set_session_highlight", None)
+        if callable(setter):
+            try:
+                setter(
+                    track_offset,
+                    scene_offset,
+                    width,
+                    height,
+                    include_returns,
+                )
+                return
+            except Exception:
+                pass
+        c_instance = getattr(self, "_c_instance", None)
+        setter = getattr(c_instance, "set_session_highlight", None)
+        if callable(setter):
+            try:
+                setter(
+                    track_offset,
+                    scene_offset,
+                    width,
+                    height,
+                    include_returns,
+                )
+            except Exception:
+                pass
 
     def _find_bridge(self):
         for control_surface in self._control_surfaces():
@@ -84,6 +130,28 @@ class F1Main(ControlSurface):
         bridge = self._find_bridge()
         if bridge is not None:
             self._controller.set_bridge(bridge)
+
+    def _on_track_list_changed(self, *args):
+        super_method = getattr(
+            super(F1Main, self), "_on_track_list_changed", None
+        )
+        if callable(super_method):
+            try:
+                super_method()
+            except Exception:
+                pass
+        self._refresh_from_live()
+
+    def _on_scene_list_changed(self, *args):
+        super_method = getattr(
+            super(F1Main, self), "_on_scene_list_changed", None
+        )
+        if callable(super_method):
+            try:
+                super_method()
+            except Exception:
+                pass
+        self._refresh_from_live()
 
     def _on_selected_track_changed(self):
         super(F1Main, self)._on_selected_track_changed()

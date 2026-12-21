@@ -57,6 +57,11 @@ document wins.
 
 ### Global controls
 
+The Basic page uses Controller Editor page 1. The Shift page (Controller Editor
+SHIFT page) has an isolated CC map on the same MIDI channel 13 (zero-based 12)
+and switches Live between Basic and Shift context as soon as a Shift/Basic CC
+arrives; Basic mode state is preserved while Shift is active. See section 8.
+
 | Control | Behaviour |
 |---|---|
 | `BROWSE` | Toggle Select <-> Steps. LED bright in Steps. |
@@ -375,10 +380,190 @@ Held-step encoder and presets:
   250 Hz/60% resonance, filter envelope + velocity accent, mono/legato, 50 ms
   glide. Use Slide Gate in Melodic Notes for TB-303 legato slides.
 
-## 7. Testing
+## 7. Shift page (Session, Track Controls, Device Controls, Mixer)
+
+The Shift page uses a fully isolated Controller Editor Shift CC map on MIDI
+channel 13 (zero-based 12). Basic page CCs are unchanged. Feedback is routed
+to the active page's CCs; page switches force a full refresh of the newly
+active page.
+
+### 7.1 Shift page CC map
+
+| Control | Shift CC | Basic CC |
+|---|---:|---:|
+| K1-K4 | 44-47 | 2-5 |
+| F1-F4 | 48-51 | 6-9 |
+| Pads top-left -> bottom-right | 52-67 | 20-35 (bottom-up) |
+| SYNC / QUANT / CAPTURE / REVERSE / TYPE / SIZE / BROWSE | 68 / 69 / 70 / 71 / 72 / 73 / 74 | 12-18 |
+| S1-S4 | 75-78 | 37-40 |
+| Encoder turn | 79 | 42 |
+| Encoder push | 80 | 41 |
+| Display | 81 | 43 |
+
+The Controller Editor template `F1Main_Sequencer` Shift page is patched to
+this map (with a backup beside `TraktorKontrolF1.ncs`). All Shift controls are
+unique, on zero-based channel 12; Shift pads carry the same Indexed LED setup
+as Basic pads.
+
+### 7.2 Modes and layers
+
+- Default mode: **Session mode** = Clip Grid pads + Mixer K/F.
+- **BROWSE** tap switches paired modes:
+  - Session mode (Clip Grid + Mixer)
+  - Track/Device mode (Track Controls + Device Controls)
+- **TYPE** tap overrides the K/F layer independently (Device Controls <-> Mixer)
+  without changing the pad layer.
+- LEDs: BROWSE dim in Clip Grid / bright in Track Controls; TYPE dim in Mixer /
+  bright in Device Controls.
+- Basic Select/Steps/overlay state is untouched while Shift is active.
+
+### 7.3 Session Window and navigation
+
+- Live's native 4x4 session highlight is shown while the Shift page is active
+  (track/scene offsets, 4 columns x 4 rows, returns excluded) and hidden when
+  returning to Basic or disconnecting. If there are no tracks or scenes it
+  hides safely.
+- Regular tracks only; return tracks and master are excluded. The window
+  starts at track 1 / scene 1 and remembers offsets in-session across
+  Basic/Shift switches.
+- Plain encoder turn moves horizontally **one track** per step; clockwise
+  right, counter-clockwise left.
+- Hold `BROWSE` + encoder turn moves vertically **one scene row** per step;
+  clockwise down, counter-clockwise up. Holding BROWSE suppresses the pad-layer
+  toggle for that press.
+- Movement clamps at edges; no wrapping. Offsets clamp when tracks/scenes are
+  added/removed or shrink.
+- No automatic following of Live's selected track/scene. Selecting a track in
+  Track Controls selects it in Live and updates context without recentering
+  the window.
+- Navigation display shows the new window start track/scene (1-based);
+  status shows e.g. `F1: Session window — tracks 2-5 of 8, scenes 1-4 of 16`.
+
+### 7.4 Clip Grid layer
+
+- 16 pads map to the 4x4 visible clip slots: row 0 = top scene row, column 0 =
+  left track lane.
+- Pressing a Clip Pad with a clip **always launches/restarts that clip from its
+  beginning** under Live's global launch quantization; it never toggles stop.
+  Pressing the same pad again relaunches it; pressing another clip on the same
+  track uses normal Live replacement behavior. Existing MIDI and audio clips
+  launch; empty slots do nothing except status; no clip creation/deletion/edit.
+  Status e.g. `F1: Launched Track 1 / Scene 1 — ClipName` or `Relaunched ...`.
+- Clip colors: map Live's clip color RGB (or `color_index` via Live's 70-color
+  RGB palette) to the nearest F1 Indexed base colour; if the clip has no usable
+  color, fall back to the track color, then default blue.
+- Clip state encoding: empty/off; stopped = dim clip colour; playing = bright
+  clip colour; triggered/queued = flashing clip colour; triggered recording =
+  red flashing; recording = red flashing. Tick refresh updates pad colors as
+  Live's clip state changes.
+
+### 7.5 Track Controls layer
+
+Vertical lane columns, bottom -> top pads:
+
+| Pad row (physical) | Action | Colors |
+|---|---|---|
+| Bottom (row 3) | Arm | bright red armed, dim red off |
+| Second bottom (row 2) | Solo | bright blue solo, dim blue off |
+| Third bottom (row 1) | Track Activator | bright yellow active (not muted), dim yellow inactive |
+| Top (row 0) | Select Track | bright cyan selected, dim blue unselected |
+
+- Pressing toggles/acts immediately; release does nothing. Missing lane/track
+  is inert with status.
+- Select Track sets Live's `Song.view.selected_track`, updates the selected
+  track context for Device Controls and Basic page, and keeps the Session
+  Window offsets unchanged.
+- Status examples: `F1: Track 2 Arm ON`, `F1: Track 2 Solo ON`,
+  `F1: Track 2 Track Activator OFF`, `F1: Selected track — Track 2`.
+- External track state changes update pad colors on tick/refresh.
+
+### 7.6 Device Controls layer
+
+- Target is the selected track's selected (blue-hand) device; if none is
+  selected, the first device with real control parameters (same fallback as
+  Basic). `Song.view.select_device` selects devices so Live's blue-hand and
+  Basic page stay aligned.
+- Knobs/faders use the same Device Controls implementation as Basic: Drift
+  curated personal banks, compacted default remainder banks, value scaling,
+  quantized option stepping, normalized display 0-127 / option number 1-N,
+  and `F1: <name> — <value>` status.
+- `SIZE` + encoder cycles devices on the selected track depth-first, including
+  devices nested in rack chains, with wrap-around. Status e.g.
+  `F1: Device 2/3 — Drift`; display shows the 1-based device index.
+- `SIZE` tap shows current device/bank without changing it (display shows
+  device index; status includes device N/M and bank number/name, or
+  `no parameters`).
+- `CAPTURE` + encoder switches parameter bank only in Device Controls layer
+  (display bank number; status shows `F1: Parameter bank N/M — <name> — K: ...;
+  F: ...`). In Mixer layer it is a safe no-op with status
+  `F1: Parameter bank requires Device Controls layer`; CAPTURE tap still toggles
+  record on release when no encoder turn occurred.
+- `SIZE` + encoder in Mixer layer selects the send slot instead.
+- Missing selected-track devices/banks report safe statuses (no devices,
+  no context device parameter, device select failure).
+
+### 7.7 Mixer layer
+
+- F1-F4 = volume of the four visible lane tracks 1-4, with value-scaling
+  takeover (first CC seeds; movement scales toward nearest rail; then 1:1).
+  Status `F1: <Track> Volume — <0-127>`; display 0-127.
+- K1-K4 = send level of the visible lane tracks 1-4 for the selected **Send
+  Slot** (Send A, Send B, ... dynamically for all return tracks; Lite normally
+  has 2). `SIZE` + encoder cycles send slots with wrap; `SIZE` tap shows current
+  send slot (`F1: Send slot N/M — Send A`); display shows 1-based slot index.
+  Knobs use value scaling and reset scaling on send-slot/track-window changes.
+  Status `F1: <Track> <Send X> — <0-127>`. No return tracks/sends: safe status
+  `F1: no sends available`.
+- `S1`-`S4` + encoder adjusts lane pan for visible tracks 1-4 in every Shift
+  page layer: relative incremental, clockwise right, counter-clockwise left,
+  clamped; display 0-127 (center 64); status `F1: <Track> Pan — <0-127>`.
+  Pan changes never stop clips; all held S buttons are marked as encoder-used.
+- Horizontal navigation changes which tracks occupy lanes 1-4; faders, knobs,
+  S pan buttons, and stop LEDs follow the new visible tracks.
+- Write failures report `F1Main: failed to set mixer control` / `failed to set
+  track pan`.
+
+### 7.8 S1-S4 stop buttons and Stop All
+
+- Tap `S1`-`S4` stops whatever clip is playing on visible lane tracks 1-4
+  (release-time; suppressed if the encoder was turned while held). Safe no-op
+  with status when the lane has no active clip; missing lane inert.
+- LEDs bright when that lane's track has a playing/recording/triggered clip;
+  off otherwise; updated on launch/stop and tick.
+- `ENCODER_PUSH` stops all clips (`Song.stop_all_clips()`), status
+  `F1: Stopped all clips` or failure status.
+
+### 7.9 Clip/Device detail view (REVERSE)
+
+- On the Shift page `REVERSE` tap toggles Live's bottom detail view:
+  hidden -> Clip View if the highlighted slot has a clip else Device View;
+  Clip View -> Device View; Device View -> Clip View.
+- Reverse LED: off hidden, dim Clip View, bright Device View.
+- Status `F1: Detail view — Clip View` / `Device View`; backend failure reports
+  `F1Main: failed to toggle Clip/Device view`.
+- Basic page `REVERSE` still performs undo.
+
+### 7.10 Shift global buttons and edge behavior
+
+- `SYNC`: play/stop with LED tracking `Song.is_playing`.
+- `QUANT`: cycles record quantization with the same shared RecordingSession and
+  displays the code on the Shift display CC 81.
+- `CAPTURE`: tap on release (when no encoder turn) toggles recording; LED
+  tracks `Song.session_record`. Hold + encoder behavior depends on K/F layer
+  as above.
+- `TYPE` / `BROWSE`: release-time toggles; holding BROWSE with encoder
+  suppresses its tap toggle.
+- `SIZE`: tap shows context; hold + encoder cycles device or send slot.
+- Shift page buttons/LEDs/display are fully page-isolated from Basic page
+  feedback CCs; status bar messages are shared.
+- The Shift page layout and window offsets survive Basic/Shift switching;
+  removing tracks/scenes clamps offsets and hides the session highlight when no
+  tracks/scenes remain. Unknown/empty/out-of-range controls are safe.
+
+## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (485 tests).
+  (560 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

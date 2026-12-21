@@ -10,7 +10,11 @@
 > 64 steps/pages, auto-follow, loop-length control, explicit page-copy tiling,
 > per-step event editing/clear semantics, mode-dependent SIZE defaults,
 > Gate sub-steps 25/50/75 and Slide, status-bar hints, and the TB-303 rack
-> preset. Routing and installation instructions below remain valid.
+> preset. The Controller Editor SHIFT page is now the **Shift page** (isolated
+> CC 44-81, native 4x4 session window, Clip Grid, Track Controls, Device
+> Controls, Mixer, lane pan/stop, Clip/Device view toggle); see section 7.7
+> and current-features.md section 7. Routing and installation instructions
+> below remain valid.
 
 This is the complete setup and behaviour guide for the **V1 Sequencer page**
 and the V2 control framework, Scale/Key overlay, scale banks, chord formulas,
@@ -51,7 +55,8 @@ Live allows up to six simultaneous Control Surface rows; V1/V2 use two.
 
 V1 scope in one line: Controller Editor **Page 1 (Sequencer)** edits the
 selected clip slot on the selected track at 1/16 resolution (first 16 steps /
-first bar); Page 2 (Session) is intentionally unassigned until V2.
+first bar); the Controller Editor **Shift page** (formerly Page 2) is now
+implemented as the Session/Track/Device/Mixer page (section 7.7).
 
 ## 2. Install the final Remote Script packages
 
@@ -221,7 +226,8 @@ with a status/log message.
 Put the F1 into **MIDI mode** with **SHIFT + BROWSE** (the SHIFT LED lights).
 Opening Controller Editor also switches connected F1 units to MIDI mode. The
 SHIFT button itself is not visible to the script; it is reserved for switching
-Controller Editor pages. Leave **Page 2 (Session)** unassigned in V1/V2.
+Controller Editor pages. The template's **Shift page** carries the isolated
+Shift CC map described in section 7.7.
 
 ### 7.2 Controller Editor Page 1 template — MIDI channel 13
 
@@ -268,7 +274,9 @@ Important template details:
   assignments are specific to this template — verify them (section 7.3) and
   adjust `F1Main/control_map.py` / `F1Main/midi_translation.py` if your
   Controller Editor template uses different CCs or encoding.
-- Leave **Page 2** unassigned for V1/V2.
+- Configure the **Shift page** with the isolated CC map in section 7.7; all
+  Shift input/LED controls stay on channel 13, and Shift display feedback is
+  CC 81.
 
 ### 7.3 How to verify the template on hardware
 
@@ -431,6 +439,32 @@ All numeric code tables (root pitch codes `1`–`12`, global scale catalog
 index codes, formula family indices `1`–`8` / `1`–`15`, and inversion codes
 `0`–`2`) are collected in the
 [control-framework quick reference](control-framework.md) section 7.
+
+### 7.7 Shift page template (Controller Editor SHIFT page)
+
+The current `F1Main_Sequencer` template has an isolated Shift page so Shift
+controls never collide with Basic page controls or feedback. `F1Main` registers
+all Basic and Shift CCs on channel 13 (zero-based 12). Opening the template in
+Controller Editor writes the `.ncs` file; close Controller Editor before/after
+patching if applying the map manually. A backup of the patched template was
+kept beside `TraktorKontrolF1.ncs` as
+`TraktorKontrolF1.ncs.backup-before-shift-map`.
+
+| Shift control | CC | Notes |
+|---|---:|---|
+| K1–K4 | 44–47 | Shift page device/mixer knobs |
+| F1–F4 | 48–51 | Shift page device/mixer faders |
+| Pads (top-left -> bottom-right rows) | 52–67 | `PadA1`–`PadD4`; LED On = For MIDI In, Indexed mode, channel 13 |
+| SYNC / QUANT / CAPTURE / REVERSE / TYPE / SIZE / BROWSE | 68 / 69 / 70 / 71 / 72 / 73 / 74 | Same names/order as Basic |
+| S1–S4 | 75–78 | Stop lane track clips; S+encoder lane pan |
+| Encoder turn | 79 | Relative/endless same encoding as Basic |
+| Encoder push | 80 | Stop All Clips on Shift page |
+| 7-segment display | 81 | Script output on channel 13 (0xBC) |
+
+All Shift pad LEDs should use the same Indexed configuration as Basic pads;
+button LEDs use `LED On = For MIDI In` where script-controlled. The script
+sends feedback to the Shift CCs while the Shift page is active and to Basic
+CCs while Basic is active; the first Shift/Basic CC switches page context.
 
 ## 8. Behaviour reference (V1/V2)
 
@@ -1085,6 +1119,35 @@ display code tables are documented in
 - **TYPE LED**: off in Melodic Notes, bright in Melodic Chords, dim in the
   Scale/Key overlay.
 
+### 8.13 Shift page (current)
+
+The Shift page is the Controller Editor SHIFT page with the isolated CC map in
+section 7.7. Authoritative detailed behaviour is in
+[current-features.md](current-features.md) section 7:
+
+- Paired modes: **Session mode** (Clip Grid pads + Mixer K/F) and
+  **Track/Device mode** (Track Controls pads + Device Controls K/F); `BROWSE`
+  switches paired modes, `TYPE` overrides K/F independently.
+- Native 4x4 Live session highlight; plain encoder moves one track, holding
+  `BROWSE` + encoder moves one scene row, both clamp at edges.
+- Clip pads always launch/restart clips from the beginning (never toggle stop);
+  colors mirror clip color with dim/bright/flashing states; audio and MIDI
+  clips launch; empty/missing slots are inert.
+- Track Controls pads bottom -> top: Arm (red), Solo (blue), Track Activator
+  (yellow), Select Track (cyan selected / dim blue). Selecting a track updates
+  Live's selected track without recentering the window.
+- Device Controls: selected track's blue-hand device (fallback first real
+  device), `SIZE`+encoder cycles devices depth-first including rack chains,
+  `CAPTURE`+encoder switches banks in Device Controls layer only; Basic Drift
+  banks/value scaling/feedback apply.
+- Mixer: faders = visible track volumes; knobs = send level for selected send
+  slot (`SIZE`+encoder cycles Send A/B/...); `S1`-`S4`+encoder = lane pans in
+  all Shift layers; value scaling on faders and send knobs; `S1`-`S4` tap stops
+  the lane's clip on release if encoder not turned; `ENCODER_PUSH` stops all
+  clips.
+- `REVERSE` toggles Clip/Device detail view on Shift page (LED dim Clip, bright
+  Device, off hidden); Basic page REVERSE remains undo.
+
 ## 9. Pending hardware verification items (Live 12.1.11)
 
 The scripts load and the full pure-Python unit test suite (stdlib
@@ -1148,6 +1211,10 @@ if the hardware/Live differs.
 | Undo reverses wrong/too little | One undo group per action; ensure Live focused on the Set and that the action actually opened a group. | REVERSE calls `Song.undo()`; step toggles (including clip creation) and each held-step encoder tick are grouped. Invalid no-ops do not open groups. Check `UNDO_FAILED_MESSAGE` if backend undo unavailable. |
 | Playhead highlight missing | Transport stopped, selected clip not playing, selected slot empty/audio, track None, or playhead only shown in Steps mode. | Start/fire the selected clip (SYNC only toggles global transport, not the clip). Ensure selected clip is playing and MIDI; switch to Steps (playhead never shows in Select). Clip position wraps modulo 4 beats over first bar. |
 | Clip-slot selection doesn't refresh Steps grid | `Song.view.highlighted_clip_slot` observer unavailable in this Live version. | Check Log.txt for `F1Main: could not observe Song.view.highlighted_clip_slot`; trigger a refresh via scene/track selection or wait for the playback poll. See section 9 item 5 for adding a refresh trigger if needed. |
+
+| Shift page controls show right feedback but pads don't reset after page switch | Controller Editor Shift page CCs don't match section 7.7 or Shift pad LEDs not configured with channel 13 / Indexed mode. | Confirm `F1Main_Sequencer` Shift page map matches section 7.7; in MIDI Monitor Shift controls must send `0xBC` on CC 44–80, Shift display feedback is CC 81. Pads must be `LED On = For MIDI In`, `Color Mode = Indexed`, channel 13. |
+| Shift page Mixer knobs/faders don't move or jump | Mixer layer not active (`TYPE` toggles K/F layer; Session mode default = Mixer), no sends on the Set, or value scaling seeded at first CC. | Confirm `TYPE` LED dim (Mixer) and status shows `F1: ... Volume/Send`; first CC after startup/window/send change only seeds physical position; with no return tracks status says `F1: no sends available`. |
+| Shift page `CAPTURE` + encoder doesn't switch banks | K/F layer is Mixer rather than Device Controls, or selected track/device has no context parameters. | Switch to Track/Device or press `TYPE` until Device Controls LED is bright; status otherwise says `Parameter bank requires Device Controls layer` or `no context device parameter available`. |
 
 ### Status/log message reference
 

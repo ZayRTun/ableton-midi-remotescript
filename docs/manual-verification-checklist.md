@@ -961,7 +961,7 @@ authoritative details are in [current-features.md](current-features.md).
 - [ ] Start Live with the Drift/melodic instrument track selected. F1 loads
       without `Script could not be loaded`; log shows
       `F1Main: init context track=... mode=MELODIC` and
-      `F1Main loaded controls=38`; Select pads light normally.
+      `F1Main loaded controls=76`; Select pads light normally.
 - [ ] Select a Drum Rack track, then double-click an empty slot on a Drift or
       Instrument Rack track. F1 switches to Melodic context for the new clip;
       no `F1Main: drum pad is empty` message appears.
@@ -1099,3 +1099,107 @@ authoritative details are in [current-features.md](current-features.md).
       recording/quantization, transport, overlay, scale banks, formulas,
       inversion, palette/display. Run full headless suite separately:
       `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`.
+
+## 16. Shift page (current post-V2 feature)
+
+### Template, page entry, and feedback isolation
+
+- [ ] `F1Main_Sequencer` Shift page matches setup.md section 7.7: knobs 44–47,
+      faders 48–51, pads top-left→bottom-right 52–67, top buttons 68–74,
+      S1–S4 75–78, encoder turn 79, push 80, display 81, all channel 13.
+- [ ] Put F1 in MIDI mode; Basic page works normally. Press SHIFT and operate a
+      Shift control: Shift page activates, Live shows a 4×4 session highlight
+      box on the regular tracks/scenes, Shift display uses CC 81, Shift pad
+      LEDs update with CC 52–67. Return SHIFT/Basic control: highlight hides
+      and Basic LEDs/display restore.
+- [ ] Shift page first event does not corrupt/alter Basic Select/Steps state.
+- [ ] No Shift CC collides with Basic input/feedback (Basic pads 20–35, knobs
+      2–5, faders 6–9, buttons 12–18/37–43 unaffected).
+
+### Modes and Session Window navigation
+
+- [ ] Default Shift mode is Session mode: Clip Grid pads + Mixer K/F; BROWSE LED
+      dim, TYPE LED dim. BROWSE tap opens Track/Device mode (Track Controls +
+      Device Controls; both LEDs bright). TYPE tap overrides K/F independently.
+- [ ] Plain encoder turn moves session window one track at a time left/right
+      and clamps at first/last track page; display/status show new window.
+- [ ] Hold BROWSE + encoder moves one scene row up/down and clamps at first/
+      last scene page; releasing BROWSE does not toggle the pad layer.
+- [ ] Session highlight box moves with the window and matches visible tracks/
+      scenes; return tracks/master excluded; small sets clamp safely.
+- [ ] Window offsets persist while switching Basic↔Shift; shrinking track or
+      scene count clamps offsets and hides highlight if no tracks/scenes.
+
+### Clip Grid launching and colors
+
+- [ ] Press a Clip Pad with a MIDI clip: it launches from the beginning; press
+      same pad again: it relaunches from the beginning (never toggles stop;
+      verify under 1-bar launch quantization and with a free-running clip).
+- [ ] Press another clip on the same track: Live replacement behavior starts
+      new clip. Audio clips launch too. Empty slots/missing window cells are
+      inert with status; no clips are created/deleted/edited.
+- [ ] Clip pads show pad colors: stopped dim clip color, playing bright clip
+      color, triggered/queued flashing clip color, recording/triggered
+      recording red bright/flash, empty off; track color fallback and default
+      blue fallback. Live external color/play/stop changes refresh on tick.
+- [ ] Confirm exact Indexed flash/dim values look distinct on hardware; adjust
+      palette mapping only if controller Indexed table differs.
+
+### Track Controls layer
+
+- [ ] In Track Controls layer, bottom row toggles Arm (red bright/dim), second
+      bottom toggles Solo (blue bright/dim), third bottom toggles Track
+      Activator (yellow bright active / dim inactive), top selects track
+      (cyan selected / dim blue otherwise).
+- [ ] Selecting track updates Live selected track and Device Controls target;
+      Session Window offsets do not recenter.
+- [ ] External arm/solo/mute/selected changes update pad colors on tick.
+- [ ] Missing lanes at window edge are inert with status; failures report
+      `F1Main: failed to change track state` / `failed to select track`.
+
+### Device Controls layer and device navigation
+
+- [ ] Device Controls knobs/faders control selected track's blue-hand device
+      with Drift curated banks/value scaling/quantized stepping/status display
+      identical to Basic. Select a track with a rack/drift and verify feedback.
+- [ ] `SIZE`+encoder cycles devices on selected track depth-first including
+      devices inside rack chains, wraps, updates Live blue-hand device, status
+      shows `F1: Device N/M — Name`; `SIZE` tap shows device/bank without change.
+- [ ] `CAPTURE` tap toggles record on release; `CAPTURE`+encoder switches
+      parameter bank only in Device Controls layer; in Mixer layer reports
+      `F1: Parameter bank requires Device Controls layer` and never toggles
+      record. No-device/single-bank/failure statuses are safe.
+
+### Mixer layer
+
+- [ ] F1–F4 control visible track volumes with value scaling (first CC seeds;
+      movement converges without jumps; 1:1 after engage), display/status show
+      `F1: Track N Volume — value`; changing window tracks re-seeds.
+- [ ] K1–K4 control selected Send Slot for visible tracks 1–4; `SIZE`+encoder
+      cycles Send A/B/... with wrap; `SIZE` tap shows Send slot; display and
+      status show `Send slot N/M — Send A` and `F1: Track N Send A — value`.
+      Value scaling re-seeds on send slot/track window change; no return tracks
+      reports `F1: no sends available`.
+- [ ] Hold S1–S4 + encoder adjusts lane pan in every Shift layer: clockwise
+      right, counter-clockwise left, clamped 0–127 (center 64), status
+      `F1: Track N Pan — value`; release does not stop clips.
+- [ ] S1–S4 tap stops lane clip only on release and not when encoder was
+      turned; LED bright when lane clip playing/recording/triggered, off
+      otherwise; status for no clip/failure.
+- [ ] `ENCODER_PUSH` stops all clips with status; failure safe.
+- [ ] Mixer write failures report `F1Main: failed to set mixer control` /
+      `failed to set track pan`.
+
+### Clip/Device detail view and global buttons
+
+- [ ] Shift-page REVERSE toggles Live bottom detail view: hidden with
+      highlighted clip → Clip View; hidden without clip → Device View; Clip ↔
+      Device toggles; REVERSE LED off hidden/dim Clip/bright Device; status
+      `F1: Detail view — Clip View/Device View`.
+- [ ] Basic page REVERSE still undoes; Shift-page failure reports
+      `F1Main: failed to toggle Clip/Device view`.
+- [ ] Shift SYNC toggles transport/LED; QUANT cycles quantization and displays
+      code on Shift display (CC 81); CAPTURE LED follows session record.
+- [ ] Confirm Live's `ClipSlot.fire()` relaunches an already-playing clip from
+      its start under launch quantization; if not, adjust backend restart path
+      and re-test this item.

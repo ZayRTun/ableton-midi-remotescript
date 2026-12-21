@@ -23,7 +23,7 @@ class FakeClock:
         self.now += seconds
 
 
-def build_controller(song=None, bridge=None, clock=None):
+def build_controller(song=None, bridge=None, clock=None, session_highlight=None):
     if song is None:
         song = FakeSong()
     backend = FakeLomBackend(song)
@@ -35,6 +35,7 @@ def build_controller(song=None, bridge=None, clock=None):
         surface=surface,
         log_message=logs.append,
         clock=clock,
+        session_highlight=session_highlight,
     )
     return controller, surface, logs, backend
 

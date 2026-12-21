@@ -43,12 +43,47 @@ class ControlMapTests(unittest.TestCase):
         self.assertEqual(control_map.ENCODER_TURN_CC, 42)
         self.assertEqual(control_map.DISPLAY_CC, 43)
 
+    def test_shift_page_cc_map_matches_isolated_template_ranges(self):
+        self.assertEqual(control_map.SHIFT_KNOB_CCS, (44, 45, 46, 47))
+        self.assertEqual(control_map.SHIFT_FADER_CCS, (48, 49, 50, 51))
+        self.assertEqual(control_map.SHIFT_PAD_CCS, tuple(range(52, 68)))
+        self.assertEqual(
+            control_map.SHIFT_BUTTON_CCS,
+            {
+                "SYNC": 68,
+                "QUANT": 69,
+                "CAPTURE": 70,
+                "REVERSE": 71,
+                "TYPE": 72,
+                "SIZE": 73,
+                "BROWSE": 74,
+                "S1": 75,
+                "S2": 76,
+                "S3": 77,
+                "S4": 78,
+                "ENCODER_PUSH": 80,
+            },
+        )
+        self.assertEqual(control_map.SHIFT_ENCODER_TURN_CC, 79)
+        self.assertEqual(control_map.SHIFT_DISPLAY_CC, 81)
+        self.assertFalse(
+            set(control_map.BASIC_REGISTERED_CCS)
+            & set(control_map.SHIFT_REGISTERED_CCS)
+        )
+
     def test_registered_ccs_cover_every_control_once(self):
         expected = set(range(20, 36)) | {2, 3, 4, 5, 6, 7, 8, 9}
         expected |= set(control_map.BUTTON_CCS.values())
         expected |= {control_map.ENCODER_TURN_CC, control_map.DISPLAY_CC}
+        expected |= set(range(44, 68))
+        expected |= set(control_map.SHIFT_BUTTON_CCS.values())
+        expected |= {
+            control_map.SHIFT_ENCODER_TURN_CC,
+            control_map.SHIFT_DISPLAY_CC,
+        }
         self.assertEqual(set(control_map.REGISTERED_CCS), expected)
         self.assertEqual(len(control_map.REGISTERED_CCS), len(expected))
+        self.assertEqual(len(expected), 76)
 
 
 class TranslateCcTests(unittest.TestCase):
@@ -86,7 +121,41 @@ class TranslateCcTests(unittest.TestCase):
 
     def test_display_and_unknown_ccs_are_not_input_events(self):
         self.assertIsNone(translate_cc(43, 1))
+        self.assertIsNone(translate_cc(81, 1))
         self.assertIsNone(translate_cc(99, 127))
+
+    def test_shift_page_ccs_translate_with_shift_page_tag(self):
+        self.assertEqual(
+            translate_cc(52, 127), PadPress(index=0, page="shift")
+        )
+        self.assertEqual(
+            translate_cc(67, 0), PadRelease(index=15, page="shift")
+        )
+        self.assertEqual(
+            translate_cc(68, 127), ButtonPress(name="SYNC", page="shift")
+        )
+        self.assertEqual(
+            translate_cc(78, 0), ButtonRelease(name="S4", page="shift")
+        )
+        self.assertEqual(
+            translate_cc(44, 64), KnobValue(index=0, value=64, page="shift")
+        )
+        self.assertEqual(
+            translate_cc(51, 127), FaderValue(index=3, value=127, page="shift")
+        )
+        self.assertEqual(
+            translate_cc(79, 1), EncoderDelta(delta=1, page="shift")
+        )
+        self.assertEqual(
+            translate_cc(79, 127), EncoderDelta(delta=-1, page="shift")
+        )
+        self.assertIsNone(translate_cc(79, 0))
+        self.assertIsNone(translate_cc(79, 64))
+
+    def test_basic_events_default_to_basic_page(self):
+        event = translate_cc(20, 127)
+        self.assertEqual(event.page, "basic")
+        self.assertEqual(event, PadPress(index=0))
 
 
 if __name__ == "__main__":

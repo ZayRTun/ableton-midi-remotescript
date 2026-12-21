@@ -130,7 +130,7 @@ class F1MainShellTests(unittest.TestCase):
         main, bridge = self._create_with_bridge()
 
         self.assertEqual(main._controller.track_mode, TrackMode.MELODIC)
-        self.assertIn("F1Main loaded controls=38", self.main_c_instance.logs)
+        self.assertIn("F1Main loaded controls=76", self.main_c_instance.logs)
 
     def test_selected_track_context_wins_at_startup_over_stale_slot(self):
         self.song.select_track(self.drum_track)

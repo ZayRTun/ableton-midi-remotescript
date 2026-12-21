@@ -3,6 +3,8 @@
 from enum import Enum
 from typing import Protocol
 
+from .palette import IndexedPadColour
+
 
 class PadColour(Enum):
     OFF = "off"
@@ -50,24 +52,38 @@ BUTTON_LED_MIDI_VALUES = {
 }
 
 
+def pad_colour_midi_value(colour) -> int:
+    if isinstance(colour, IndexedPadColour):
+        return colour.midi_value
+    return PAD_COLOUR_MIDI_VALUES.get(colour, 0)
+
+
 class SurfaceOutput(Protocol):
-    def set_pad_colour(self, index: int, colour: PadColour) -> None: ...
+    def set_pad_colour(
+        self, index: int, colour, page: str = "basic"
+    ) -> None: ...
 
-    def set_button_led(self, button_name: str, state: LedState) -> None: ...
+    def set_button_led(
+        self, button_name: str, state: LedState, page: str = "basic"
+    ) -> None: ...
 
-    def show_display(self, value: int | None) -> None: ...
+    def show_display(
+        self, value: int | None, page: str = "basic"
+    ) -> None: ...
 
     def show_status(self, message: str) -> None: ...
 
 
 class NullSurfaceOutput:
-    def set_pad_colour(self, index: int, colour: PadColour) -> None:
+    def set_pad_colour(self, index: int, colour, page: str = "basic") -> None:
         pass
 
-    def set_button_led(self, button_name: str, state: LedState) -> None:
+    def set_button_led(
+        self, button_name: str, state: LedState, page: str = "basic"
+    ) -> None:
         pass
 
-    def show_display(self, value: int | None) -> None:
+    def show_display(self, value: int | None, page: str = "basic") -> None:
         pass
 
     def show_status(self, message: str) -> None:

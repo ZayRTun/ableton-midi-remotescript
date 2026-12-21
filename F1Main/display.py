@@ -2,6 +2,7 @@
 
 import time
 
+from .control_map import PAGE_BASIC
 from .feedback import NullSurfaceOutput
 from .safety import finite_float, safe_call
 
@@ -9,9 +10,10 @@ DISPLAY_TRANSIENT_SECONDS = 0.8
 
 
 class DisplayState:
-    def __init__(self, surface=None, clock=None):
+    def __init__(self, surface=None, clock=None, page=PAGE_BASIC):
         self._surface = surface if surface is not None else NullSurfaceOutput()
         self._clock = clock if clock is not None else time.monotonic
+        self._page = page
         self._display_value = None
         self._transient_display_value = None
         self._transient_expires_at = None
@@ -26,7 +28,11 @@ class DisplayState:
         self._transient_expires_at = self._now() + DISPLAY_TRANSIENT_SECONDS
         self._last_transient_value = value
         self._display_value = value
-        self._surface.show_display(value)
+        self._surface.show_display(value, page=self._page)
+
+    def force_refresh(self) -> None:
+        if self._display_value is not None:
+            self._surface.show_display(self._display_value, page=self._page)
 
     def clear_transient(self) -> None:
         self._transient_display_value = None
@@ -38,7 +44,7 @@ class DisplayState:
         value = self._idle_or_transient_value(transport_step)
         if value != self._display_value:
             self._display_value = value
-            self._surface.show_display(value)
+            self._surface.show_display(value, page=self._page)
 
     def _now(self) -> float:
         return finite_float(safe_call(self._clock, default=0.0), 0.0)

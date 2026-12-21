@@ -67,6 +67,10 @@ class FakeClip:
         root_note=None,
         scale_name=None,
         scale_intervals=None,
+        name="Clip",
+        color=None,
+        color_index=None,
+        is_audio_clip=False,
     ):
         length = float(length)
         self._start_marker = 0.0
@@ -74,8 +78,11 @@ class FakeClip:
         self._loop_start = 0.0
         self._loop_end = length
         self._looping = True
-        self.is_midi_clip = True
-        self.is_audio_clip = False
+        self.name = str(name)
+        self.color = color
+        self.color_index = color_index
+        self.is_audio_clip = bool(is_audio_clip)
+        self.is_midi_clip = not self.is_audio_clip
         self.notes = []
         self.playing_position = 0.0
         self._next_note_id = 1
@@ -391,6 +398,7 @@ class FakeClipSlot:
         self.is_playing = False
         self.is_recording = False
         self.is_triggered = False
+        self.will_record_on_start = False
         self.fire_calls = []
 
     @property
@@ -416,10 +424,23 @@ class FakeClipSlot:
     def delete_clip(self):
         self._clip = None
 
+    def _slot_index(self):
+        track = self._track
+        if track is None:
+            return -1
+        for index, slot in enumerate(track.clip_slots):
+            if slot is self:
+                return index
+        return -1
+
     def fire(self, *args, **kwargs):
         self.fire_calls.append((args, dict(kwargs)))
         self.is_playing = True
         self.is_triggered = True
+        index = self._slot_index()
+        if self._track is not None and index >= 0:
+            self._track.playing_slot_index = index
+            self._track.fired_slot_index = index
         record_length = kwargs.get("record_length")
         if record_length is None and args:
             record_length = args[0]
@@ -431,6 +452,7 @@ class FakeClipSlot:
         )
         if recording:
             self.is_recording = True
+            self.will_record_on_start = False
             if self._clip is None and record_length is not None:
                 self.create_clip(float(record_length))
 
@@ -438,6 +460,13 @@ class FakeClipSlot:
         self.is_playing = False
         self.is_triggered = False
         self.is_recording = False
+        self.will_record_on_start = False
+        index = self._slot_index()
+        if self._track is not None and index >= 0:
+            if getattr(self._track, "playing_slot_index", -1) == index:
+                self._track.playing_slot_index = -1
+            if getattr(self._track, "fired_slot_index", -1) == index:
+                self._track.fired_slot_index = -1
 
 
 @dataclass
@@ -510,6 +539,30 @@ def make_drum_rack(populated_notes, empty_notes=()):
     )
 
 
+class FakeMixerParameter:
+    def __init__(self, value=0.0, min=0.0, max=1.0):
+        self.value = float(value)
+        self.min = float(min)
+        self.max = float(max)
+
+
+class FakeMixerDevice:
+    def __init__(self, send_count=0):
+        self.volume = FakeMixerParameter(0.75, 0.0, 1.0)
+        self.panning = FakeMixerParameter(0.0, -1.0, 1.0)
+        self.sends = [
+            FakeMixerParameter(0.0, 0.0, 1.0)
+            for _ in range(max(0, int(send_count)))
+        ]
+
+    def ensure_sends(self, count):
+        count = max(0, int(count))
+        while len(self.sends) < count:
+            self.sends.append(FakeMixerParameter(0.0, 0.0, 1.0))
+        if len(self.sends) > count:
+            del self.sends[count:]
+
+
 class FakeTrackView:
     def __init__(self):
         self.selected_device = None
@@ -530,6 +583,8 @@ class FakeTrack:
         self.auto_arm = False
         self.mute = False
         self.solo = False
+        self.color = None
+        self.color_index = None
         self.devices = list(devices or ())
         self._song = None
         self.clip_slots = []
@@ -538,6 +593,24 @@ class FakeTrack:
             slot._track = self
             self.clip_slots.append(slot)
         self.view = FakeTrackView()
+        self.mixer_device = FakeMixerDevice()
+        self.playing_slot_index = -1
+        self.fired_slot_index = -1
+        self.stop_all_calls = 0
+
+    def stop_all_clips(self):
+        self.stop_all_calls += 1
+        for slot in list(self.clip_slots):
+            if (
+                slot.is_playing
+                or slot.is_recording
+                or slot.is_triggered
+                or getattr(self, "playing_slot_index", -1) >= 0
+                or getattr(self, "fired_slot_index", -1) >= 0
+            ):
+                slot.stop()
+        self.playing_slot_index = -1
+        self.fired_slot_index = -1
 
 
 class FakeSongView:
@@ -565,6 +638,36 @@ class FakeSongView:
         if callback in self._highlighted_clip_slot_listeners:
             self._highlighted_clip_slot_listeners.remove(callback)
 
+    def select_device(self, device, force=False):
+        track = self.selected_track
+        if track is not None and getattr(track, "view", None) is not None:
+            track.view.selected_device = device
+
+
+class FakeApplicationView:
+    def __init__(self):
+        self.visible_views = set()
+        self.show_calls = []
+        self.hide_calls = []
+
+    def is_view_visible(self, view_name):
+        return view_name in self.visible_views
+
+    def show_view(self, view_name):
+        self.show_calls.append(view_name)
+        if view_name == "Detail/Clip":
+            self.visible_views.discard("Detail/DeviceChain")
+        elif view_name == "Detail/DeviceChain":
+            self.visible_views.discard("Detail/Clip")
+        self.visible_views.add(view_name)
+
+    def hide_view(self, view_name):
+        self.hide_calls.append(view_name)
+        self.visible_views.discard(view_name)
+        if view_name == "Detail":
+            self.visible_views.discard("Detail/Clip")
+            self.visible_views.discard("Detail/DeviceChain")
+
 
 class FakeSong:
     DEFAULT_SCALE_INTERVALS = (0, 2, 4, 5, 7, 9, 11)
@@ -576,6 +679,9 @@ class FakeSong:
         scale_name="Major",
         scale_intervals=None,
         scale_catalog=None,
+        scenes=None,
+        return_tracks=None,
+        application_view=None,
     ):
         self._root_note = int(root_note)
         self._scale_name = str(scale_name)
@@ -590,10 +696,22 @@ class FakeSong:
             "scale_name": [],
             "scale_intervals": [],
         }
+        self.scenes = list(scenes or ())
+        self.return_tracks = list(return_tracks or ())
+        self.master_track = FakeTrack(
+            name="Master", has_midi_input=False, clip_slots_count=0
+        )
         self.tracks = list(tracks or ())
         for track in self.tracks:
             self._attach_track(track)
+        for track in self.return_tracks:
+            self._attach_track(track)
         self.view = FakeSongView()
+        self.application_view = (
+            application_view
+            if application_view is not None
+            else FakeApplicationView()
+        )
         self.is_playing = False
         self._is_playing_listeners = []
         self._session_record = False
@@ -723,10 +841,37 @@ class FakeSong:
             track._song = self
         except Exception:
             pass
+        mixer = getattr(track, "mixer_device", None)
+        ensure_sends = getattr(mixer, "ensure_sends", None)
+        if callable(ensure_sends):
+            try:
+                ensure_sends(len(self.return_tracks))
+            except Exception:
+                pass
+
+    @property
+    def visible_tracks(self):
+        return list(self.tracks)
 
     @property
     def session_record(self):
         return self._session_record
+
+    def stop_all_clips(self):
+        for track in list(self.tracks):
+            stopper = getattr(track, "stop_all_clips", None)
+            if callable(stopper):
+                try:
+                    stopper()
+                except Exception:
+                    pass
+        for track in list(self.return_tracks):
+            for slot in getattr(track, "clip_slots", ()) or ():
+                try:
+                    slot.stop()
+                except Exception:
+                    pass
+        return None
 
     @session_record.setter
     def session_record(self, value):

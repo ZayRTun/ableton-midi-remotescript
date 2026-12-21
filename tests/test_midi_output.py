@@ -1,6 +1,11 @@
 import unittest
 
 from F1Main.feedback import PAD_COLOUR_MIDI_VALUES, LedState, PadColour
+from F1Main.palette import (
+    F1BaseColour,
+    IndexedPadColour,
+    PadFlashState,
+)
 from F1Main.midi_output import F1MidiOutput
 
 
@@ -93,6 +98,32 @@ class MidiOutputTests(unittest.TestCase):
     def test_status_messages_are_forwarded(self):
         self.output.show_status("hello")
         self.assertEqual(self.statuses, ["hello"])
+
+    def test_shift_page_feedback_uses_shift_ccs(self):
+        colour = IndexedPadColour(
+            F1BaseColour.RED, PadFlashState.BRIGHT
+        )
+        self.output.set_pad_colour(0, colour, page="shift")
+        self.output.set_pad_colour(15, PadColour.OFF, page="shift")
+        self.output.set_button_led("BROWSE", LedState.BRIGHT, page="shift")
+        self.output.set_button_led("S1", LedState.OFF, page="shift")
+        self.output.show_display(42, page="shift")
+
+        self.assertEqual(
+            self.sent,
+            [
+                (0xBC, 52, 6),
+                (0xBC, 67, 0),
+                (0xBC, 74, 127),
+                (0xBC, 75, 0),
+                (0xBC, 81, 42),
+            ],
+        )
+
+    def test_basic_page_feedback_rejects_shift_out_of_range(self):
+        self.output.set_pad_colour(16, PadColour.BRIGHT_GREEN, page="basic")
+        self.output.set_pad_colour(16, PadColour.BRIGHT_GREEN, page="shift")
+        self.assertEqual(self.sent, [])
 
 
 if __name__ == "__main__":

@@ -24,6 +24,18 @@ macOS.
   Chromatic 15), shared inversion, and S3/S4 octave controls in Melodic Select.
 - **Drum / Melodic / none context detection**, including Drum Racks nested in
   rack chains, plus defensive handling of Live's non-drum pad query exception.
+- **Shift page (Session / Track Controls / Device Controls / Mixer)**: isolated
+  Shift CC map with a native 4x4 Live session window (one-track/one-scene
+  encoder navigation; `BROWSE`+encoder vertical), Clip Grid that always
+  launches/restarts clips under Live launch quantization with clip color and
+  state mirroring on the RGB pads, Track Controls pads (Arm, Solo, Track
+  Activator, Select Track in Ableton colors), `S1-S4` lane stop buttons with
+  LEDs plus `S1-S4`+encoder lane pan, `ENCODER_PUSH` Stop All, `REVERSE`
+  Clip/Device detail-view toggle, paired Session <-> Track/Device modes with
+  `TYPE` K/F override, Device Controls with depth-first device navigation
+  (`SIZE`+encoder) and parameter banks (`CAPTURE`+encoder), and Mixer faders
+  for visible volumes plus send-slot knobs (`SIZE`+encoder selects Send A/B/...)
+  with value scaling and full display/status feedback.
 - **Context device controls**: K1-K4/F1-F4 control 8 real parameters per bank
   of the selected/context device. Utility entries (`Device On`, `Device Active`)
   are filtered out. Melodic tracks fall back to the first device with real
@@ -51,9 +63,11 @@ macOS.
 ## Documentation
 
 - [Current F1 Sequencer Reference](docs/current-features.md) — authoritative
-  current control map, Steps/page-copy/gate semantics, status messages, and
-  TB-303 rack mapping. Supersedes older baseline statements in the documents
-  below.
+  current control map, Steps/page-copy/gate semantics, Shift page (session
+  window, clip grid, track controls, device/mixer layers), status messages,
+  and TB-303 rack mapping. Supersedes older baseline statements in the
+  documents below.
+- [Glossary](GLOSSARY.md) — canonical terms for the Basic and Shift pages.
 - [Setup and user guide](docs/setup.md) — installation, Controller Editor
   template and LED setup, Live preferences/routing, baseline V1/V2 reference.
   See the notice at the top for items superseded by the current reference.
@@ -68,7 +82,7 @@ macOS.
 
 ## Packages and tests
 
-- `F1Main/` — main Sequencer page Remote Script.
+- `F1Main/` — main Remote Script (Basic Select/Steps page and Shift page).
 - `F1Bridge/` — note-bridge Remote Script plus bundled macOS Swift CoreMIDI
   helper. Build locally with `bash F1Bridge/build_helper.sh`; the compiled
   binary is gitignored.

@@ -22,13 +22,18 @@ from .backend import (
     SelectedClipState,
     TrackMode,
 )
-from .control_map import BUTTON_NAMES, PAD_COUNT, flip_pad_rows
+from .control_map import (
+    BUTTON_NAMES,
+    PAD_COUNT,
+    PAGE_BASIC,
+    PAGE_SHIFT,
+    flip_pad_rows,
+)
 from .device_controls import (
-    KNOB_INDEX_COUNT,
     NO_CONTEXT_DEVICE_MESSAGE,
-    PARAMETER_BANK_SIZE,
     PARAMETER_WRITE_FAILED_MESSAGE,
     DeviceControls,
+    parameter_bank_status_message,
 )
 from .display import DISPLAY_TRANSIENT_SECONDS, DisplayState
 from .events import (
@@ -69,6 +74,7 @@ from .scale import (
     chord_formulas_for_family,
     resolve_scale,
 )
+from .shift_page import ShiftPage
 from .step_editing import (
     GATE_SLIDE_VALUE,
     STEP_PARAMETER_CODES,
@@ -196,7 +202,13 @@ class OverlayMode(Enum):
 
 class SequencerController:
     def __init__(
-        self, backend, bridge=None, surface=None, log_message=None, clock=None
+        self,
+        backend,
+        bridge=None,
+        surface=None,
+        log_message=None,
+        clock=None,
+        session_highlight=None,
     ):
         self._backend = backend
         self._bridge = bridge
@@ -204,7 +216,11 @@ class SequencerController:
         self._log_message = log_message if log_message is not None else (lambda message: None)
         clock = clock if clock is not None else time.monotonic
         self._clock = clock
+        self._active_page = PAGE_BASIC
         self._display = DisplayState(self._surface, clock)
+        self._shift_display = DisplayState(
+            self._surface, clock, page=PAGE_SHIFT
+        )
         self._recording_session = RecordingSession(backend)
         self._device_controls = DeviceControls(backend)
         self._track_mode = TrackMode.NONE
@@ -277,6 +293,19 @@ class SequencerController:
         self._pending_copy_baselines = {}
         self._last_copy_undo = None
         self._info_message = None
+        self._shift_page = ShiftPage(
+            backend=self._backend,
+            device_controls=self._device_controls,
+            surface=self._surface,
+            display=self._shift_display,
+            show_info=self._show_info,
+            report_status=self._report_status,
+            toggle_transport=self._toggle_transport,
+            cycle_quantization=self._cycle_record_quantization,
+            toggle_recording=self._toggle_shift_recording,
+            on_track_context_changed=self._on_shift_track_context_changed,
+            session_highlight=session_highlight,
+        )
         self._refresh_state()
         if self._bridge is None:
             self._report_missing_bridge(log=True)
@@ -288,6 +317,40 @@ class SequencerController:
     @property
     def pad_mode(self) -> PadMode:
         return self._pad_mode
+
+    @property
+    def active_page(self) -> str:
+        return self._active_page
+
+    @property
+    def shift_page(self):
+        return self._shift_page
+
+    @property
+    def shift_pad_layer(self):
+        return self._shift_page.pad_layer
+
+    @property
+    def shift_control_layer(self):
+        return self._shift_page.control_layer
+
+    @property
+    def shift_track_offset(self) -> int:
+        return self._shift_page.track_offset
+
+    @property
+    def shift_scene_offset(self) -> int:
+        return self._shift_page.scene_offset
+
+    @property
+    def shift_display_value(self):
+        return self._shift_page.display_value
+
+    def shift_pad_colour(self, index: int):
+        return self._shift_page.pad_colour(index)
+
+    def shift_button_led(self, name: str):
+        return self._shift_page.button_led(name)
 
     @property
     def recording(self) -> bool:
@@ -401,6 +464,8 @@ class SequencerController:
         held = self._held_pads
         self._held_pads = {}
         self._reset_held_step_state()
+        if getattr(self, "_shift_page", None) is not None:
+            self._shift_page.release_all()
         if self._bridge is None:
             return
         for notes in held.values():
@@ -408,6 +473,15 @@ class SequencerController:
                 self._bridge.send_note_off(note, channel=0)
 
     def handle(self, event) -> None:
+        if isinstance(event, Refresh):
+            self._refresh_state()
+            return
+        page = getattr(event, "page", PAGE_BASIC)
+        if page == PAGE_SHIFT:
+            self._activate_page(PAGE_SHIFT)
+            self._shift_page.handle(event)
+            return
+        self._activate_page(PAGE_BASIC)
         if isinstance(event, PadPress):
             self._dispatch_pad_press(event.index)
         elif isinstance(event, PadRelease):
@@ -422,8 +496,32 @@ class SequencerController:
             self._on_knob_value(event.index, event.value)
         elif isinstance(event, FaderValue):
             self._on_fader_value(event.index, event.value)
-        elif isinstance(event, Refresh):
+
+    def _activate_page(self, page: str) -> None:
+        if page == self._active_page:
+            return
+        if page == PAGE_SHIFT:
+            self._active_page = PAGE_SHIFT
             self._refresh_state()
+            self._shift_page.activate()
+            return
+        self._shift_page.deactivate()
+        self._active_page = PAGE_BASIC
+        self._force_render_basic_feedback()
+
+    def _force_render_basic_feedback(self) -> None:
+        self._render_pads(force=True)
+        self._render_button_leds()
+        self._display.force_refresh()
+
+    def _on_shift_track_context_changed(self) -> None:
+        self._refresh_state()
+
+    def _toggle_shift_recording(self) -> None:
+        if self._recording_session.recording:
+            self._stop_recording()
+        else:
+            self._begin_recording()
 
     def tick(self) -> None:
         """Refresh playback feedback and display expiry without resetting selection."""
@@ -451,14 +549,17 @@ class SequencerController:
         previous_playhead = self._playhead_step
         previous_page = self._step_page
         self._refresh_playback_state()
-        self._refresh_sync_led()
-        page_changed = self._step_page != previous_page
-        if self._pad_mode is PadMode.STEPS and (
-            self._playhead_step != previous_playhead or page_changed
-        ):
-            self._render_pads()
-            self._render_button_leds()
-        self._refresh_display()
+        if self._active_page == PAGE_BASIC:
+            self._refresh_sync_led()
+            page_changed = self._step_page != previous_page
+            if self._pad_mode is PadMode.STEPS and (
+                self._playhead_step != previous_playhead or page_changed
+            ):
+                self._render_pads()
+                self._render_button_leds()
+            self._refresh_display()
+        else:
+            self._shift_page.tick()
 
     def _current_track_mode(self) -> TrackMode:
         mode = safe_call(self._backend.selected_track_mode)
@@ -552,32 +653,40 @@ class SequencerController:
         self._refresh_slot_identity = current_slot_identity
         self._refresh_context()
         self._refresh_playback_state()
-        self._render_pads()
-        self._render_button_leds()
-        self._refresh_display()
+        if self._active_page == PAGE_BASIC:
+            self._render_pads()
+            self._render_button_leds()
+            self._refresh_display()
+        else:
+            self._shift_page.refresh()
         self._report_refresh_errors()
-        if (
-            selection_changed
-            and self._refresh_track is not None
-            and self._track_mode is TrackMode.MELODIC
-            and self._scale is not None
-            and not self._overlay_active
-            and self._track_mode is not TrackMode.NONE
-            and not (
-                self._pad_mode is PadMode.STEPS
-                and _clip_kind_status(self._clip_state.kind) is not None
-            )
-        ):
-            source = (
-                "Clip" if self._clip_state.kind is ClipKind.MIDI else "Pending"
-            )
-            self._show_info(
-                "F1: %s scale — %s" % (source, self._scale_summary())
-            )
-        if selection_changed and self._pad_mode is PadMode.STEPS:
-            hint = self._pending_copy_hint()
-            if hint is not None:
-                self._show_info("F1: Pending page copy — %s" % hint)
+        if self._active_page == PAGE_BASIC:
+            if (
+                selection_changed
+                and self._refresh_track is not None
+                and self._track_mode is TrackMode.MELODIC
+                and self._scale is not None
+                and not self._overlay_active
+                and self._track_mode is not TrackMode.NONE
+                and not (
+                    self._pad_mode is PadMode.STEPS
+                    and _clip_kind_status(self._clip_state.kind) is not None
+                )
+            ):
+                source = (
+                    "Clip"
+                    if self._clip_state.kind is ClipKind.MIDI
+                    else "Pending"
+                )
+                self._show_info(
+                    "F1: %s scale — %s" % (source, self._scale_summary())
+                )
+            if selection_changed and self._pad_mode is PadMode.STEPS:
+                hint = self._pending_copy_hint()
+                if hint is not None:
+                    self._show_info(
+                        "F1: Pending page copy — %s" % hint
+                    )
 
     def _observed_song_scale(self):
         root_raw = safe_call(self._backend.song_root_note, default=0)
@@ -1161,6 +1270,8 @@ class SequencerController:
         self._display.clear_transient()
 
     def _report_refresh_errors(self) -> None:
+        if self._active_page != PAGE_BASIC:
+            return
         if self._track_mode is TrackMode.NONE:
             self._report_status(NO_TRACK_MODE_MESSAGE)
             return
@@ -1508,7 +1619,9 @@ class SequencerController:
             return PadColour.BRIGHT_GREEN
         return PadColour.DIM_GREEN
 
-    def _render_pads(self) -> None:
+    def _render_pads(self, force: bool = False) -> None:
+        if self._active_page != PAGE_BASIC:
+            return
         for logical_index in range(PAD_COUNT):
             if self._pad_mode is PadMode.STEPS:
                 colour = self._step_pad_colour(logical_index)
@@ -1516,12 +1629,14 @@ class SequencerController:
             else:
                 colour = self._pad_colour_for(logical_index)
                 physical_index = logical_index
-            if self._pad_colours[physical_index] == colour:
+            if not force and self._pad_colours[physical_index] == colour:
                 continue
             self._pad_colours[physical_index] = colour
             self._surface.set_pad_colour(physical_index, colour)
 
     def _render_button_leds(self) -> None:
+        if self._active_page != PAGE_BASIC:
+            return
         self._button_leds["BROWSE"] = (
             LedState.BRIGHT if self._pad_mode is PadMode.STEPS else LedState.OFF
         )
@@ -1561,6 +1676,8 @@ class SequencerController:
             self._surface.set_button_led(name, state)
 
     def _refresh_sync_led(self) -> None:
+        if self._active_page != PAGE_BASIC:
+            return
         playing = safe_bool(self._backend.song_is_playing)
         expected = LedState.BRIGHT if playing else LedState.OFF
         if self._button_leds.get("SYNC") == expected:
@@ -1569,6 +1686,9 @@ class SequencerController:
 
     def refresh_transport_led(self) -> None:
         """Update the SYNC LED immediately for out-of-band transport changes."""
+        if self._active_page == PAGE_SHIFT:
+            self._shift_page.tick()
+            return
         self._refresh_sync_led()
 
     def _type_led_state(self) -> LedState:
@@ -3146,25 +3266,7 @@ class SequencerController:
         if bank is None:
             return
         self._show_display(bank.number)
-        knobs = [name for name in bank.labels[:KNOB_INDEX_COUNT] if name]
-        faders = [
-            name
-            for name in bank.labels[KNOB_INDEX_COUNT:PARAMETER_BANK_SIZE]
-            if name
-        ]
-        parts = []
-        if knobs:
-            parts.append("K: " + ", ".join(knobs))
-        if faders:
-            parts.append("F: " + ", ".join(faders))
-        message = "F1: Parameter bank %d/%d — %s" % (
-            bank.number,
-            bank.count,
-            bank.name,
-        )
-        if parts:
-            message += " — " + "; ".join(parts)
-        self._show_info(message)
+        self._show_info(parameter_bank_status_message(bank))
 
     def _refresh_playback_state(self) -> None:
         song_playing = safe_bool(self._backend.song_is_playing)
@@ -3211,9 +3313,14 @@ class SequencerController:
             self._auto_follow_playing_page = None
 
     def _show_display(self, value) -> None:
+        if self._active_page == PAGE_SHIFT:
+            self._shift_display.show(value)
+            return
         self._display.show(value)
 
     def _refresh_display(self) -> None:
+        if self._active_page != PAGE_BASIC:
+            return
         # Playback steps are shown on the pads; the 7-segment display only
         # shows transient values, so do not feed the transport step to it.
         self._display.refresh(None)

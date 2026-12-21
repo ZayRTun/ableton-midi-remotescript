@@ -166,6 +166,25 @@ class FakeCInstance:
         self.sent_midi = []
         self.logs = []
         self.messages = []
+        self.session_highlights = []
+
+    def set_session_highlight(
+        self,
+        track_offset,
+        scene_offset,
+        width,
+        height,
+        include_return_tracks=False,
+    ):
+        self.session_highlights.append(
+            (
+                track_offset,
+                scene_offset,
+                width,
+                height,
+                bool(include_return_tracks),
+            )
+        )
 
     def log_message(self, message):
         self.logs.append(str(message))

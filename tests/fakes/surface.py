@@ -22,16 +22,28 @@ class FakeSurfaceOutput:
         self.pad_colours = {}
         self.button_leds = {}
         self.displays = []
+        self.shift_pad_colours = {}
+        self.shift_button_leds = {}
+        self.shift_displays = []
         self.status_messages = []
 
-    def set_pad_colour(self, index, colour):
-        self.pad_colours[index] = colour
+    def _target(self, page):
+        if page == "shift":
+            return (
+                self.shift_pad_colours,
+                self.shift_button_leds,
+                self.shift_displays,
+            )
+        return self.pad_colours, self.button_leds, self.displays
 
-    def set_button_led(self, button_name, state):
-        self.button_leds[button_name] = state
+    def set_pad_colour(self, index, colour, page="basic"):
+        self._target(page)[0][index] = colour
 
-    def show_display(self, value):
-        self.displays.append(value)
+    def set_button_led(self, button_name, state, page="basic"):
+        self._target(page)[1][button_name] = state
+
+    def show_display(self, value, page="basic"):
+        self._target(page)[2].append(value)
 
     def show_status(self, message):
         self.status_messages.append(message)

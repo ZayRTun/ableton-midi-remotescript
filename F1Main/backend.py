@@ -173,6 +173,59 @@ class DeviceParameter:
     value_items: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class ShiftTrackState:
+    """Snapshot of one regular track for the Shift page."""
+
+    track_index: int
+    identity: object
+    name: str
+    arm: bool = False
+    solo: bool = False
+    mute: bool = False
+    active_clip: bool = False
+    color_rgb: int | None = None
+    color_index: int | None = None
+    selected: bool = False
+    has_midi_input: bool = False
+    clip_slot_count: int = 0
+
+
+@dataclass(frozen=True)
+class ShiftSlotState:
+    """Snapshot of one Session clip slot in the Shift page window."""
+
+    track_index: int
+    scene_index: int
+    track_identity: object = None
+    slot_identity: object = None
+    has_slot: bool = False
+    has_clip: bool = False
+    is_midi: bool = False
+    is_audio: bool = False
+    is_playing: bool = False
+    is_recording: bool = False
+    is_triggered: bool = False
+    will_record_on_start: bool = False
+    clip_name: str = ""
+    color_rgb: int | None = None
+    color_index: int | None = None
+
+
+@dataclass(frozen=True)
+class ShiftWindowState:
+    """Session Window snapshot: visible tracks and rows of clip slots."""
+
+    track_offset: int
+    scene_offset: int
+    width: int
+    height: int
+    track_count: int
+    scene_count: int
+    tracks: tuple[ShiftTrackState | None, ...]
+    rows: tuple[tuple[ShiftSlotState | None, ...], ...]
+
+
 class LiveBackend(Protocol):
     def selected_track(self): ...
 
@@ -221,6 +274,57 @@ class LiveBackend(Protocol):
     def selected_track_armed(self) -> bool: ...
 
     def set_selected_track_armed(self, armed: bool) -> bool: ...
+
+    # Shift page session, mixer, view, and device navigation API.
+    def session_window_state(
+        self, track_offset: int, scene_offset: int, width: int, height: int
+    ) -> ShiftWindowState: ...
+
+    def launch_session_clip(self, track_index: int, scene_index: int) -> bool: ...
+
+    def stop_track_clips(self, track_index: int) -> bool: ...
+
+    def stop_all_clips(self) -> bool: ...
+
+    def set_track_armed(self, track_index: int, armed: bool) -> bool: ...
+
+    def set_track_solo(self, track_index: int, solo: bool) -> bool: ...
+
+    def set_track_mute(self, track_index: int, muted: bool) -> bool: ...
+
+    def select_regular_track(self, track_index: int) -> bool: ...
+
+    def track_volume_normalized(self, track_index: int) -> float | None: ...
+
+    def set_track_volume_normalized(
+        self, track_index: int, normalized: float
+    ) -> bool: ...
+
+    def track_pan_normalized(self, track_index: int) -> float | None: ...
+
+    def set_track_pan_normalized(
+        self, track_index: int, normalized: float
+    ) -> bool: ...
+
+    def send_count(self) -> int: ...
+
+    def send_slot_names(self) -> tuple[str, ...]: ...
+
+    def track_send_normalized(
+        self, track_index: int, send_index: int
+    ) -> float | None: ...
+
+    def set_track_send_normalized(
+        self, track_index: int, send_index: int, normalized: float
+    ) -> bool: ...
+
+    def selected_track_devices(self) -> tuple: ...
+
+    def select_selected_track_device(self, device) -> bool: ...
+
+    def detail_view_state(self) -> str: ...
+
+    def toggle_clip_device_view(self) -> str | None: ...
 
     def song_session_record(self) -> bool: ...
 
@@ -370,6 +474,134 @@ def recording_quantization_from_member(member, namespace=None):
         if 0 <= member < len(RECORD_QUANTIZATION_ORDER):
             return RECORD_QUANTIZATION_ORDER[member]
     return None
+
+
+def _object_identity(obj):
+    if obj is None:
+        return None
+    ptr = getattr(obj, "_live_ptr", None)
+    if ptr is not None:
+        try:
+            return ("ptr", int(ptr))
+        except (TypeError, ValueError):
+            pass
+    return ("obj", id(obj))
+
+
+def _same_live_object(first, second) -> bool:
+    if first is None or second is None:
+        return False
+    if first is second:
+        return True
+    first_id = _object_identity(first)
+    second_id = _object_identity(second)
+    return first_id is not None and first_id == second_id
+
+
+def _safe_attribute(source, name, default=None):
+    if source is None:
+        return default
+    try:
+        return getattr(source, name, default)
+    except Exception:
+        return default
+
+
+def _source_bool(first, second, name) -> bool:
+    for source in (first, second):
+        if source is None:
+            continue
+        value = _safe_attribute(source, name, None)
+        if value is not None:
+            return bool(value)
+    return False
+
+
+def _valid_rgb_color(value):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (tuple, list)):
+        if len(value) != 3:
+            return None
+        try:
+            channels = [int(channel) for channel in value]
+        except (TypeError, ValueError):
+            return None
+        if any(channel < 0 or channel > 255 for channel in channels):
+            return None
+        return (channels[0] << 16) | (channels[1] << 8) | channels[2]
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    if number != value or not 0 <= number <= 0xFFFFFF:
+        return None
+    return number
+
+
+def _source_color_rgb(source):
+    if source is None:
+        return None
+    raw = _safe_attribute(source, "color", None)
+    rgb = _valid_rgb_color(raw)
+    if rgb is not None:
+        return rgb
+    raw = _safe_attribute(source, "color_rgb", None)
+    return _valid_rgb_color(raw)
+
+
+def _source_color_index(source):
+    if source is None:
+        return None
+    raw = _safe_attribute(source, "color_index", None)
+    if isinstance(raw, bool):
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if value != raw or not 0 <= value <= 127:
+        return None
+    return value
+
+
+def _normalized_parameter_value(parameter):
+    if parameter is None:
+        return None
+    minimum = finite_float(_safe_attribute(parameter, "min", 0.0), 0.0)
+    maximum = finite_float(_safe_attribute(parameter, "max", 1.0), 1.0)
+    value = finite_float(_safe_attribute(parameter, "value", minimum), minimum)
+    low = min(minimum, maximum)
+    high = max(minimum, maximum)
+    span = high - low
+    if span <= 0.0:
+        return 0.0
+    return max(0.0, min(1.0, (value - low) / span))
+
+
+def _write_normalized_parameter(parameter, normalized) -> bool:
+    if parameter is None:
+        return False
+    target_norm = finite_float(normalized, -1.0)
+    if target_norm < 0.0:
+        return False
+    target_norm = max(0.0, min(1.0, target_norm))
+    minimum = finite_float(_safe_attribute(parameter, "min", 0.0), 0.0)
+    maximum = finite_float(_safe_attribute(parameter, "max", 1.0), 1.0)
+    low = min(minimum, maximum)
+    high = max(minimum, maximum)
+    target = low + target_norm * (high - low)
+    try:
+        parameter.value = target
+    except Exception:
+        return False
+    return True
+
+
+def _send_slot_name(index: int) -> str:
+    if 0 <= index < 26:
+        return "Send %s" % chr(ord("A") + index)
+    return "Send %d" % (index + 1)
 
 
 def _device_flag(device, name: str) -> bool:
@@ -1595,6 +1827,536 @@ class LomLiveBackend:
             if _device_has_control_parameters(device):
                 return device
         return None
+
+    # -- Shift page: session window, clips, tracks, mixer, devices, view ---
+
+    def _regular_tracks(self):
+        try:
+            raw_tracks = _safe_attribute(self._song, "tracks", None)
+            if raw_tracks is None:
+                raw_tracks = _safe_attribute(
+                    self._song, "visible_tracks", ()
+                )
+            tracks = list(raw_tracks or ())
+        except Exception:
+            tracks = []
+        excluded = []
+        try:
+            excluded.extend(
+                list(_safe_attribute(self._song, "return_tracks", ()) or ())
+            )
+        except Exception:
+            pass
+        master = _safe_attribute(self._song, "master_track", None)
+        if master is not None:
+            excluded.append(master)
+        regular = []
+        for track in tracks:
+            if track is None:
+                continue
+            if any(_same_live_object(track, item) for item in excluded):
+                continue
+            regular.append(track)
+        return tuple(regular)
+
+    def _scenes(self):
+        try:
+            return tuple(
+                item
+                for item in list(
+                    _safe_attribute(self._song, "scenes", ()) or ()
+                )
+                if item is not None
+            )
+        except Exception:
+            return ()
+
+    def _regular_track(self, track_index):
+        try:
+            index = int(track_index)
+        except (TypeError, ValueError):
+            return None
+        tracks = self._regular_tracks()
+        if not 0 <= index < len(tracks):
+            return None
+        return tracks[index]
+
+    def _clip_slot_for(self, track, scene_index):
+        if track is None:
+            return None
+        try:
+            index = int(scene_index)
+        except (TypeError, ValueError):
+            return None
+        if index < 0:
+            return None
+        try:
+            slots = list(getattr(track, "clip_slots", ()) or ())
+        except Exception:
+            return None
+        if not 0 <= index < len(slots):
+            return None
+        return slots[index]
+
+    def _view_selected_track(self):
+        view = _safe_attribute(self._song, "view", None)
+        selected = self._valid_track_candidate(
+            _safe_attribute(view, "selected_track", None)
+        )
+        if selected is not None:
+            return selected
+        return self._selected_track()
+
+    def _track_has_active_clip(self, track):
+        if track is None:
+            return False
+        for name in ("playing_slot_index", "fired_slot_index"):
+            raw = _safe_attribute(track, name, None)
+            if isinstance(raw, bool):
+                continue
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if name == "playing_slot_index" and value >= 0:
+                return True
+            if name == "fired_slot_index" and (value >= 0 or value == -2):
+                return True
+        try:
+            slots = list(getattr(track, "clip_slots", ()) or ())
+        except Exception:
+            slots = []
+        for slot in slots:
+            if _source_bool(slot, None, "is_playing"):
+                return True
+            if _source_bool(slot, None, "is_recording"):
+                return True
+            if _source_bool(slot, None, "is_triggered"):
+                return True
+        return False
+
+    def _shift_track_state(self, track, track_index, selected_track):
+        if track is None:
+            return None
+        name = _safe_attribute(track, "name", "")
+        try:
+            slots = list(getattr(track, "clip_slots", ()) or ())
+        except Exception:
+            slots = []
+        return ShiftTrackState(
+            track_index=int(track_index),
+            identity=_object_identity(track),
+            name="" if name is None else str(name),
+            arm=_bool_attribute(track, "arm", False),
+            solo=_bool_attribute(track, "solo", False),
+            mute=_bool_attribute(track, "mute", False),
+            active_clip=self._track_has_active_clip(track),
+            color_rgb=_source_color_rgb(track),
+            color_index=_source_color_index(track),
+            selected=_same_live_object(track, selected_track),
+            has_midi_input=_bool_attribute(track, "has_midi_input", False),
+            clip_slot_count=len(slots),
+        )
+
+    def _shift_slot_state(self, track, track_index, scene_index):
+        slot = self._clip_slot_for(track, scene_index)
+        if slot is None:
+            return None
+        has_clip = _bool_attribute(slot, "has_clip", False)
+        clip = _safe_attribute(slot, "clip", None) if has_clip else None
+        if has_clip and clip is None:
+            has_clip = False
+        is_playing = _source_bool(slot, clip, "is_playing")
+        is_recording = _source_bool(slot, clip, "is_recording")
+        is_triggered = _source_bool(slot, clip, "is_triggered")
+        will_record = _source_bool(slot, clip, "will_record_on_start")
+        playing_index = _safe_attribute(track, "playing_slot_index", None)
+        fired_index = _safe_attribute(track, "fired_slot_index", None)
+        if not isinstance(playing_index, bool):
+            try:
+                if int(playing_index) == int(scene_index):
+                    is_playing = True
+            except (TypeError, ValueError):
+                pass
+        if not isinstance(fired_index, bool):
+            try:
+                if int(fired_index) == int(scene_index):
+                    is_triggered = True
+            except (TypeError, ValueError):
+                pass
+        clip_name = ""
+        is_midi = False
+        is_audio = False
+        color_rgb = None
+        color_index = None
+        if has_clip and clip is not None:
+            raw_name = _safe_attribute(clip, "name", "")
+            clip_name = "" if raw_name is None else str(raw_name)
+            is_midi = _clip_is_midi(clip)
+            is_audio = _bool_attribute(clip, "is_audio_clip", False)
+            if is_audio:
+                is_midi = False
+            color_rgb = _source_color_rgb(clip)
+            color_index = _source_color_index(clip)
+        return ShiftSlotState(
+            track_index=int(track_index),
+            scene_index=int(scene_index),
+            track_identity=_object_identity(track),
+            slot_identity=_object_identity(slot),
+            has_slot=True,
+            has_clip=has_clip,
+            is_midi=is_midi,
+            is_audio=is_audio,
+            is_playing=is_playing,
+            is_recording=is_recording,
+            is_triggered=is_triggered,
+            will_record_on_start=will_record,
+            clip_name=clip_name,
+            color_rgb=color_rgb,
+            color_index=color_index,
+        )
+
+    def session_window_state(
+        self, track_offset: int, scene_offset: int, width: int, height: int
+    ) -> ShiftWindowState:
+        width = max(1, int(width))
+        height = max(1, int(height))
+        regular = self._regular_tracks()
+        scenes = self._scenes()
+        track_count = len(regular)
+        scene_count = len(scenes)
+        try:
+            track_offset = int(track_offset)
+        except (TypeError, ValueError):
+            track_offset = 0
+        try:
+            scene_offset = int(scene_offset)
+        except (TypeError, ValueError):
+            scene_offset = 0
+        max_track_offset = max(0, track_count - width)
+        max_scene_offset = max(0, scene_count - height)
+        track_offset = max(0, min(track_offset, max_track_offset))
+        scene_offset = max(0, min(scene_offset, max_scene_offset))
+        selected_track = self._view_selected_track()
+        tracks = []
+        visible_tracks = []
+        for column in range(width):
+            track_index = track_offset + column
+            track = regular[track_index] if track_index < track_count else None
+            visible_tracks.append(track)
+            tracks.append(
+                self._shift_track_state(track, track_index, selected_track)
+                if track is not None
+                else None
+            )
+        rows = []
+        for row in range(height):
+            scene_index = scene_offset + row
+            row_states = []
+            scene_exists = scene_index < scene_count
+            for column in range(width):
+                track = visible_tracks[column]
+                if track is None or not scene_exists:
+                    row_states.append(None)
+                else:
+                    row_states.append(
+                        self._shift_slot_state(
+                            track, track_offset + column, scene_index
+                        )
+                    )
+            rows.append(tuple(row_states))
+        return ShiftWindowState(
+            track_offset=track_offset,
+            scene_offset=scene_offset,
+            width=width,
+            height=height,
+            track_count=track_count,
+            scene_count=scene_count,
+            tracks=tuple(tracks),
+            rows=tuple(rows),
+        )
+
+    def launch_session_clip(self, track_index: int, scene_index: int) -> bool:
+        track = self._regular_track(track_index)
+        slot = self._clip_slot_for(track, scene_index)
+        if slot is None:
+            return False
+        if not _bool_attribute(slot, "has_clip", False):
+            return False
+        fire = _safe_attribute(slot, "fire", None)
+        if callable(fire):
+            try:
+                fire()
+                return True
+            except Exception:
+                pass
+        clip = _safe_attribute(slot, "clip", None)
+        clip_fire = _safe_attribute(clip, "fire", None)
+        if callable(clip_fire):
+            try:
+                clip_fire()
+                return True
+            except Exception:
+                return False
+        return False
+
+    def stop_track_clips(self, track_index: int) -> bool:
+        track = self._regular_track(track_index)
+        if track is None:
+            return False
+        stopper = _safe_attribute(track, "stop_all_clips", None)
+        if callable(stopper):
+            try:
+                stopper()
+                return True
+            except Exception:
+                return False
+        slots = _safe_attribute(track, "clip_slots", ()) or ()
+        stopped = False
+        for slot in slots:
+            stop = _safe_attribute(slot, "stop", None)
+            if callable(stop):
+                try:
+                    stop()
+                    stopped = True
+                except Exception:
+                    return False
+        return stopped
+
+    def stop_all_clips(self) -> bool:
+        stopper = _safe_attribute(self._song, "stop_all_clips", None)
+        if not callable(stopper):
+            return False
+        try:
+            stopper()
+            return True
+        except Exception:
+            return False
+
+    def _set_track_flag(self, track_index, attribute, enabled) -> bool:
+        track = self._regular_track(track_index)
+        if track is None:
+            return False
+        value = bool(enabled)
+        try:
+            setattr(track, attribute, value)
+        except Exception:
+            return False
+        return _bool_attribute(track, attribute, value) == value
+
+    def set_track_armed(self, track_index: int, armed: bool) -> bool:
+        return self._set_track_flag(track_index, "arm", armed)
+
+    def set_track_solo(self, track_index: int, solo: bool) -> bool:
+        return self._set_track_flag(track_index, "solo", solo)
+
+    def set_track_mute(self, track_index: int, muted: bool) -> bool:
+        return self._set_track_flag(track_index, "mute", muted)
+
+    def select_regular_track(self, track_index: int) -> bool:
+        track = self._regular_track(track_index)
+        if track is None:
+            return False
+        view = _safe_attribute(self._song, "view", None)
+        if view is None:
+            return False
+        try:
+            view.selected_track = track
+        except Exception:
+            return False
+        self.prefer_selected_track()
+        return _same_live_object(
+            self._valid_track_candidate(
+                _safe_attribute(view, "selected_track", None)
+            ),
+            track,
+        )
+
+    def _track_mixer_parameter(self, track_index, name):
+        track = self._regular_track(track_index)
+        if track is None:
+            return None
+        mixer = _safe_attribute(track, "mixer_device", None)
+        return _safe_attribute(mixer, name, None)
+
+    def track_volume_normalized(self, track_index: int) -> float | None:
+        return _normalized_parameter_value(
+            self._track_mixer_parameter(track_index, "volume")
+        )
+
+    def set_track_volume_normalized(
+        self, track_index: int, normalized: float
+    ) -> bool:
+        return _write_normalized_parameter(
+            self._track_mixer_parameter(track_index, "volume"), normalized
+        )
+
+    def track_pan_normalized(self, track_index: int) -> float | None:
+        return _normalized_parameter_value(
+            self._track_mixer_parameter(track_index, "panning")
+        )
+
+    def set_track_pan_normalized(
+        self, track_index: int, normalized: float
+    ) -> bool:
+        return _write_normalized_parameter(
+            self._track_mixer_parameter(track_index, "panning"), normalized
+        )
+
+    def send_count(self) -> int:
+        raw_returns = _safe_attribute(self._song, "return_tracks", None)
+        if raw_returns is not None:
+            try:
+                return len(list(raw_returns or ()))
+            except Exception:
+                return 0
+        track = self._regular_track(0)
+        mixer = _safe_attribute(track, "mixer_device", None)
+        try:
+            return len(list(_safe_attribute(mixer, "sends", ()) or ()))
+        except Exception:
+            return 0
+
+    def send_slot_names(self) -> tuple[str, ...]:
+        return tuple(_send_slot_name(index) for index in range(self.send_count()))
+
+    def _track_send_parameter(self, track_index, send_index):
+        try:
+            send_index = int(send_index)
+        except (TypeError, ValueError):
+            return None
+        if not 0 <= send_index < self.send_count():
+            return None
+        track = self._regular_track(track_index)
+        mixer = _safe_attribute(track, "mixer_device", None)
+        try:
+            sends = list(_safe_attribute(mixer, "sends", ()) or ())
+        except Exception:
+            return None
+        if not 0 <= send_index < len(sends):
+            return None
+        return sends[send_index]
+
+    def track_send_normalized(
+        self, track_index: int, send_index: int
+    ) -> float | None:
+        return _normalized_parameter_value(
+            self._track_send_parameter(track_index, send_index)
+        )
+
+    def set_track_send_normalized(
+        self, track_index: int, send_index: int, normalized: float
+    ) -> bool:
+        return _write_normalized_parameter(
+            self._track_send_parameter(track_index, send_index), normalized
+        )
+
+    def selected_track_devices(self) -> tuple:
+        track = self._selected_track()
+        if track is None:
+            return ()
+        try:
+            devices = list(getattr(track, "devices", ()) or ())
+        except Exception:
+            return ()
+        return tuple(
+            device
+            for device in _iter_device_tree(devices)
+            if device is not None
+        )
+
+    def select_selected_track_device(self, device) -> bool:
+        if device is None:
+            return False
+        view = _safe_attribute(self._song, "view", None)
+        selector = _safe_attribute(view, "select_device", None)
+        if callable(selector):
+            selected = False
+            for args in ((device, False), (device,)):
+                try:
+                    selector(*args)
+                    selected = True
+                    break
+                except TypeError:
+                    continue
+                except Exception:
+                    return False
+            if selected:
+                return _same_live_object(self.selected_device(), device)
+        track = self._selected_track()
+        track_view = _safe_attribute(track, "view", None)
+        if track_view is None:
+            return False
+        try:
+            track_view.selected_device = device
+        except Exception:
+            return False
+        return _same_live_object(self.selected_device(), device)
+
+    def _application_view(self):
+        try:
+            import Live
+            application = Live.Application.get_application()
+            view = _safe_attribute(application, "view", None)
+            if view is not None:
+                return view
+        except Exception:
+            pass
+        return _safe_attribute(self._song, "application_view", None)
+
+    def _view_visible(self, view, name) -> bool:
+        checker = _safe_attribute(view, "is_view_visible", None)
+        if not callable(checker):
+            return False
+        try:
+            return bool(checker(name))
+        except Exception:
+            return False
+
+    def detail_view_state(self) -> str:
+        view = self._application_view()
+        if view is None:
+            return "hidden"
+        if not self._view_visible(view, "Detail"):
+            return "hidden"
+        if self._view_visible(view, "Detail/Clip"):
+            return "clip"
+        if self._view_visible(view, "Detail/DeviceChain"):
+            return "device"
+        return "other"
+
+    def _highlighted_slot_has_clip(self) -> bool:
+        slot = self._selected_clip_slot()
+        if slot is None:
+            return False
+        return _bool_attribute(slot, "has_clip", False)
+
+    def toggle_clip_device_view(self) -> str | None:
+        view = self._application_view()
+        if view is None:
+            return None
+        show = _safe_attribute(view, "show_view", None)
+        if not callable(show):
+            return None
+        state = self.detail_view_state()
+        has_clip = self._highlighted_slot_has_clip()
+        try:
+            if state == "hidden":
+                target = "Detail/Clip" if has_clip else "Detail/DeviceChain"
+                show("Detail")
+                show(target)
+                return "clip" if has_clip else "device"
+            if state == "clip":
+                show("Detail/DeviceChain")
+                return "device"
+            if state == "device":
+                show("Detail/Clip")
+                return "clip"
+            target = "Detail/Clip" if has_clip else "Detail/DeviceChain"
+            show(target)
+            return "clip" if has_clip else "device"
+        except Exception:
+            return None
 
     def song_root_note(self) -> int:
         try:

@@ -53,6 +53,28 @@ def _parameter_display_name(parameter: DeviceParameter) -> str:
     return "Parameter %d" % (parameter.index + 1)
 
 
+def parameter_bank_status_message(bank: DeviceParameterBank) -> str:
+    knobs = [name for name in bank.labels[:KNOB_INDEX_COUNT] if name]
+    faders = [
+        name
+        for name in bank.labels[KNOB_INDEX_COUNT:PARAMETER_BANK_SIZE]
+        if name
+    ]
+    parts = []
+    if knobs:
+        parts.append("K: " + ", ".join(knobs))
+    if faders:
+        parts.append("F: " + ", ".join(faders))
+    message = "F1: Parameter bank %d/%d — %s" % (
+        bank.number,
+        bank.count,
+        bank.name,
+    )
+    if parts:
+        message += " — " + "; ".join(parts)
+    return message
+
+
 def _quantized_steps(parameter: DeviceParameter, low: float, high: float):
     if not parameter.is_quantized:
         return None
@@ -150,9 +172,16 @@ class DeviceControls:
     def reset_value_scaling(self) -> None:
         self._engaged = [False] * CONTROL_COUNT
 
-    def refresh_context(self, track_mode: TrackMode, active_selection) -> None:
+    def refresh_context(
+        self,
+        track_mode: TrackMode,
+        active_selection,
+        selected_device_only: bool = False,
+    ) -> None:
         track = safe_call(self._backend.selected_track)
-        if track_mode is TrackMode.DRUM:
+        if selected_device_only:
+            device = safe_call(self._backend.selected_device)
+        elif track_mode is TrackMode.DRUM:
             note = (
                 getattr(active_selection, "drum_note", None)
                 if active_selection is not None
@@ -217,6 +246,7 @@ class DeviceControls:
         active_selection,
         delta: int,
         report_status,
+        selected_device_only: bool = False,
     ) -> DeviceParameterBank | None:
         try:
             turn = int(delta)
@@ -224,7 +254,9 @@ class DeviceControls:
             return None
         if turn == 0:
             return None
-        self.refresh_context(track_mode, active_selection)
+        self.refresh_context(
+            track_mode, active_selection, selected_device_only
+        )
         if not self._banks:
             report_status(NO_CONTEXT_DEVICE_MESSAGE)
             return None
@@ -238,16 +270,33 @@ class DeviceControls:
         return self._bank_info()
 
     def handle_knob(
-        self, track_mode, active_selection, index: int, raw_value, report_status
+        self,
+        track_mode,
+        active_selection,
+        index: int,
+        raw_value,
+        report_status,
+        selected_device_only: bool = False,
     ) -> ControlFeedback | None:
         if not 0 <= index < KNOB_INDEX_COUNT:
             return None
         return self.handle_control(
-            track_mode, active_selection, index, raw_value, report_status
+            track_mode,
+            active_selection,
+            index,
+            raw_value,
+            report_status,
+            selected_device_only,
         )
 
     def handle_fader(
-        self, track_mode, active_selection, index: int, raw_value, report_status
+        self,
+        track_mode,
+        active_selection,
+        index: int,
+        raw_value,
+        report_status,
+        selected_device_only: bool = False,
     ) -> ControlFeedback | None:
         if not 0 <= index < KNOB_INDEX_COUNT:
             return None
@@ -257,6 +306,7 @@ class DeviceControls:
             KNOB_INDEX_COUNT + index,
             raw_value,
             report_status,
+            selected_device_only,
         )
 
     def handle_control(
@@ -266,6 +316,7 @@ class DeviceControls:
         control_index: int,
         raw_value,
         report_status,
+        selected_device_only: bool = False,
     ) -> ControlFeedback | None:
         if not 0 <= control_index < CONTROL_COUNT:
             return None
@@ -276,7 +327,9 @@ class DeviceControls:
         cc = max(0, min(MIDI_CC_MAX, cc))
         previous_cc = self._positions[control_index]
         self._positions[control_index] = cc
-        self.refresh_context(track_mode, active_selection)
+        self.refresh_context(
+            track_mode, active_selection, selected_device_only
+        )
         parameter = self._parameter_for_control(control_index)
         if parameter is None:
             if not self._banks:
@@ -389,6 +442,19 @@ class DeviceControls:
         if not self._write_parameter(parameter, target, report_status):
             return None
         return _quantized_feedback(parameter, target_index)
+
+    def current_bank(
+        self,
+        track_mode: TrackMode,
+        active_selection,
+        selected_device_only: bool = False,
+    ) -> DeviceParameterBank | None:
+        self.refresh_context(
+            track_mode, active_selection, selected_device_only
+        )
+        if not self._banks:
+            return None
+        return self._bank_info()
 
     def _context_key_for(self, track, device):
         if device is None:
