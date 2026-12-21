@@ -116,6 +116,7 @@ class ShiftPage:
         self._scene_offset = 0
         self._window_state = None
         self._active = False
+        self._started = False
         self._session_highlight_visible = False
         self._session_highlight_key = None
 
@@ -181,6 +182,7 @@ class ShiftPage:
     # -- Lifecycle and refresh ------------------------------------------
     def activate(self) -> None:
         self._active = True
+        self._started = True
         self._refresh_snapshot()
         self._ensure_send_index()
         self._update_session_highlight(force=True)
@@ -188,12 +190,27 @@ class ShiftPage:
         self._display.force_refresh()
 
     def deactivate(self) -> None:
+        """Stop Shift feedback while keeping Live's session box visible.
+
+        The physical page switch sends no MIDI event, so hiding the native
+        4x4 session highlight on the first Basic-page event made it appear
+        lost until the next session-page control action. Keep the highlight
+        visible across page switches; disconnect/release_all hides it.
+        """
         self._active = False
         self._clear_pressed_state()
-        self._hide_session_highlight()
 
     def release_all(self) -> None:
         self.deactivate()
+        self._hide_session_highlight()
+
+    def refresh_session_highlight(self) -> None:
+        """Update the native session box while Shift feedback is suspended."""
+        if not self._started:
+            return
+        self._refresh_snapshot()
+        self._ensure_send_index()
+        self._update_session_highlight()
 
     def refresh(self, render: bool = True) -> None:
         self._refresh_snapshot()
@@ -300,8 +317,6 @@ class ShiftPage:
             self._reset_mixer_scaling(faders=False, knobs=True)
 
     def _update_session_highlight(self, force: bool = False) -> None:
-        if not self._active:
-            return
         state = self._window_state
         if (
             state is None

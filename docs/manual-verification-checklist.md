@@ -1112,10 +1112,11 @@ authoritative details are in [current-features.md](current-features.md).
       16 pads (48 LED units each) must be Color Mode = Indexed.
 - [ ] On project/script load, before touching any control, the native 4×4
       session highlight and clip pad colors already show on the F1's Basic
-      (session) page. Pressing SHIFT switches to the step sequencer page; the
-      first step-page event hides the session highlight and renders Basic
-      step feedback. Returning SHIFT/Basic control restores session highlight
-      and pad colors.
+      (session) page. Pressing SHIFT switches to the step sequencer page; using
+      any step-page control (including the encoder) renders Basic step feedback
+      and keeps the native 4×4 session highlight visible. Switching back to the
+      session page shows the red session box immediately (no need to launch a
+      clip or turn the encoder first), and session pad colors/controls resume.
 - [ ] Shift page first event does not corrupt/alter Basic Select/Steps state.
 - [ ] No Shift CC collides with Basic input/feedback (Basic pads 20–35, knobs
       2–5, faders 6–9, buttons 12–18/37–43 unaffected).

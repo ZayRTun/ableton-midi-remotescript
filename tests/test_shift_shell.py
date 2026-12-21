@@ -120,7 +120,7 @@ class F1MainShiftShellTests(unittest.TestCase):
         self.assertTrue(any(message[1] == 52 for message in sent))
         self.assertFalse(any(message[1] == 43 for message in sent))
 
-    def test_basic_event_returns_from_shift_and_hides_session_highlight(self):
+    def test_basic_event_returns_from_shift_and_keeps_session_highlight(self):
         main, _bridge = self._create_with_bridge()
         shift_pad = find_control(main, control_map.SHIFT_PAD_CCS[0])
         shift_pad.receive_value(127)
@@ -134,7 +134,11 @@ class F1MainShiftShellTests(unittest.TestCase):
         self.assertEqual(main._controller.active_page, "basic")
         self.assertEqual(
             self.main_c_instance.session_highlights[-1],
+            (0, 0, 4, 4, False),
+        )
+        self.assertNotIn(
             (-1, -1, -1, -1, False),
+            self.main_c_instance.session_highlights,
         )
         self.assertTrue(
             any(message[1] == control_map.PAD_CCS[0] for message in self.main_c_instance.sent_midi)

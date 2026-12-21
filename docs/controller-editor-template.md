@@ -147,8 +147,10 @@ entry. If a template appears as a blank row, it is malformed — fix the
   `F1Main` detects contexts by incoming CC map, not by page name.
 - **Startup preview**: `F1Main` activates the session context at script load
   and shows the native 4×4 session highlight/pad colors before any input event;
-  the first step-page CC event switches to Basic step feedback. The session
-  highlight uses `ControlSurface._set_session_highlight` / `c_session.set_session_highlight`.
+  the first step-page CC event switches to Basic step feedback while keeping
+  the session highlight visible across page switches (the hardware sends no
+  MIDI event when changing pages). The session highlight uses
+  `ControlSurface._set_session_highlight` / `c_session.set_session_highlight`.
 
 ## Verification checklist for any template edit
 

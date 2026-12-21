@@ -487,7 +487,10 @@ class SequencerController:
             return
         if self._active_page == PAGE_BASIC and self._shift_page.active:
             # First explicit Basic-page event while the startup Shift preview
-            # is still showing: hide the preview/highlight and refresh Basic.
+            # is still showing: stop Shift feedback rendering and refresh
+            # Basic. Keep Live's session highlight visible (a physical page
+            # switch sends no MIDI event, so hiding it here would leave it
+            # missing until the next session-page action).
             self._shift_page.deactivate()
             self._force_render_basic_feedback()
         self._activate_page(PAGE_BASIC)
@@ -670,6 +673,8 @@ class SequencerController:
             self._refresh_display()
             if self._shift_page.active:
                 self._shift_page.refresh()
+            else:
+                self._shift_page.refresh_session_highlight()
         else:
             self._shift_page.refresh()
         self._report_refresh_errors()

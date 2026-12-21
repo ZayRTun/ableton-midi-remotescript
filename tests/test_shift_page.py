@@ -201,7 +201,7 @@ class ShiftPageActivationTests(unittest.TestCase):
         self.assertIn(0, surface.shift_pad_colours)
         self.assertEqual(len(surface.shift_pad_colours), 16)
 
-    def test_basic_event_returns_hides_highlight_and_renders_basic_page(self):
+    def test_basic_event_returns_renders_basic_page_and_keeps_session_highlight(self):
         song, tracks, _returns = make_shift_song(4, 4, 2)
         highlights = []
         controller, surface, logs, backend = build_controller(
@@ -213,9 +213,32 @@ class ShiftPageActivationTests(unittest.TestCase):
         controller.handle(PadPress(index=0, page=PAGE_BASIC))
 
         self.assertEqual(controller.active_page, PAGE_BASIC)
-        self.assertEqual(highlights[-1], (-1, -1, -1, -1, False))
+        self.assertEqual(highlights[-1], (0, 0, 4, 4, False))
+        self.assertNotIn((-1, -1, -1, -1, False), highlights)
         self.assertIn(0, surface.pad_colours)
         controller.handle(PadRelease(index=0, page=PAGE_BASIC))
+
+    def test_basic_encoder_keeps_session_highlight_visible(self):
+        song, tracks, _returns = make_shift_song(8, 4, 2)
+        highlights = []
+        controller, surface, logs, backend = build_controller(
+            song, session_highlight=lambda *args: highlights.append(args)
+        )
+        controller.handle(ButtonPress(name="BROWSE", page=PAGE_BASIC))
+        controller.handle(ButtonRelease(name="BROWSE", page=PAGE_BASIC))
+        controller.handle(EncoderDelta(delta=1, page=PAGE_BASIC))
+
+        self.assertEqual(controller.active_page, PAGE_BASIC)
+        self.assertEqual(controller.shift_page.active, False)
+        self.assertEqual(highlights[-1], (0, 0, 4, 4, False))
+        self.assertNotIn((-1, -1, -1, -1, False), highlights)
+
+        # Returning to session controls keeps the same box; first event
+        # activates Shift feedback without needing a hide/show cycle.
+        controller.handle(shift_encoder(1))
+        self.assertEqual(controller.active_page, PAGE_SHIFT)
+        self.assertEqual(highlights[-1], (1, 0, 4, 4, False))
+        self.assertNotIn((-1, -1, -1, -1, False), highlights)
 
     def test_basic_page_state_is_preserved_while_shift_page_is_active(self):
         song, tracks, _returns = make_shift_song(8, 4, 2)

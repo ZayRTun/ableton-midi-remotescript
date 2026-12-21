@@ -393,9 +393,11 @@ the pages are **swapped physically** so F1 starts on session controls:
 The script identifies the active context by incoming CC map, not by page name.
 On project/script load it proactively activates the session view so the native
 4x4 session highlight and clip pad colors render before any hardware control
-is touched; the first step-page event hides the preview and switches to Basic
-step feedback. Feedback is routed to the active page's CCs; page switches force
-a full refresh of the newly active page.
+is touched. The first step-page event stops the session preview feedback and
+switches to Basic step feedback, but keeps Live's native 4x4 session highlight
+visible so it does not disappear between physical page switches. Feedback is
+routed to the active page's CCs; page switches force a full refresh of the
+newly active page.
 
 When this document says "Shift page" below it refers to the session-control
 context/layers (now on the Controller Editor Basic page after the template
@@ -434,10 +436,13 @@ beside `TraktorKontrolF1.ncs`.
 
 ### 7.3 Session Window and navigation
 
-- Live's native 4x4 session highlight is shown while the Shift page is active
-  (track/scene offsets, 4 columns x 4 rows, returns excluded) and hidden when
-  returning to Basic or disconnecting. If there are no tracks or scenes it
-  hides safely.
+- Live's native 4x4 session highlight is shown for the Shift session window
+  (track/scene offsets, 4 columns x 4 rows, returns excluded) and stays visible
+  across Basic/step-page activity and physical page switches; it is hidden on
+  disconnect. Physical page switches send no MIDI event, so keeping the box
+  visible avoids it disappearing until the next session control action. If
+  there are no tracks or scenes it hides safely; while Basic page is active,
+  Live refresh events still keep the box aligned/clamped to the current window.
 - Regular tracks only; return tracks and master are excluded. The window
   starts at track 1 / scene 1 and remembers offsets in-session across
   Basic/Shift switches.
@@ -578,7 +583,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (562 tests).
+  (563 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

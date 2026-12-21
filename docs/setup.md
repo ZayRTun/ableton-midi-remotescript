@@ -460,7 +460,8 @@ pages must use `LED On = For MIDI In` and `Color Mode = Indexed`** (48 LED
 units per page: B/H/S). `F1Main` registers both CC maps. On project load the
 script activates the session context proactively so the session box and clip
 pad colors appear before any input; the first Shift-page (step CC) event
-switches to step feedback. Backups of prior template revisions are beside
+switches to step feedback while keeping the native session highlight box
+visible across page switches. Backups of prior template revisions are beside
 `TraktorKontrolF1.ncs`.
 
 The committed importable template is `templates/F1Main_Sequencer.nckf1`.

@@ -26,7 +26,8 @@ macOS.
   rack chains, plus defensive handling of Live's non-drum pad query exception.
 - **Session page / Shift page swap**: the template's default **Basic** page now
   carries the Session controls, so F1 starts immediately on clip launching and
-  the native 4x4 session box/pads render on project load before any input;
+  the native 4x4 session box/pads render on project load before any input and
+  the session highlight stays visible across Basic/Shift page switches;
   pressing F1 SHIFT opens the Controller Editor **Shift** page carrying the
   Select/Steps sequencer and base device controls.
 - **Session controls (isolated Shift CC map / Track Controls / Device Controls / Mixer)**: a native 4x4 Live session window (one-track/one-scene
