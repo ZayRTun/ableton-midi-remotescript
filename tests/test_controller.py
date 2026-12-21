@@ -2174,6 +2174,13 @@ class EncoderNavigationTests(unittest.TestCase):
                 if picker_mode == "chords":
                     controller.handle(ButtonPress(name="TYPE"))
                     controller.handle(ButtonRelease(name="TYPE"))
+                # Melodic tracks default SIZE to Pitch; arm Velocity for this
+                # velocity/no-cycling assertion (Pitch -> Nudge -> Velocity).
+                controller.handle(ButtonPress(name="SIZE"))
+                controller.handle(ButtonPress(name="SIZE"))
+                self.assertEqual(
+                    controller.armed_step_parameter.value, "velocity"
+                )
                 controller.handle(ButtonPress(name="BROWSE"))
                 initial_notes = controller.active_selection.notes
 

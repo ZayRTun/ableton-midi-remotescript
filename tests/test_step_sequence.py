@@ -73,6 +73,14 @@ def _tap(controller, name):
     controller.handle(ButtonRelease(name=name))
 
 
+def _arm_parameter(controller, parameter):
+    for _ in range(4):
+        if controller.armed_step_parameter is parameter:
+            return
+        controller.handle(ButtonPress(name="SIZE"))
+    raise AssertionError("Could not arm %r" % (parameter,))
+
+
 def _step_pad(controller, index, hold=False):
     controller.handle(PadPress(index=index))
     if not hold:
@@ -418,6 +426,7 @@ class HeldStepPresetTests(unittest.TestCase):
 
     def test_velocity_presets_apply_to_all_notes_at_held_step(self):
         c, surface, clip, track, backend = self._setup()
+        _arm_parameter(c, StepParameter.VELOCITY)
         # Hold pad 0: toggles ON chord C-E-G at step 1.
         c.handle(PadPress(index=0))
         self.assertEqual([n.velocity for n in clip.notes], [100, 100, 100])
@@ -441,7 +450,7 @@ class HeldStepPresetTests(unittest.TestCase):
 
     def test_gate_presets_respect_size_gate(self):
         c, surface, clip, track, backend = self._setup()
-        c.handle(ButtonPress(name="SIZE"))  # Velocity -> Gate
+        _arm_parameter(c, StepParameter.GATE)
         self.assertEqual(c.armed_step_parameter, StepParameter.GATE)
         c.handle(PadPress(index=0))
         # In Chords, slide is unavailable; S4 falls back to the 16-step gate.
@@ -455,7 +464,7 @@ class HeldStepPresetTests(unittest.TestCase):
 
     def test_gate_slide_in_melodic_notes_and_encoder_entry(self):
         c, surface, clip, track, backend = self._setup(chords=False)
-        c.handle(ButtonPress(name="SIZE"))  # Velocity -> Gate
+        _arm_parameter(c, StepParameter.GATE)
         self.assertEqual(c.armed_step_parameter, StepParameter.GATE)
         c.handle(PadPress(index=0))
         for name, expected in (("S1", 1), ("S2", 2), ("S3", 4)):
@@ -484,8 +493,7 @@ class HeldStepPresetTests(unittest.TestCase):
 
     def test_pitch_presets_respect_size_pitch(self):
         c, surface, clip, track, backend = self._setup()
-        c.handle(ButtonPress(name="SIZE"))  # Gate
-        c.handle(ButtonPress(name="SIZE"))  # Pitch
+        _arm_parameter(c, StepParameter.PITCH)
         self.assertEqual(c.armed_step_parameter, StepParameter.PITCH)
         c.handle(PadPress(index=0))
         original = sorted(n.pitch for n in clip.notes)
@@ -502,8 +510,7 @@ class HeldStepPresetTests(unittest.TestCase):
 
     def test_nudge_presets_respect_size_nudge(self):
         c, surface, clip, track, backend = self._setup()
-        for _ in range(3):
-            c.handle(ButtonPress(name="SIZE"))  # Gate, Pitch, Nudge
+        _arm_parameter(c, StepParameter.NUDGE)
         self.assertEqual(c.armed_step_parameter, StepParameter.NUDGE)
         c.handle(PadPress(index=0))
         for name, expected in (("S1", 0), ("S2", 33), ("S3", 66), ("S4", 99)):
@@ -517,6 +524,7 @@ class HeldStepPresetTests(unittest.TestCase):
 
     def test_held_step_encoder_fine_tunes_after_preset(self):
         c, surface, clip, track, backend = self._setup()
+        _arm_parameter(c, StepParameter.VELOCITY)
         c.handle(PadPress(index=0))
         c.handle(ButtonPress(name="S1"))
         c.handle(ButtonRelease(name="S1"))
@@ -550,8 +558,6 @@ class StepEventRedesignTests(unittest.TestCase):
 
     def test_held_pitch_edit_keeps_step_lit_and_follows_new_note(self):
         c, surface, clip, track, song = self._setup_with_three_notes()
-        _tap(c, "SIZE")  # Velocity -> Gate
-        _tap(c, "SIZE")  # Gate -> Pitch
         self.assertEqual(c.armed_step_parameter, StepParameter.PITCH)
 
         # Hold step 3 (C), repitch it to D in place, then release.
@@ -687,6 +693,7 @@ class StepEventRobustnessTests(unittest.TestCase):
             "velocity": 100,
         }
         song, track, clip, c, surface, logs, backend = self._setup([note])
+        _arm_parameter(c, StepParameter.VELOCITY)
         song.clear_undo_log()
         before_edit = list(clip.notes)
         song.push_undo(lambda: setattr(clip, "notes", list(before_edit)))
@@ -717,6 +724,7 @@ class StepEventRobustnessTests(unittest.TestCase):
             "velocity": 100,
         }
         song, track, clip, c, surface, logs, backend = self._setup([note])
+        _arm_parameter(c, StepParameter.VELOCITY)
 
         def fail_apply(notes):
             raise RuntimeError("apply failed")
@@ -740,6 +748,7 @@ class StepEventRobustnessTests(unittest.TestCase):
             "velocity": 100,
         }
         song, track, clip, c, surface, logs, backend = self._setup([note])
+        _arm_parameter(c, StepParameter.VELOCITY)
         c.handle(PadPress(index=0))
 
         def fail(updates, tolerance):
@@ -763,6 +772,7 @@ class StepEventRobustnessTests(unittest.TestCase):
             "velocity": 100,
         }
         song, track, clip, c, surface, logs, backend = self._setup([note])
+        _arm_parameter(c, StepParameter.VELOCITY)
         c.handle(PadPress(index=0))
         clip.notes[0].pitch = 65
 
@@ -881,8 +891,7 @@ class StepEventRobustnessTests(unittest.TestCase):
             "velocity": 100,
         }
         song, track, clip, c, surface, logs, backend = self._setup([note])
-        _tap(c, "SIZE")
-        _tap(c, "SIZE")  # Pitch
+        self.assertEqual(c.armed_step_parameter, StepParameter.PITCH)
         c.handle(PadPress(index=0))
         c.handle(EncoderDelta(delta=1))
         self.assertEqual([n.pitch for n in clip.notes], [61])
@@ -901,8 +910,7 @@ class StepEventRobustnessTests(unittest.TestCase):
         )
         self.assertEqual(c.active_selection.notes, (60, 64, 67))
         self.assertEqual(c.pad_colour(0), PadColour.DIM_GREEN)
-        _tap(c, "SIZE")
-        _tap(c, "SIZE")  # Pitch
+        self.assertEqual(c.armed_step_parameter, StepParameter.PITCH)
 
         c.handle(PadPress(index=0))
         c.handle(EncoderDelta(delta=1))
@@ -925,7 +933,7 @@ class StepParameterStatusTests(unittest.TestCase):
         clock = FakeClock()
         c, surface, logs, backend = build_controller(song=song, clock=clock)
         c.handle(ButtonPress(name="BROWSE"))
-        for expected_label in ("Gate/Length", "Pitch", "Nudge", "Velocity"):
+        for expected_label in ("Nudge", "Velocity", "Gate/Length", "Pitch"):
             c.handle(ButtonPress(name="SIZE"))
             self.assertIn(expected_label, surface.status_messages[-1])
 

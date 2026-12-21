@@ -337,8 +337,6 @@ class UndoGroupingTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="TYPE"))
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(PadPress(index=0))
-        controller.handle(ButtonPress(name="SIZE"))
-        controller.handle(ButtonPress(name="SIZE"))
         self.assertEqual(controller.armed_step_parameter.value, "pitch")
         song.clear_undo_log()
 

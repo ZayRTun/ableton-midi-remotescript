@@ -6,8 +6,9 @@ from F1Main.controller import (
     MISSING_BRIDGE_MESSAGE,
     STEP_EDIT_FAILED_MESSAGE,
 )
-from F1Main.events import ButtonPress, ButtonRelease, EncoderDelta, PadPress, PadRelease
+from F1Main.events import ButtonPress, ButtonRelease, EncoderDelta, PadPress, PadRelease, Refresh
 from F1Main.feedback import PadColour
+from F1Main.step_editing import StepParameter
 from F1Main.midi_translation import translate_cc
 from tests.fakes.live import (
     FakeDevice,
@@ -53,7 +54,7 @@ def notes_at_step(track, step_index):
 
 
 DRUM_ARMED_PRESSES = {"velocity": 0, "gate": 1, "nudge": 2}
-MELODIC_ARMED_PRESSES = {"velocity": 0, "gate": 1, "pitch": 2, "nudge": 3}
+MELODIC_ARMED_PRESSES = {"velocity": 2, "gate": 3, "pitch": 0, "nudge": 1}
 
 
 def setup_mode(mode):
@@ -80,8 +81,8 @@ class SizeParameterCycleTests(unittest.TestCase):
             controller.handle(ButtonPress(name="SIZE"))
             codes.append(controller.display_value)
 
-        self.assertEqual(codes, [2, 3, 4, 1])
-        self.assertEqual(surface.displays, [2, 3, 4, 1])
+        self.assertEqual(codes, [4, 1, 2, 3])
+        self.assertEqual(surface.displays, [4, 1, 2, 3])
 
     def test_melodic_chords_size_cycles_same_order(self):
         song, track = melodic_song()
@@ -94,7 +95,7 @@ class SizeParameterCycleTests(unittest.TestCase):
             controller.handle(ButtonPress(name="SIZE"))
             codes.append(controller.display_value)
 
-        self.assertEqual(codes, [2, 3, 4, 1])
+        self.assertEqual(codes, [4, 1, 2, 3])
 
     def test_drum_size_cycles_velocity_gate_nudge_skipping_pitch(self):
         song, track = drum_song()
@@ -168,7 +169,12 @@ class StepEditingDefaultsTests(unittest.TestCase):
                     self.assertEqual(note.duration, 0.25)
                     self.assertEqual(note.velocity, 100)
 
-    def test_default_armed_parameter_is_velocity_for_all_modes(self):
+    def test_default_armed_parameter_depends_on_track_mode(self):
+        expected = {
+            "drum": StepParameter.VELOCITY,
+            "melodic_notes": StepParameter.PITCH,
+            "chords": StepParameter.PITCH,
+        }
         for mode in ("drum", "melodic_notes", "chords"):
             with self.subTest(mode=mode):
                 song, track, chords = setup_mode(mode)
@@ -178,14 +184,58 @@ class StepEditingDefaultsTests(unittest.TestCase):
                 )
                 prepare_picker(controller, chords)
                 enter_steps(controller)
+                self.assertEqual(controller.armed_step_parameter, expected[mode])
 
                 controller.handle(PadPress(index=1))
                 controller.handle(EncoderDelta(delta=1))
 
                 notes = notes_at_step(track, 1)
                 self.assertTrue(notes)
-                self.assertTrue(all(note.velocity == 101 for note in notes))
-                self.assertEqual(controller.display_value, 101)
+                if mode == "drum":
+                    self.assertTrue(
+                        all(note.velocity == 101 for note in notes)
+                    )
+                    self.assertEqual(controller.display_value, 101)
+                else:
+                    self.assertEqual(
+                        [note.pitch for note in notes],
+                        [62, 65, 69] if mode == "chords" else [62],
+                    )
+                    self.assertEqual(controller.display_value, 2)
+
+    def test_armed_parameter_resets_when_track_type_changes(self):
+        drum_track = FakeTrack(
+            name="Drums",
+            devices=[make_drum_rack((36, 38))],
+            clip_slots_count=1,
+        )
+        melodic_track = FakeTrack(
+            name="Synth",
+            devices=[FakeDevice(name="Drift")],
+            clip_slots_count=1,
+        )
+        song = FakeSong(tracks=[drum_track, melodic_track], root_note=0)
+        song.select_track(drum_track)
+        controller, surface, logs, backend = build_controller(song=song)
+        self.assertEqual(
+            controller.armed_step_parameter, StepParameter.VELOCITY
+        )
+        press_size(controller, 1)
+        self.assertEqual(controller.armed_step_parameter, StepParameter.GATE)
+
+        song.select_track(melodic_track)
+        controller.handle(Refresh())
+        self.assertEqual(
+            controller.armed_step_parameter, StepParameter.PITCH
+        )
+        press_size(controller, 1)
+        self.assertEqual(controller.armed_step_parameter, StepParameter.NUDGE)
+
+        song.select_track(drum_track)
+        controller.handle(Refresh())
+        self.assertEqual(
+            controller.armed_step_parameter, StepParameter.VELOCITY
+        )
 
 
 class VelocityParameterTests(unittest.TestCase):
@@ -242,6 +292,7 @@ class VelocityParameterTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["velocity"])
 
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=-5))
@@ -276,6 +327,7 @@ class VelocityParameterTests(unittest.TestCase):
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(ButtonRelease(name="TYPE"))
         enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["velocity"])
 
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=5))
@@ -395,7 +447,6 @@ class PitchParameterTests(unittest.TestCase):
         )
         enter_steps(controller)
         press_size(controller, MELODIC_ARMED_PRESSES["pitch"])
-        self.assertEqual(controller.display_value, 3)
 
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=1))
@@ -681,7 +732,7 @@ class NudgeParameterTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=-1))
         self.assertEqual(controller.display_value, 0)
         self.assertEqual(notes_at_step(track, 1)[0].start_time, 0.25)
-        self.assertEqual(surface.displays, [2, 3, 4, 99, 99, 0, 0])
+        self.assertEqual(surface.displays, [4, 99, 99, 0, 0])
         self.assertEqual(
             [(n.pitch, n.start_time, n.velocity) for n in notes_at_step(track, 0)],
             [(60, 0.0, 55)],

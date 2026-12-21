@@ -133,6 +133,12 @@ STEP_PARAMETER_LABELS = {
 }
 
 
+def _default_step_parameter_for_mode(track_mode: TrackMode) -> StepParameter:
+    if track_mode is TrackMode.MELODIC:
+        return StepParameter.PITCH
+    return StepParameter.VELOCITY
+
+
 def _live_object_identity(obj):
     if obj is None:
         return None
@@ -458,11 +464,10 @@ class SequencerController:
             and self._track_mode is not TrackMode.MELODIC
         ):
             self._overlay_mode = OverlayMode.NONE
-        if (
-            self._track_mode is TrackMode.DRUM
-            and self._armed_step_parameter is StepParameter.PITCH
-        ):
-            self._armed_step_parameter = StepParameter.VELOCITY
+        if mode_changed:
+            self._armed_step_parameter = _default_step_parameter_for_mode(
+                self._track_mode
+            )
         if self._track_mode is TrackMode.DRUM:
             pads = safe_call(
                 lambda: tuple(self._backend.all_drum_pads()), default=()
