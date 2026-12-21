@@ -411,9 +411,12 @@
       original order compacted 8 per bank, with none of the personal-bank
       params duplicated; status names the bank and parameters. If Drift lacks
       an optional mapped param, only that slot is inert.
-- [ ] **V2 — Context device**: Melodic mode targets the blue-hand device; Drum
-      mode targets the first device of the active pad's first chain. Move
-      K1–F4 and confirm parameters 1–8 of that device change.
+- [ ] **V2 — Context device**: Melodic mode targets the blue-hand device; if
+      none is selected, it falls back to the first track device with real
+      control parameters (for example an Analog Piano Instrument Rack's
+      macros) without needing to click the device first. Drum mode targets the
+      first device of the active pad's first chain. Move K1–F4 and confirm
+      parameters 1–8 of that device change.
 - [ ] **V3 — Bank navigation**: With a device having >8 parameters, hold
       CAPTURE and turn the encoder clockwise, then counterclockwise. Expected:
       bank wraps (display `2`, then `1` or `2/2`); status shows
@@ -965,6 +968,10 @@ authoritative details are in [current-features.md](current-features.md).
 - [ ] Select a track header while an old clip slot remains highlighted; F1
       follows the selected track. Highlight/select a clip slot on another
       track; F1 follows that slot's track.
+- [ ] Select Track 3 with the `Analog Piano` Instrument Rack but do not click
+      the device; turn K1-F4/F1-F4. Expected: controls target the rack macros
+      with values/status; no `no context device parameter available` message.
+      Clicking a specific device (e.g. inner Drift) switches to that device.
 - [ ] Confirm device utility parameters (`Device On`/`Device Active`) are
       filtered: K1 starts on the first real parameter; banks switch with
       CAPTURE + encoder, persist per track+device, and use value scaling with

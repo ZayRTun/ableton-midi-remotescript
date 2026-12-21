@@ -857,17 +857,20 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         self.assertEqual(controller.status_message, RECORD_STEPS_MODE_MESSAGE)
 
     def test_missing_context_device_and_banks_report_status(self):
-        song, track, device = melodic_device_song(selected_device=False)
+        parameter = FakeDeviceParameter(
+            name="Device On", value=1.0, min=0.0, max=1.0
+        )
+        device = FakeDevice(name="Only Power", parameters=[parameter])
+        track = FakeTrack(name="Synth", devices=[device])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
 
         controller.handle(KnobValue(index=0, value=64))
         controller.handle(FaderValue(index=3, value=127))
         self.assertIn(NO_CONTEXT_DEVICE_MESSAGE, logs)
         self.assertIn(NO_CONTEXT_DEVICE_MESSAGE, surface.status_messages)
-        self.assertEqual(
-            [parameter.value for parameter in device.parameters],
-            [0.5] * len(device.parameters),
-        )
+        self.assertEqual(parameter.value, 1.0)
 
     def test_empty_drum_pad_and_no_drum_voices_report_status(self):
         song, track = drum_song(populated=())

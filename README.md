@@ -26,7 +26,10 @@ macOS.
   rack chains, plus defensive handling of Live's non-drum pad query exception.
 - **Context device controls**: K1-K4/F1-F4 control 8 real parameters per bank
   of the selected/context device. Utility entries (`Device On`, `Device Active`)
-  are filtered out. Drift has three curated personal banks first (`Osc 1 +
+  are filtered out. Melodic tracks fall back to the first device with real
+  control parameters when no blue-hand device is selected (so selected tracks
+  and instrument racks work immediately). Drift has three curated personal
+  banks first (`Osc 1 +
   Amp Env`, `Filter + Filter Env`, `Osc 2 + Character`) with both Drift ADSR
   envelopes on the faders, followed by compacted default banks for the
   remaining parameters; other devices use automatic default banks. Hold

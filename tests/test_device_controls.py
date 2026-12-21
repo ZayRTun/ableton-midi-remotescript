@@ -55,7 +55,7 @@ class DeviceContextResolutionTests(unittest.TestCase):
         send_control(controller, 0, 127)
         self.assertEqual(device.parameters[0].value, 1.0)
 
-    def test_melodic_missing_selected_device_is_idle(self):
+    def test_melodic_missing_selected_device_falls_back_to_track_device(self):
         device = make_device("Drift", 8)
         track = FakeTrack(name="Synth", devices=[device])
         track.view.selected_device = None
@@ -64,10 +64,97 @@ class DeviceContextResolutionTests(unittest.TestCase):
         controller, surface, logs, backend = build_controller(song)
 
         for control in range(8):
-            send_control(controller, control, 0)
+            latch_control(controller, control)
             send_control(controller, control, 127)
+        self.assertEqual([p.value for p in device.parameters], [1.0] * 8)
+        self.assertIn("F1: P7 — 127", surface.status_messages[-1])
+        self.assertNotIn(
+            "F1Main: no context device parameter available", logs
+        )
+
+    def test_melodic_fallback_uses_first_device_with_real_parameters(self):
+        empty = FakeDevice(name="Empty", parameters=[])
+        power_only = FakeDevice(
+            name="Only Power",
+            parameters=[
+                FakeDeviceParameter(
+                    name="Device On", value=1.0, min=0.0, max=1.0
+                )
+            ],
+        )
+        rack = FakeDevice(
+            name="Analog Piano",
+            parameters=[
+                FakeDeviceParameter(
+                    name="Device On", value=1.0, min=0.0, max=1.0
+                ),
+                *[
+                    FakeDeviceParameter(
+                        name="Macro %d" % index,
+                        value=0.5,
+                        min=0.0,
+                        max=1.0,
+                    )
+                    for index in range(1, 9)
+                ],
+            ],
+        )
+        track = FakeTrack(
+            name="Track 3", devices=[empty, power_only, rack]
+        )
+        track.view.selected_device = None
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        controller, surface, logs, backend = build_controller(song)
+
+        latch_control(controller, 0)
+        send_control(controller, 0, 127)
+        self.assertEqual(rack.parameters[0].value, 1.0)
+        self.assertEqual(rack.parameters[1].value, 1.0)
+        self.assertIn("F1: Macro 1 — 127", surface.status_messages[-1])
+        self.assertNotIn(
+            "F1Main: no context device parameter available", logs
+        )
+
+    def test_melodic_fallback_with_no_real_device_parameters_is_idle(self):
+        track = FakeTrack(
+            name="Empty MIDI",
+            devices=[
+                FakeDevice(
+                    name="Only Power",
+                    parameters=[
+                        FakeDeviceParameter(
+                            name="Device On", value=1.0, min=0.0, max=1.0
+                        )
+                    ],
+                )
+            ],
+        )
+        track.view.selected_device = None
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        controller, surface, logs, backend = build_controller(song)
+
+        send_control(controller, 0, 64)
+        send_control(controller, 0, 127)
         self.assertEqual(surface.displays, [])
-        self.assertEqual([p.value for p in device.parameters], [0.5] * 8)
+        self.assertIn(
+            "F1Main: no context device parameter available", logs
+        )
+
+    def test_melodic_fallback_finds_nested_device_in_paramless_rack(self):
+        nested = make_device("Nested", 8)
+        rack = FakeDevice(name="Rack", parameters=[])
+        rack.chains = [FakeChain(devices=[nested])]
+        track = FakeTrack(name="Synth", devices=[rack])
+        track.view.selected_device = None
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        controller, surface, logs, backend = build_controller(song)
+
+        latch_control(controller, 0)
+        send_control(controller, 0, 127)
+        self.assertEqual(nested.parameters[0].value, 1.0)
 
     def test_selected_device_without_parameters_is_idle(self):
         device = make_device("Empty", 0)

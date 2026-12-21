@@ -73,8 +73,12 @@ document wins.
 
 ### Device controls and parameter banks
 
-- Context device: Melodic = selected (blue-hand) device; Drum = first device
-  in the active drum pad's first chain; no device/parameters = idle.
+- Context device: Melodic = selected (blue-hand) device, or when none is
+  selected the first track device with real control parameters (including a
+  device nested inside a paramless rack); Drum = first device in the active
+  drum pad's first chain; no device/parameters = idle. Selecting a track and
+  turning K/F therefore controls its instrument/rack macros even without
+  clicking the device first.
 - `Device On` and `Device Active` are filtered from the parameter list; raw
   LOM parameter indexes are preserved for writes. K1 starts on the first real
   parameter (for example Drift Cutoff or Rack Macro 1).
@@ -374,7 +378,7 @@ Held-step encoder and presets:
 ## 7. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (482 tests).
+  (485 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

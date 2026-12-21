@@ -574,6 +574,24 @@ def _parameter_value_items(raw) -> tuple[str, ...]:
         return ()
 
 
+def _device_has_control_parameters(device) -> bool:
+    if device is None:
+        return False
+    try:
+        raw_parameters = list(getattr(device, "parameters", None) or ())
+    except Exception:
+        return False
+    for raw in raw_parameters:
+        try:
+            name = str(getattr(raw, "name", "") or "")
+        except Exception:
+            name = ""
+        normalized_name = " ".join(name.strip().casefold().split())
+        if normalized_name not in NON_CONTROL_DEVICE_PARAMETER_NAMES:
+            return True
+    return False
+
+
 def _drum_pads_by_note(device) -> dict:
     pads_by_note = {}
     for attribute in ("drum_pads", "visible_drum_pads"):
@@ -1561,12 +1579,22 @@ class LomLiveBackend:
         if track is None:
             return None
         view = getattr(track, "view", None)
-        if view is None:
-            return None
+        selected = None
+        if view is not None:
+            try:
+                selected = getattr(view, "selected_device", None)
+            except Exception:
+                selected = None
+        if selected is not None:
+            return selected
         try:
-            return getattr(view, "selected_device", None)
+            devices = list(getattr(track, "devices", None) or ())
         except Exception:
             return None
+        for device in _iter_device_tree(devices):
+            if _device_has_control_parameters(device):
+                return device
+        return None
 
     def song_root_note(self) -> int:
         try:

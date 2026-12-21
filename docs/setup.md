@@ -723,7 +723,10 @@ overlay. This is independent of the armed step parameter.
   `ceil(parameter_count / 8)`.
 - **Context device**: Drum mode = first device in the active drum pad's first
   chain; Melodic mode = the selected ("blue hand") device on the selected
-  track. No device/parameter = idle.
+  track, or if none is selected the first device with real control parameters
+  (including a device nested in a paramless rack). Selecting a track therefore
+  maps its instrument/rack even without clicking the device first. No
+  device/parameter = idle.
 - **Curated Drift performance banks**: Drift uses three personal banks
   matched by parameter name before its default banks:
   `Osc 1 + Amp Env` (Osc 1 Wave/Oct/Shape/Gain on K; Env 1 ADSR on F),
