@@ -151,6 +151,32 @@ class ShiftBackendSessionTests(unittest.TestCase):
         self.assertFalse(backend.focus_session_clip(0, 99))
         self.assertIs(song.view.highlighted_clip_slot, slots[1])
 
+    def test_create_session_clip_creates_one_bar_midi_clip_in_undo_group(self):
+        song, tracks, _returns = make_song(track_count=2, scene_count=3)
+        slot = tracks[0].clip_slots[1]
+        backend = FakeLomBackend(song)
+
+        self.assertTrue(backend.create_session_clip(0, 1))
+        self.assertTrue(slot.has_clip)
+        self.assertEqual(slot.clip.length, 4.0)
+        self.assertTrue(slot.clip.is_midi_clip)
+        self.assertFalse(slot.is_playing)
+        self.assertEqual(song.begin_undo_step_calls, 1)
+        self.assertEqual(song.end_undo_step_calls, 1)
+        self.assertEqual(len(song.undo_groups), 1)
+        self.assertEqual(
+            [mutation[0] for mutation in song.undo_groups[0].mutations],
+            ["create_clip"],
+        )
+
+        # Occupied, missing, and non-MIDI slots do not create clips.
+        self.assertFalse(backend.create_session_clip(0, 1))
+        self.assertFalse(backend.create_session_clip(0, 99))
+        self.assertFalse(backend.create_session_clip(99, 0))
+        tracks[1].has_midi_input = False
+        self.assertFalse(backend.create_session_clip(1, 0))
+        self.assertFalse(tracks[1].clip_slots[0].has_clip)
+
     def test_stop_track_clips_and_stop_all(self):
         song, tracks, _returns = make_song(track_count=4, scene_count=4)
         for track in tracks[:2]:

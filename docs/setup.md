@@ -1160,9 +1160,13 @@ section 7.7. Authoritative detailed behaviour is in
   `BROWSE` + encoder moves one scene row, both clamp at edges.
 - Clip pads always launch/restart clips from the beginning (never toggle stop);
   colors mirror clip color with dim/bright/flashing states; audio and MIDI
-  clips launch; empty/missing slots are inert. A successful launch immediately
-  highlights the launched slot in Live so it is already the Basic Select/Steps
-  target when switching to the step/select page.
+  clips launch. Pressing an empty Clip Pad on a MIDI track creates an empty
+  1-bar (4-beat) MIDI clip in that slot (one undo group, not launched, playing
+  clip on the track unaffected) and targets it for Select/Steps; empty slots
+  on non-MIDI tracks report `CLIP_CREATE_FAILED_MESSAGE`; missing slots report
+  `NO_CLIP_SLOT_MESSAGE`. A successful launch or creation immediately
+  highlights the slot in Live so it is already the Basic Select/Steps target
+  when switching to the step/select page.
 - Track Controls pads bottom -> top: Arm (red), Solo (blue), Track Activator
   (yellow), Select Track (cyan selected / dim blue). Selecting a track updates
   Live's selected track without recentering the window.
@@ -1237,6 +1241,7 @@ if the hardware/Live differs.
 | QUANT doesn't change Live's value | QUANT pressed while stopped (by design) or recording quantization enum mapping failed. | While stopped, QUANT only stores the F1 choice; it applies to Live on Record ON (or immediately if already recording). Check Log.txt for `RECORD_FAILED_MESSAGE`; verify enum aliases (section 9, item 4). |
 | Mode is Melodic on a Drum track, or no mode on an empty track | Mode detection uses the **selected track's** devices, including devices nested inside Rack chains: any Drum Rack (`can_have_drum_pads`/`has_drum_pads`) gives Drum; any other device on a MIDI track gives Melodic; no device or audio track gives None. | Select the intended track; load Drum Rack on its track (or inside a Rack chain) for Drum mode or another instrument for Melodic. Remove/none devices = safe no-op is expected. |
 | Step edits do nothing | Selected slot is audio/non-MIDI, no active selection, track None, or slot not MIDI. | Check status message (`AUDIO_CLIP_MESSAGE`, `NON_MIDI_CLIP_MESSAGE`, `NO_TARGET_CLIP_MESSAGE`, `NO_TRACK_MODE_MESSAGE`). Use a MIDI track with a MIDI clip slot; empty slot creates a 1-bar clip on first ON step. |
+| Pressing an empty Clip Grid pad does nothing / reports failure | The lane track has no MIDI input (`has_midi_input` false), the slot is missing, or `create_clip` failed. | Use a MIDI track and an existing empty scene slot. Expected: `F1: Created 1-bar clip — <Track> / Scene N`; the new clip is 4 beats, stopped, and becomes the highlighted Select/Steps target; any playing clip on the track keeps playing. |
 | Pressing an ON step then turning encoder does nothing | The slot is audio/non-MIDI, no active selection, or the pressed step had no captured notes; otherwise pressing an ON step toggles it OFF/removes notes and, while still held, turning the encoder restores them with the edited parameter. | Keep the ON step pad held while turning; releasing without turning leaves it OFF. For genuinely missing targets the script reports `STEP_PARAMETER_NO_TARGET_MESSAGE` and leaves display unchanged. |
 | Undo reverses wrong/too little | One undo group per action; ensure Live focused on the Set and that the action actually opened a group. | REVERSE calls `Song.undo()`; step toggles (including clip creation) and each held-step encoder tick are grouped. Invalid no-ops do not open groups. Check `UNDO_FAILED_MESSAGE` if backend undo unavailable. |
 | Playhead highlight missing | Transport stopped, selected clip not playing, selected slot empty/audio, track None, or playhead only shown in Steps mode. | Start/fire the selected clip (SYNC only toggles global transport, not the clip). Ensure selected clip is playing and MIDI; switch to Steps (playhead never shows in Select). Clip position wraps modulo 4 beats over first bar. |
@@ -1259,7 +1264,7 @@ audition shows status without re-logging after load). Exact texts and triggers:
 | `AUDIO_CLIP_MESSAGE` | `F1Main: selected clip is an audio clip; Steps mode edits are disabled` | Selecting/entering Steps on an audio clip slot. |
 | `NON_MIDI_CLIP_MESSAGE` | `F1Main: selected clip is not a MIDI clip; Steps mode edits are disabled` | Unsupported/non-MIDI clip slot. |
 | `NO_TARGET_CLIP_MESSAGE` | `F1Main: no editable MIDI clip target in Steps mode` | Step press without a selection/clip target. |
-| `CLIP_CREATE_FAILED_MESSAGE` | `F1Main: failed to create a clip in the selected clip slot` | `create_clip` failed on first ON step. |
+| `CLIP_CREATE_FAILED_MESSAGE` | `F1Main: failed to create a clip in the selected clip slot` | `create_clip` failed on first ON step, or pressing an empty Clip Grid pad on a non-MIDI track/failing empty-slot creation. |
 | `STEP_EDIT_FAILED_MESSAGE` | `F1Main: failed to edit the selected clip` | Add/remove/update note backend failure. |
 | `PARAMETER_WRITE_FAILED_MESSAGE` | `F1Main: failed to set device parameter` | Device parameter write failed. |
 | `RECORD_UNAVAILABLE_MESSAGE` | `F1Main: record requires a selected MIDI track clip slot` | CAPTURE on audio/empty track or invalid/no slot. |

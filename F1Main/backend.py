@@ -284,6 +284,10 @@ class LiveBackend(Protocol):
 
     def focus_session_clip(self, track_index: int, scene_index: int) -> bool: ...
 
+    def create_session_clip(
+        self, track_index: int, scene_index: int, beats: float = BAR_BEATS
+    ) -> bool: ...
+
     def stop_track_clips(self, track_index: int) -> bool: ...
 
     def stop_all_clips(self) -> bool: ...
@@ -2117,6 +2121,37 @@ class LomLiveBackend:
             return False
         self.prefer_highlighted_clip_slot()
         return _same_live_object(self._selected_clip_slot(), slot)
+
+    def create_session_clip(
+        self, track_index: int, scene_index: int, beats: float = BAR_BEATS
+    ) -> bool:
+        """Create an empty MIDI clip in an empty session slot (one undo group)."""
+        track = self._regular_track(track_index)
+        slot = self._clip_slot_for(track, scene_index)
+        if slot is None:
+            return False
+        if not _bool_attribute(track, "has_midi_input", False):
+            return False
+        if _bool_attribute(slot, "has_clip", False):
+            return False
+        length = finite_float(beats, BAR_BEATS)
+        if length <= 0.0:
+            length = BAR_BEATS
+        create = _safe_attribute(slot, "create_clip", None)
+        if not callable(create):
+            return False
+        started = self.begin_undo_step()
+        created = False
+        try:
+            create(float(length))
+            clip = _safe_attribute(slot, "clip", None)
+            created = clip is not None and _clip_is_midi(clip)
+        except Exception:
+            created = False
+        finally:
+            if started:
+                self.end_undo_step()
+        return created
 
     def stop_track_clips(self, track_index: int) -> bool:
         track = self._regular_track(track_index)

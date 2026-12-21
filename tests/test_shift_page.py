@@ -31,10 +31,10 @@ from F1Main.palette import (
 )
 from F1Main.shift_page import (
     BANK_LAYER_MESSAGE,
+    CLIP_CREATE_FAILED_MESSAGE,
     CLIP_LAUNCH_FAILED_MESSAGE,
     CLIP_DEVICE_VIEW_FAILED_MESSAGE,
     DEVICE_SELECT_FAILED_MESSAGE,
-    EMPTY_CLIP_SLOT_MESSAGE,
     MIXER_WRITE_FAILED_MESSAGE,
     NO_CLIP_SLOT_MESSAGE,
     NO_LANE_TRACK_MESSAGE,
@@ -448,14 +448,66 @@ class ShiftClipGridTests(unittest.TestCase):
         self.assertIs(backend.selected_clip_slot(), clip1)
         self.assertEqual(controller.clip_kind.name, "MIDI")
 
-        # Launching an empty slot leaves the target unchanged.
+        # Pressing an empty slot creates a 1-bar MIDI clip and targets it.
+        created_slot = tracks[0].clip_slots[3]
         controller.handle(shift_pad(12))  # track 1, scene 4 (empty)
-        self.assertIs(song.view.highlighted_clip_slot, clip1)
+        self.assertTrue(created_slot.has_clip)
+        self.assertEqual(created_slot.clip.length, 4.0)
+        self.assertIs(song.view.highlighted_clip_slot, created_slot)
+        self.assertIs(backend.selected_clip_slot(), created_slot)
+        self.assertIn("F1: Created 1-bar clip", surface.status_messages[-1])
 
-        # Returning to the step page keeps the launched clip as the target.
+        # Relaunching clip 2 restores it as the target; the step page keeps it.
+        controller.handle(shift_pad(4))
+        self.assertIs(song.view.highlighted_clip_slot, clip1)
         controller.handle(ButtonPress(name="SIZE", page=PAGE_BASIC))
         self.assertIs(song.view.highlighted_clip_slot, clip1)
         self.assertIs(backend.selected_clip_slot(), clip1)
+
+    def test_empty_clip_pad_creates_clip_without_stopping_playing_clip(self):
+        song, tracks, _returns = make_shift_song(2, 4, 2)
+        playing_slot = add_clip(tracks[0], 0, name="Playing")
+        playing_slot.fire()
+        song.start_playing()
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+
+        empty_slot = tracks[0].clip_slots[2]
+        controller.handle(shift_pad(8))  # row 2, column 0 -> track 1, scene 3
+
+        self.assertTrue(empty_slot.has_clip)
+        self.assertEqual(empty_slot.clip.length, 4.0)
+        self.assertTrue(empty_slot.clip.is_midi_clip)
+        self.assertFalse(empty_slot.is_playing)
+        self.assertTrue(playing_slot.is_playing)
+        self.assertIs(song.view.highlighted_clip_slot, empty_slot)
+        self.assertEqual(controller.clip_kind.name, "MIDI")
+        self.assertEqual(controller.sequence_steps, 16)
+        self.assertEqual(len(song.undo_groups), 1)
+        self.assertEqual(
+            song.undo_groups[-1].mutations[0][0], "create_clip"
+        )
+
+        # Switching to the step page keeps the new empty clip ready to edit.
+        controller.handle(ButtonPress(name="BROWSE", page=PAGE_BASIC))
+        controller.handle(ButtonRelease(name="BROWSE", page=PAGE_BASIC))
+        self.assertEqual(controller.pad_mode.name, "STEPS")
+        self.assertIs(song.view.highlighted_clip_slot, empty_slot)
+        self.assertEqual(controller.sequence_steps, 16)
+
+    def test_empty_clip_pad_on_non_midi_track_reports_failure(self):
+        song, tracks, _returns = make_shift_song(2, 2, 2)
+        tracks[0].has_midi_input = False
+        add_clip(tracks[0], 0, name="Audio")
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+
+        controller.handle(shift_pad(4))  # empty scene 2 on track 1
+
+        self.assertFalse(tracks[0].clip_slots[1].has_clip)
+        self.assertIn(CLIP_CREATE_FAILED_MESSAGE, logs)
+        self.assertIn(CLIP_CREATE_FAILED_MESSAGE, surface.status_messages)
+
 
     def test_playhead_updates_hidden_basic_steps_grid_while_shift_page_active(self):
         song, tracks, _returns = make_shift_song(2, 4, 2)
@@ -502,8 +554,11 @@ class ShiftClipGridTests(unittest.TestCase):
         self.assertIn("Drums.wav", surface.status_messages[-1])
 
         controller.handle(shift_pad(1))  # empty slot on track 2
-        self.assertIn(EMPTY_CLIP_SLOT_MESSAGE, surface.status_messages)
-        self.assertFalse(tracks[1].clip_slots[0].has_clip)
+        created = tracks[1].clip_slots[0]
+        self.assertTrue(created.has_clip)
+        self.assertEqual(created.clip.length, 4.0)
+        self.assertFalse(created.is_playing)
+        self.assertIn("F1: Created 1-bar clip", surface.status_messages[-1])
 
         controller.handle(shift_pad(3))  # missing track/scene window cell
         self.assertIn(NO_CLIP_SLOT_MESSAGE, surface.status_messages)

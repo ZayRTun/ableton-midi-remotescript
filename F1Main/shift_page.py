@@ -42,6 +42,7 @@ S_BUTTONS = ("S1", "S2", "S3", "S4")
 SHIFT_BUTTON_NAMES = tuple(BUTTON_NAMES)
 
 CLIP_LAUNCH_FAILED_MESSAGE = "F1Main: failed to launch clip"
+CLIP_CREATE_FAILED_MESSAGE = "F1Main: failed to create a clip in the selected clip slot"
 STOP_TRACK_FAILED_MESSAGE = "F1Main: failed to stop track clip"
 STOP_ALL_FAILED_MESSAGE = "F1Main: failed to stop all clips"
 TRACK_CONTROL_FAILED_MESSAGE = "F1Main: failed to change track state"
@@ -50,7 +51,6 @@ PAN_WRITE_FAILED_MESSAGE = "F1Main: failed to set track pan"
 MIXER_WRITE_FAILED_MESSAGE = "F1Main: failed to set mixer control"
 DEVICE_SELECT_FAILED_MESSAGE = "F1Main: failed to select device"
 CLIP_DEVICE_VIEW_FAILED_MESSAGE = "F1Main: failed to toggle Clip/Device view"
-EMPTY_CLIP_SLOT_MESSAGE = "F1: clip slot is empty"
 NO_CLIP_SLOT_MESSAGE = "F1: no clip slot at this position"
 NO_LANE_TRACK_MESSAGE = "F1: no track in this lane"
 NO_CLIP_PLAYING_MESSAGE = "F1: no clip playing on this lane"
@@ -382,10 +382,30 @@ class ShiftPage:
         if slot is None or track_state is None:
             self._show_info(NO_CLIP_SLOT_MESSAGE)
             return
-        if not slot.has_clip:
-            self._show_info(EMPTY_CLIP_SLOT_MESSAGE)
-            return
         track_name = track_state.name or "Track %d" % (slot.track_index + 1)
+        if not slot.has_clip:
+            created = safe_bool(
+                self._backend.create_session_clip,
+                slot.track_index,
+                slot.scene_index,
+            )
+            if not created:
+                self._report_status(CLIP_CREATE_FAILED_MESSAGE)
+                return
+            focused = safe_bool(
+                self._backend.focus_session_clip,
+                slot.track_index,
+                slot.scene_index,
+            )
+            if focused and callable(self._on_track_context_changed):
+                safe_call(self._on_track_context_changed)
+            self.refresh()
+            self._display.show(slot.track_index + 1)
+            self._show_info(
+                "F1: Created 1-bar clip — %s / Scene %d"
+                % (track_name, slot.scene_index + 1)
+            )
+            return
         clip_label = slot.clip_name or "Clip"
         was_active = bool(
             slot.is_playing or slot.is_triggered or slot.is_recording

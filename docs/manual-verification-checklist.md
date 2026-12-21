@@ -1151,8 +1151,16 @@ authoritative details are in [current-features.md](current-features.md).
       same pad again: it relaunches from the beginning (never toggles stop;
       verify under 1-bar launch quantization and with a free-running clip).
 - [ ] Press another clip on the same track: Live replacement behavior starts
-      new clip. Audio clips launch too. Empty slots/missing window cells are
-      inert with status; no clips are created/deleted/edited.
+      new clip. Audio clips launch too.
+- [ ] Press an empty Clip Pad on a MIDI track while another clip is playing
+      on that track: expected an empty 1-bar (4-beat) MIDI clip is created in
+      the slot, it is not launched/playing, the original playing clip keeps
+      playing, status shows `F1: Created 1-bar clip`, and the new slot becomes
+      the highlighted Select/Steps target (switch to step page; Steps grid is
+      ready for the new empty clip and a first step press edits it). Pressing
+      that slot's pad again now launches it. Empty slots on a non-MIDI track
+      report `F1Main: failed to create a clip in the selected clip slot`; missing window
+      cells report `F1: no clip slot at this position`.
 - [ ] Clip pads show pad colors: stopped dim clip color, playing bright clip
       color, triggered/queued flashing clip color, recording/triggered
       recording red bright/flash, empty off; track color fallback and default

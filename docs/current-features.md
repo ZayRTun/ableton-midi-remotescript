@@ -477,15 +477,22 @@ beside `TraktorKontrolF1.ncs`.
   beginning** under Live's global launch quantization; it never toggles stop.
   Pressing the same pad again relaunches it; pressing another clip on the same
   track uses normal Live replacement behavior. Existing MIDI and audio clips
-  launch; empty slots do nothing except status; no clip creation/deletion/edit.
-  Status e.g. `F1: Launched Track 1 / Scene 1 — ClipName` or `Relaunched ...`.
-- After a successful Clip Pad launch, that slot becomes Live's highlighted clip
-  slot (and the Basic Select/Steps target), so switching to the step/select
-  page already has the launched clip selected without an extra BROWSE/control
-  press. Basic pad/button feedback is also pre-rendered on the disjoint Basic
-  page CCs so the hidden step page shows the updated grid on page switch (no
-  Basic display feedback is sent during Shift activity). Failed or empty
-  launches leave the existing highlighted slot intact.
+  launch. Pressing an **empty Clip Pad on a MIDI track creates an empty 1-bar
+  (4-beat) MIDI clip** in that slot in one undo group without launching it or
+  stopping a clip already playing on the track, and immediately targets it for
+  Select/Steps. Empty slots on non-MIDI tracks report
+  `F1Main: failed to create a clip in the selected clip slot`; missing window cells report
+  `F1: no clip slot at this position`; other clips are never deleted/edited.
+  Status examples: `F1: Launched Track 1 / Scene 1 — ClipName`,
+  `Relaunched ...`, `F1: Created 1-bar clip — Track 1 / Scene 2`.
+- After a successful Clip Pad launch or empty-slot clip creation, that slot
+  becomes Live's highlighted clip slot (and the Basic Select/Steps target), so
+  switching to the step/select page already has the clip selected without an
+  extra BROWSE/control press. Basic pad/button feedback is also pre-rendered on
+  the disjoint Basic page CCs so the hidden step page shows the updated grid on
+  page switch (no Basic display feedback is sent during Shift activity).
+  Failed launches or failed creations leave the existing highlighted slot
+  intact.
 - Clip colors: map Live's clip color RGB (or `color_index` via Live's 70-color
   RGB palette) to the nearest F1 Indexed base colour; if the clip has no usable
   color, fall back to the track color, then default blue.
@@ -600,7 +607,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (567 tests).
+  (570 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.
