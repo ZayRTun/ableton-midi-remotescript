@@ -5,6 +5,8 @@ from F1Main.backend import ClipKind, SelectedClipState, TrackMode
 from F1Main.controller import PadMode
 from F1Main.events import (
     ButtonPress,
+    ButtonRelease,
+    EncoderDelta,
     FaderValue,
     KnobValue,
     PadPress,
@@ -209,7 +211,7 @@ class ParameterBankMappingTests(unittest.TestCase):
         self.assertEqual(device.parameters[0].value, 10.0)
 
 
-    def test_device_parameters_beyond_first_eight_are_not_reachable(self):
+    def test_device_parameters_beyond_first_eight_require_bank_navigation(self):
         device = make_device("Drift", 12, value=0.5)
         song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
@@ -223,6 +225,14 @@ class ParameterBankMappingTests(unittest.TestCase):
         self.assertEqual(device.parameters[7].value, 1.0)
         self.assertEqual(device.parameters[8].value, 0.5)
         self.assertEqual(device.parameters[11].value, 0.5)
+
+        controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(EncoderDelta(delta=1))
+        controller.handle(ButtonRelease(name="CAPTURE"))
+        latch_control(controller, 0)
+        send_control(controller, 0, 127)
+        self.assertEqual(device.parameters[8].value, 1.0)
+        self.assertEqual(device.parameters[0].value, 1.0)
 
     def test_controls_work_in_select_and_steps_modes(self):
         device = make_device("Drift", 8, value=0.5)
@@ -264,8 +274,22 @@ class ParameterBankMappingTests(unittest.TestCase):
 
 
 
-class PickupTakeoverTests(unittest.TestCase):
-    def test_pickup_ignores_movement_until_control_catches_value(self):
+def value_scaling_step(parameter_norm, previous_cc, cc):
+    """Expected normalized value-scaling target for one CC movement."""
+    previous_norm = max(0.0, min(1.0, previous_cc / 127.0))
+    control_norm = max(0.0, min(1.0, cc / 127.0))
+    delta = control_norm - previous_norm
+    if delta > 0:
+        remaining = max(1.0 - previous_norm, 1.0 / 127.0)
+        norm = parameter_norm + delta * (1.0 - parameter_norm) / remaining
+    else:
+        remaining = max(previous_norm, 1.0 / 127.0)
+        norm = parameter_norm + delta * parameter_norm / remaining
+    return max(0.0, min(1.0, norm))
+
+
+class ValueScalingTakeoverTests(unittest.TestCase):
+    def test_value_scaling_moves_immediately_and_displays_value(self):
         device = FakeDevice(
             name="Drift",
             parameters=[
@@ -275,39 +299,68 @@ class PickupTakeoverTests(unittest.TestCase):
         song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
+        # First CC seeds the physical position without changing the parameter.
         send_control(controller, 0, 10)
+        self.assertEqual(device.parameters[0].value, 50.0)
+        self.assertEqual(surface.displays, [])
+
+        # The next movement changes the parameter immediately (no pickup wait).
         send_control(controller, 0, 20)
-        self.assertEqual(device.parameters[0].value, 50.0)
+        expected_norm = value_scaling_step(50.0 / 127.0, 10, 20)
+        self.assertAlmostEqual(
+            device.parameters[0].value, expected_norm * 127.0, places=6
+        )
+        self.assertNotEqual(device.parameters[0].value, 50.0)
+        self.assertEqual(controller.display_value, int(round(expected_norm * 127)))
 
-        # Exactly at the parameter value: latch without jumping.
-        send_control(controller, 0, 50)
-        self.assertEqual(device.parameters[0].value, 50.0)
-
-        send_control(controller, 0, 100)
-        self.assertEqual(device.parameters[0].value, 100.0)
+        # Moving to the rail converges and engages 1:1 absolute tracking.
         send_control(controller, 0, 127)
-        self.assertEqual(device.parameters[0].value, 127.0)
-        send_control(controller, 0, 0)
-        self.assertEqual(device.parameters[0].value, 0.0)
+        self.assertAlmostEqual(device.parameters[0].value, 127.0)
+        self.assertEqual(controller.display_value, 127)
+        send_control(controller, 0, 64)
+        self.assertAlmostEqual(device.parameters[0].value, 64.0)
+        self.assertEqual(controller.display_value, 64)
 
-    def test_pickup_latches_when_crossing_current_value(self):
+    def test_value_scaling_downward_converges_smoothly(self):
         device = FakeDevice(
             name="Drift",
             parameters=[
-                FakeDeviceParameter(name="Level", value=50.0, min=0.0, max=127.0),
+                FakeDeviceParameter(name="Level", value=100.0, min=0.0, max=127.0),
             ],
         )
         song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
 
-        send_control(controller, 0, 10)
-        send_control(controller, 0, 90)
-        self.assertEqual(device.parameters[0].value, 50.0)
+        send_control(controller, 0, 80)
+        self.assertEqual(device.parameters[0].value, 100.0)
+        send_control(controller, 0, 60)
+        expected = value_scaling_step(100.0 / 127.0, 80, 60)
+        self.assertAlmostEqual(
+            device.parameters[0].value, expected * 127.0, places=6
+        )
+        self.assertLess(device.parameters[0].value, 100.0)
+        send_control(controller, 0, 0)
+        self.assertAlmostEqual(device.parameters[0].value, 0.0)
+        self.assertEqual(controller.display_value, 0)
 
+    def test_first_control_event_seeds_position_without_jump(self):
+        device = FakeDevice(
+            name="Drift",
+            parameters=[
+                FakeDeviceParameter(name="Level", value=64.0, min=0.0, max=127.0),
+            ],
+        )
+        song, track, _ = melodic_device_song(device=device)
+        controller, surface, logs, backend = build_controller(song)
+
+        send_control(controller, 0, 0)
+        self.assertEqual(device.parameters[0].value, 64.0)
+        self.assertEqual(surface.displays, [])
         send_control(controller, 0, 127)
-        self.assertEqual(device.parameters[0].value, 127.0)
+        self.assertAlmostEqual(device.parameters[0].value, 127.0)
+        self.assertEqual(controller.display_value, 127)
 
-    def test_pickup_is_per_control(self):
+    def test_value_scaling_is_per_control(self):
         device = make_device("Drift", 8, value=0.5)
         song, track, _ = melodic_device_song(device=device)
         controller, surface, logs, backend = build_controller(song)
@@ -316,24 +369,27 @@ class PickupTakeoverTests(unittest.TestCase):
         send_control(controller, 0, 127)
         self.assertEqual(device.parameters[0].value, 1.0)
 
-        # F1 has not been used yet and must still catch its own value.
+        # F1 has not been used yet; its first CC only seeds the position.
+        send_control(controller, 4, 10)
+        self.assertEqual(device.parameters[4].value, 0.5)
+        self.assertEqual(device.parameters[0].value, 1.0)
+        send_control(controller, 4, 20)
+        expected = value_scaling_step(0.5, 10, 20)
+        self.assertAlmostEqual(
+            device.parameters[4].value, expected, places=6
+        )
+        self.assertNotEqual(device.parameters[4].value, 0.5)
         send_control(controller, 4, 127)
-        self.assertEqual(device.parameters[4].value, 0.5)
-        send_control(controller, 4, 0)
-        self.assertEqual(device.parameters[4].value, 0.5)
-        latch_control(controller, 4)
-        send_control(controller, 4, 0)
-        self.assertEqual(device.parameters[4].value, 0.0)
+        self.assertAlmostEqual(device.parameters[4].value, 1.0)
 
-
-    def test_device_change_requires_pickup_again(self):
+    def test_device_change_value_scales_without_pickup_wait(self):
         device_a = FakeDevice(
             name="A",
             parameters=[FakeDeviceParameter(name="P0", value=100.0, min=0.0, max=127.0)],
         )
         device_b = FakeDevice(
             name="B",
-            parameters=[FakeDeviceParameter(name="P0", value=0.0, min=0.0, max=127.0)],
+            parameters=[FakeDeviceParameter(name="P0", value=50.0, min=0.0, max=127.0)],
         )
         track = FakeTrack(name="Synth", devices=[device_a, device_b])
         track.view.selected_device = device_a
@@ -347,14 +403,15 @@ class PickupTakeoverTests(unittest.TestCase):
 
         track.view.selected_device = device_b
         controller.handle(Refresh())
-        send_control(controller, 0, 127)
-        self.assertEqual(device_b.parameters[0].value, 0.0)
-        send_control(controller, 0, 0)
-        self.assertEqual(device_b.parameters[0].value, 0.0)
-        send_control(controller, 0, 127)
-        self.assertEqual(device_b.parameters[0].value, 127.0)
+        send_control(controller, 0, 120)
+        expected = value_scaling_step(50.0 / 127.0, 127, 120)
+        self.assertAlmostEqual(
+            device_b.parameters[0].value, expected * 127.0, places=6
+        )
+        self.assertNotEqual(device_b.parameters[0].value, 50.0)
+        self.assertNotEqual(device_b.parameters[0].value, 127.0)
 
-    def test_refresh_with_same_device_keeps_latched_control(self):
+    def test_refresh_with_same_device_keeps_engaged_control(self):
         device = FakeDevice(
             name="Drift",
             parameters=[
@@ -369,6 +426,296 @@ class PickupTakeoverTests(unittest.TestCase):
         send_control(controller, 0, 100)
         self.assertEqual(device.parameters[0].value, 100.0)
 
+
+class DeviceParameterDisplayTests(unittest.TestCase):
+    def test_knob_and_fader_movements_show_normalized_parameter_values(self):
+        device = FakeDevice(
+            name="Drift",
+            parameters=[
+                FakeDeviceParameter(name="Cutoff", value=15.0, min=10.0, max=20.0),
+                FakeDeviceParameter(name="P2", value=0.5),
+                FakeDeviceParameter(name="P3", value=0.5),
+                FakeDeviceParameter(name="P4", value=0.5),
+                FakeDeviceParameter(name="Level", value=64.0, min=0.0, max=127.0),
+                FakeDeviceParameter(name="P6", value=0.5),
+                FakeDeviceParameter(name="P7", value=0.5),
+                FakeDeviceParameter(name="P8", value=0.5),
+            ],
+        )
+        song, track, _ = melodic_device_song(device=device)
+        controller, surface, logs, backend = build_controller(song)
+
+        # Matching baseline engages K1, then the next CC writes and displays 127.
+        send_control(controller, 0, 64)
+        send_control(controller, 0, 127)
+        self.assertAlmostEqual(device.parameters[0].value, 20.0)
+        self.assertEqual(controller.display_value, 127)
+
+        # F1 maps to the fifth parameter; its display also uses 0-127.
+        send_control(controller, 4, 64)
+        send_control(controller, 4, 0)
+        self.assertAlmostEqual(device.parameters[4].value, 0.0)
+        self.assertEqual(controller.display_value, 0)
+        send_control(controller, 4, 32)
+        self.assertEqual(controller.display_value, 32)
+
+    def test_failed_parameter_write_does_not_change_display(self):
+        device = FakeDevice(
+            name="Drift",
+            parameters=[
+                FakeDeviceParameter(name="Level", value=64.0, min=0.0, max=127.0),
+            ],
+        )
+        song, track, _ = melodic_device_song(device=device)
+        controller, surface, logs, backend = build_controller(song)
+        send_control(controller, 0, 64)
+        before = controller.display_value
+        backend.set_device_parameter = lambda *args: False
+        send_control(controller, 0, 100)
+        self.assertEqual(controller.display_value, before)
+        self.assertIn(
+            "F1Main: failed to set device parameter", surface.status_messages
+        )
+
+
+class DeviceParameterFilterTests(unittest.TestCase):
+    def test_backend_filters_device_on_and_preserves_raw_index_for_writes(self):
+        raw = [
+            FakeDeviceParameter(name="Device On", value=1.0, min=0.0, max=1.0),
+            FakeDeviceParameter(name="Cutoff", value=0.25, min=0.0, max=2.0),
+            FakeDeviceParameter(name="Device Active", value=1.0, min=0.0, max=1.0),
+            FakeDeviceParameter(name="Resonance", value=0.5, min=0.0, max=1.0),
+        ]
+        device = FakeDevice(name="Drift", parameters=raw)
+        backend = FakeLomBackend(FakeSong())
+
+        parameters = backend.device_parameters(device)
+        self.assertEqual([p.name for p in parameters], ["Cutoff", "Resonance"])
+        self.assertEqual([p.index for p in parameters], [1, 3])
+
+        self.assertTrue(backend.set_device_parameter(device, parameters[0].index, 1.5))
+        self.assertEqual(raw[1].value, 1.5)
+        self.assertEqual(raw[0].value, 1.0)
+        self.assertTrue(backend.set_device_parameter(device, parameters[1].index, 0.25))
+        self.assertEqual(raw[3].value, 0.25)
+
+    def test_first_control_maps_to_first_real_parameter_not_power(self):
+        raw = [
+            FakeDeviceParameter(name="Device On", value=1.0, min=0.0, max=1.0),
+            FakeDeviceParameter(name="Cutoff", value=0.5, min=0.0, max=1.0),
+            FakeDeviceParameter(name="Resonance", value=0.5, min=0.0, max=1.0),
+        ]
+        device = FakeDevice(name="Drift", parameters=raw)
+        song, track, _ = melodic_device_song(device=device)
+        controller, surface, logs, backend = build_controller(song)
+
+        latch_control(controller, 0)
+        send_control(controller, 0, 127)
+        self.assertEqual(raw[0].value, 1.0)
+        self.assertEqual(raw[1].value, 1.0)
+        self.assertEqual(raw[2].value, 0.5)
+
+    def test_rack_power_filtered_and_banks_map_macros(self):
+        raw = [FakeDeviceParameter(name="Device On", value=1.0, min=0.0, max=1.0)]
+        raw.extend(
+            FakeDeviceParameter(
+                name="Macro %d" % index, value=0.5, min=0.0, max=1.0
+            )
+            for index in range(1, 17)
+        )
+        device = FakeDevice(name="Instrument Rack", parameters=raw)
+        song, track, _ = melodic_device_song(device=device)
+        controller, surface, logs, backend = build_controller(song)
+
+        latch_control(controller, 0)
+        send_control(controller, 0, 127)
+        self.assertEqual(raw[0].value, 1.0)
+        self.assertEqual(raw[1].value, 1.0)
+        self.assertEqual(raw[2].value, 0.5)
+
+        controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(EncoderDelta(delta=1))
+        controller.handle(ButtonRelease(name="CAPTURE"))
+        latch_control(controller, 0)
+        send_control(controller, 0, 127)
+        self.assertEqual(raw[1].value, 1.0)
+        self.assertEqual(raw[9].value, 1.0)
+        self.assertEqual(raw[2].value, 0.5)
+
+
+class DeviceBankNavigationTests(unittest.TestCase):
+    @staticmethod
+    def _enter_bank(controller, delta):
+        controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(EncoderDelta(delta=delta))
+        controller.handle(ButtonRelease(name="CAPTURE"))
+
+    def test_capture_toggles_record_on_release_not_press(self):
+        device = make_device("Drift", 8, value=0.5)
+        song, track, _ = melodic_device_song(device=device)
+        controller, surface, logs, backend = build_controller(song)
+
+        controller.handle(ButtonPress(name="CAPTURE"))
+        self.assertFalse(controller.recording)
+        self.assertFalse(song.session_record)
+        controller.handle(ButtonRelease(name="CAPTURE"))
+        self.assertTrue(controller.recording)
+        self.assertTrue(song.session_record)
+
+        controller.handle(ButtonPress(name="CAPTURE"))
+        self.assertTrue(controller.recording)
+        controller.handle(ButtonRelease(name="CAPTURE"))
+        self.assertFalse(controller.recording)
+        self.assertFalse(song.session_record)
+
+    def test_capture_encoder_wraps_banks_and_shows_display_and_status(self):
+        device = make_device("Drift", 16, value=0.5)
+        song, track, _ = melodic_device_song(device=device)
+        controller, surface, logs, backend = build_controller(song)
+
+        self._enter_bank(controller, 1)
+        self.assertFalse(controller.recording)
+        self.assertFalse(song.session_record)
+        self.assertEqual(controller.display_value, 2)
+        self.assertIn(
+            "F1: Parameter bank 2/2 — K: P8, P9, P10, P11; F: P12, P13, P14, P15",
+            surface.status_messages[-1],
+        )
+
+        self._enter_bank(controller, 1)
+        self.assertEqual(controller.display_value, 1)
+        self.assertIn("F1: Parameter bank 1/2", surface.status_messages[-1])
+
+        self._enter_bank(controller, -1)
+        self.assertEqual(controller.display_value, 2)
+        self.assertIn("F1: Parameter bank 2/2", surface.status_messages[-1])
+
+    def test_capture_encoder_with_single_bank_is_feedback_only(self):
+        device = make_device("Drift", 8, value=0.5)
+        song, track, _ = melodic_device_song(device=device)
+        controller, surface, logs, backend = build_controller(song)
+
+        self._enter_bank(controller, 1)
+        self.assertEqual(controller.display_value, 1)
+        self.assertIn("F1: Parameter bank 1/1", surface.status_messages[-1])
+        self.assertFalse(controller.recording)
+        self.assertEqual(controller._device_controls.bank_number, 1)
+
+    def test_capture_encoder_without_context_device_reports_error(self):
+        track = FakeTrack(name="Audio", has_midi_input=False)
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        controller, surface, logs, backend = build_controller(song)
+
+        self._enter_bank(controller, 1)
+        self.assertFalse(controller.recording)
+        self.assertIn(
+            "F1Main: no context device parameter available",
+            surface.status_messages,
+        )
+        self.assertIn(
+            "F1Main: no context device parameter available", logs
+        )
+
+    def test_capture_encoder_takes_precedence_in_steps_and_overlay(self):
+        from F1Main.controller import OverlayMode
+        from tests.fixtures import make_device as fixture_device
+
+        device = make_device("Drift", 16, value=0.5)
+        song, track, _ = melodic_device_song(device=device)
+        from tests.fixtures import FakeClock
+
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song=song, clock=clock
+        )
+        # Enter Scale/Key overlay.
+        controller.handle(ButtonPress(name="TYPE"))
+        clock.advance(0.6)
+        controller.handle(Refresh())
+        controller.handle(ButtonRelease(name="TYPE"))
+        self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
+        scale_before = controller._scale_name
+
+        self._enter_bank(controller, 1)
+        self.assertEqual(controller.display_value, 2)
+        self.assertEqual(controller._scale_name, scale_before)
+
+        # Exit overlay, then Steps: capture+encoder still navigates banks.
+        controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonRelease(name="TYPE"))
+        self.assertEqual(controller.overlay_mode, OverlayMode.NONE)
+        controller.handle(ButtonPress(name="BROWSE"))
+        self.assertEqual(controller.pad_mode, PadMode.STEPS)
+        self._enter_bank(controller, -1)
+        self.assertEqual(controller.display_value, 1)
+
+    def test_bank_change_reengages_value_scaling(self):
+        device = make_device("Drift", 16, value=0.5)
+        song, track, _ = melodic_device_song(device=device)
+        controller, surface, logs, backend = build_controller(song)
+
+        latch_control(controller, 0)
+        send_control(controller, 0, 127)
+        self.assertEqual(device.parameters[0].value, 1.0)
+
+        self._enter_bank(controller, 1)
+        send_control(controller, 0, 120)
+        expected = value_scaling_step(0.5, 127, 120)
+        self.assertAlmostEqual(
+            device.parameters[8].value, expected, places=6
+        )
+        self.assertNotEqual(device.parameters[8].value, 1.0)
+
+    def test_bank_memory_restores_per_track_and_device(self):
+        device_a = make_device("A", 16, value=0.5)
+        device_b = make_device("B", 8, value=0.5)
+        track_a = FakeTrack(name="A", devices=[device_a])
+        track_a.view.selected_device = device_a
+        track_b = FakeTrack(name="B", devices=[device_b])
+        track_b.view.selected_device = device_b
+        song = FakeSong(tracks=[track_a, track_b])
+        song.select_track(track_a)
+        controller, surface, logs, backend = build_controller(song)
+
+        self._enter_bank(controller, 1)
+        self.assertEqual(controller._device_controls.bank_number, 2)
+        self.assertEqual(controller._device_controls.bank_count, 2)
+
+        song.select_track(track_b)
+        controller.handle(Refresh())
+        self.assertEqual(controller._device_controls.bank_number, 1)
+
+        song.select_track(track_a)
+        controller.handle(Refresh())
+        self.assertEqual(controller._device_controls.bank_number, 2)
+        self.assertEqual(controller._device_controls.bank_count, 2)
+
+        # Bank 2 still maps K1 to parameter index 8.
+        latch_control(controller, 0)
+        send_control(controller, 0, 127)
+        self.assertEqual(device_a.parameters[8].value, 1.0)
+        self.assertEqual(device_a.parameters[0].value, 0.5)
+
+    def test_bank_memory_is_separate_per_device_on_same_track(self):
+        device_a = make_device("A", 16, value=0.5)
+        device_b = make_device("B", 16, value=0.5)
+        track = FakeTrack(name="Track", devices=[device_a, device_b])
+        track.view.selected_device = device_a
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        controller, surface, logs, backend = build_controller(song)
+
+        self._enter_bank(controller, 1)
+        self.assertEqual(controller._device_controls.bank_number, 2)
+
+        track.view.selected_device = device_b
+        controller.handle(Refresh())
+        self.assertEqual(controller._device_controls.bank_number, 1)
+
+        track.view.selected_device = device_a
+        controller.handle(Refresh())
+        self.assertEqual(controller._device_controls.bank_number, 2)
 
 class DeviceBackendTests(unittest.TestCase):
     def test_backend_device_parameters_read_and_write_with_clamping(self):

@@ -777,6 +777,7 @@ class StateResetTests(unittest.TestCase):
         song.midi_recording_quantization = RecordingQuantization.QUARTER
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         self.assertTrue(controller.recording)
 
         song.select_track(track, clip_slot_index=1)
@@ -846,6 +847,7 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         controller.handle(ButtonPress(name="BROWSE"))
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
 
         self.assertFalse(controller.recording)
         self.assertFalse(track.arm)

@@ -4,8 +4,9 @@
 > documentation below is retained, but several behaviours have changed or
 > expanded since it was written. See
 > [Current F1 Sequencer Reference](current-features.md) for the authoritative
-> current behaviour: device parameter banks were removed (K1-K4/F1-F4 always
-> control parameters 1-8); Select S3/S4 are octave down/up; Steps mode now has
+> current behaviour: device utility parameters are filtered and banks switch
+> with CAPTURE + encoder (remembered per track+device, value scaling, display
+> values); Select S3/S4 are octave down/up; Steps mode now has
 > 64 steps/pages, auto-follow, loop-length control, explicit page-copy tiling,
 > per-step event editing/clear semantics, mode-dependent SIZE defaults,
 > Gate sub-steps 25/50/75 and Slide, status-bar hints, and the TB-303 rack
@@ -707,43 +708,37 @@ voice) through the bridge as a short Note On/Off (~0.25 s), in Select and
 Steps modes. With no active selection it reports `NO_ACTIVE_SELECTION_MESSAGE`;
 with no bridge it reports the missing-bridge status (silent).
 
-### 8.7 Device controls K1–K4 / F1–F4, banks S3/S4, pick-up
+### 8.7 Device controls K1–K4 / F1–F4, banks, value scaling
 
-The four knobs (K1–K4, CC 2–5) and four faders (F1–F4, CC 6–9) always control
-the **context device's** parameters in both Select and Steps modes. This is
-independent of the armed step parameter.
+The four knobs (K1–K4, CC 2–5) and four faders (F1–F4, CC 6–9) control the
+**context device's** real parameters in Select, Steps, and the Scale/Key
+overlay. This is independent of the armed step parameter.
 
-- **Bank layout**: 8 parameters per bank; K1–K4 control parameters 1–4 of the
-  current bank, F1–F4 control parameters 5–8. Bank count =
+- **Parameter filtering**: `Device On` / `Device Active` utility entries are
+  removed from the mapped list; raw Live parameter indexes are preserved for
+  writes. K1 maps to the first real parameter (Drift Cutoff, Rack Macro 1,
+  etc.).
+- **Bank layout**: 8 real parameters per bank; K1–K4 control positions 1–4
+  of the current bank, F1–F4 positions 5–8. Bank count =
   `ceil(parameter_count / 8)`.
-- **Drum mode context device**: first device in the first chain of the
-  active drum pad (`DrumPad.chains[0].devices[0]`). If the active pad has no
-  chain/device, the controls are idle.
-- **Melodic mode context device**: the selected ("blue hand") device on the
-  selected track (`Track.view.selected_device`). If no device is selected,
-  the controls are idle.
-- Context device is re-resolved on parameter changes, active-pad changes,
-  track changes, and refresh. Changing the context device or selected track
-  resets the bank to bank 1 and unlatches all controls.
-- **S3 (STOP 3, CC 39)** = previous bank; **S4 (STOP 4, CC 40)** = next bank.
-  Both wrap across all banks. Pressing shows the new bank number (`1`–`NN`,
-  intended two-digit `01`–`NN`) on the display. With only one bank (or no
-  context device) S3/S4 are no-ops (`NO_BANK_MESSAGE`). Bank changes do not
-  write any parameter.
-- **Parameter mapping**: absolute CC 0–127 maps to
-  `min + (cc / 127) × (max − min)` in raw parameter units (clamped by backend
-  to parameter range).
-- **Pick-up / takeover**: after a context device, bank, or selected-track
-  change — and on initial load — each knob/fader is unlatched. Movement is
-  ignored until the incoming CC comes within 1 CC step of the parameter's
-  current normalized position or crosses that position (relative to the
-  previous CC from that control). Catching the position latches the control
-  **without** writing a jump; subsequent movement maps absolutely and reaches
-  the full min/max at CC 0/127. Pickup state is tracked per control, so K1
-  and F1 latch independently. Refreshing with the same context device keeps
-  latched controls latched. A no-context-device move reports
-  `NO_CONTEXT_DEVICE_MESSAGE`; a failed write reports
-  `PARAMETER_WRITE_FAILED_MESSAGE`.
+- **Context device**: Drum mode = first device in the active drum pad's first
+  chain; Melodic mode = the selected ("blue hand") device on the selected
+  track. No device/parameter = idle.
+- **Bank navigation**: hold `CAPTURE` and turn the encoder clockwise/next or
+  counter-clockwise/previous; banks wrap. The display shows bank `1`–`N` and
+  status shows `F1: Parameter bank N/M — K: <names>; F: <names>`. Pressing
+  and holding `CAPTURE` does not toggle recording; a tap on release still
+  toggles record/overdub in Select (Steps unavailable status).
+- **Bank memory**: each track + device keeps its last bank; switching away
+  and back restores it. First visit starts at bank 1. In-session only.
+- **Value scaling**: after a bank/device/track change, movement immediately
+  changes the parameter and scales smoothly toward the nearest rail until
+  physical and parameter positions converge, then tracks 1:1. The first CC
+  after startup seeds the physical position; no pickup wait is required.
+- **Display**: successful knob/fader writes show the parameter's normalized
+  value 0–127 on the display. A failed write reports
+  `PARAMETER_WRITE_FAILED_MESSAGE` and leaves the display unchanged. No
+  device reports `NO_CONTEXT_DEVICE_MESSAGE`.
 
 ### 8.8 SIZE and held-step parameter editing
 
@@ -949,8 +944,9 @@ transient values.
 - **Selected track/mode changes** recompute Drum/Melodic/None mode, pick a
   safe default active selection (Drum = C1 / note 36 even if empty, Melodic =
   scale root at octave 3, Chords = degree-1 triad), reset context
-  device/bank to 1 (pickup unlatched), stop Record and restore Live's
-  previous quantization if active, clear held step, recompute/clear playhead
+  context device and its remembered bank (new contexts start at bank 1;
+  value scaling re-engages for knob/fader takeover), stop Record and restore
+  Live's previous quantization if active, clear held step, recompute/clear playhead
   and pending display transient, and repaint pads, display, and button LEDs
   (including SYNC). Audio/empty tracks enter None mode with no active
   selection: controls are safe no-ops.
@@ -1066,9 +1062,10 @@ display code tables are documented in
   Log.txt.
 - **Overlay modality**: `SYNC`, `CAPTURE`, `QUANT`, `REVERSE`, knobs, and
   faders remain live. `BROWSE`, `SIZE`, `S1`, `S2`, and encoder push are
-  blocked with `OVERLAY_ACTIVE_MESSAGE`. `S3`/`S4` and encoder turn control
-  scale banks and scale cycling in the overlay and never fall through to
-  device banks or normal selection scrolling.
+  blocked with `OVERLAY_ACTIVE_MESSAGE`. `S3`/`S4` and plain encoder turn
+  control scale banks and scale cycling in the overlay and never fall through
+  to normal selection scrolling; `CAPTURE` + encoder is the device-bank
+  modifier and takes precedence while CAPTURE is held.
 - **TYPE LED**: off in Melodic Notes, bright in Melodic Chords, dim in the
   Scale/Key overlay.
 
@@ -1123,8 +1120,9 @@ if the hardware/Live differs.
 | Button LEDs wrong | Button `LED On` not `For MIDI In`, or button LED polarity/config differs. | Set `LED On = For MIDI In` on BROWSE, TYPE, CAPTURE, SYNC, S1. TYPE is off in Notes, bright in Chords, and dim in the Scale/Key overlay. S1 is bright when the active chord formula includes a seventh or extended harmony, off otherwise. Buttons without script LED state (S2/S3/S4/QUANT/REVERSE/SIZE/encoder push) receive OFF (0) from the script; leave their `LED On` unconfigured if you want fixed LEDs. |
 | Display blank or wrong values | Display assignment not CC 43/channel 13, wrong output port, or display value source different. | Confirm display CC 43 on channel 13 in Controller Editor and that `F1Main` Output is the F1 output port. The script only sends values on changes/transients; display never blanks. For 100–127 expect `00`–`27` + dot; if display uses Note velocity or another CC/channel, update `DISPLAY_CC` / `F1MidiOutput.show_display`. |
 | Encoder turns wrong direction / does nothing | Encoder turn configured absolute or different relative format. | Set encoder turn CC 42 on channel 13, type relative/endless; expected values 1–63 clockwise, 65–127 counter-clockwise, 0/64 ignored. Adjust `encoder_turn_delta` in `F1Main/midi_translation.py` if the F1 encoding differs. |
-| Knob/fader changes don't move device parameter | No context device (Drum pad chain empty / no blue-hand device), pickup not yet caught, or parameter write failed. | Check status messages `NO_CONTEXT_DEVICE_MESSAGE` / `PARAMETER_WRITE_FAILED_MESSAGE`; ensure Melodic track has a device selected (blue hand) or Drum active pad has a device in its first chain. Move the control to catch the current value (pickup) before expecting changes; bank changes/track/device changes re-arm pickup. |
-| S3/S4 do nothing | Outside the overlay there is no context device or only one device bank; inside the overlay Live's catalog call failed or the destination bank repeats the current scale. | Outside the overlay `NO_BANK_MESSAGE` is expected without a multi-bank context device. Inside the Scale/Key overlay S3/S4 switch scale banks, skipping empty banks; if Live's catalog is unavailable the fallback Main/Penta banks still cycle. |
+| Knob/fader changes don't move device parameter | No context device (Drum pad chain empty / no blue-hand device), parameter write failed, or partial last bank slot unused. | Check status messages `NO_CONTEXT_DEVICE_MESSAGE` / `PARAMETER_WRITE_FAILED_MESSAGE`; ensure Melodic track has a device selected (blue hand) or Drum active pad has a device in its first chain. Value scaling moves the parameter immediately; the first CC after script startup only seeds the physical control position. Check the display value while moving. |
+| CAPTURE + encoder doesn't change device bank | No context device/parameters, or only one bank (display/status still shows bank `1/1`). | Check status `F1: Parameter bank N/M — ...` and `NO_CONTEXT_DEVICE_MESSAGE`; bank state is remembered per track+device during the session. Hold CAPTURE while turning encoder; a CAPTURE tap on release still toggles record. |
+| S3/S4 do nothing | In Select outside Melodic mode, or in the overlay Live's catalog call failed or the destination bank repeats the current scale. | In Melodic Select S3/S4 shift octave down/up; in Steps they select pages 1–4; in overlay they switch scale banks (skipping empty banks). Device banks are switched with CAPTURE + encoder. |
 | Scale does not change from the overlay | Selected clip scale write/readback failed, pending update while no clip, or selected scale already active. | Check status message: `F1Main: failed to set clip scale name` means the clip write failed and the overlay stays open for retry; no message and no change on an already-active scale is the documented no-op. Confirm `get_all_scales_ordered()` availability in Log.txt if the catalog fell back. |
 | CAPTURE doesn't record / no clip | In Steps mode, audio/unsupported slot, no track/slot, bridge missing, or Live LOM recording call needs adjustment. | Press CAPTURE in Select mode on a valid MIDI track+slot; confirm status isn't `RECORD_UNAVAILABLE_MESSAGE`/`RECORD_FAILED_MESSAGE`. Ensure bridge/IAC routed. Verify `slot.fire(record_length=4.0)` / overdub behavior on Live 12.1.11 and adjust `start_recording_into_selected_slot` if needed (section 9, item 3). |
 | QUANT doesn't change Live's value | QUANT pressed while stopped (by design) or recording quantization enum mapping failed. | While stopped, QUANT only stores the F1 choice; it applies to Live on Record ON (or immediately if already recording). Check Log.txt for `RECORD_FAILED_MESSAGE`; verify enum aliases (section 9, item 4). |
@@ -1158,8 +1156,7 @@ audition shows status without re-logging after load). Exact texts and triggers:
 | `NO_DRUM_VOICES_MESSAGE` | `F1Main: Drum Rack has no populated pads` | Drum encoder turn when the Drum Rack pad-slot list is unavailable/empty (a rack exposing 16 slots still cycles all 16, including empty pads). |
 | `EMPTY_DRUM_PAD_MESSAGE` | `F1Main: drum pad is empty` | Pressing an empty Drum Rack pad in Drum Select. |
 | `NO_ACTIVE_SELECTION_MESSAGE` | `F1Main: no active selection` | Encoder push or unavailable selection (e.g. no chord/notes). |
-| `NO_CONTEXT_DEVICE_MESSAGE` | `F1Main: no context device parameter available` | Knob/fader moved with no context device/parameter (or out-of-range parameter index in bank). |
-| `NO_BANK_MESSAGE` | `F1Main: no device parameter banks available` | S3/S4 with no context device or only one bank. |
+| `NO_CONTEXT_DEVICE_MESSAGE` | `F1Main: no context device parameter available` | Knob/fader moved or CAPTURE+encoder bank navigation attempted with no context device/parameter. |
 | `TYPE_UNAVAILABLE_MESSAGE` | `F1Main: TYPE requires Melodic Select mode` | TYPE tap or hold pressed in Drum mode or Steps mode. |
 | `OVERLAY_ACTIVE_MESSAGE` | `F1Main: Scale/Key overlay is active; tap TYPE to exit` | BROWSE, SIZE, S1, S2, or encoder push pressed while the Scale/Key overlay is open. |
 | `ROOT_WRITE_FAILED_MESSAGE` | `F1Main: failed to set clip root note` | Overlay root selection failed to write/read back the selected clip root note; overlay stays open for retry. |

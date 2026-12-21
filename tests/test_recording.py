@@ -364,6 +364,7 @@ class QuantizationCycleTests(unittest.TestCase):
         controller, surface, logs, backend, bridge = build_recording_controller(song)
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         self.assertEqual(
             song.midi_recording_quantization, RecordingQuantization.SIXTEENTH
         )
@@ -378,6 +379,7 @@ class QuantizationCycleTests(unittest.TestCase):
         self.assertEqual(controller.display_value, 116)
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         self.assertEqual(
             song.midi_recording_quantization,
             RecordingQuantization.EIGHTH_PLUS_EIGHTH_TRIPLET,
@@ -387,6 +389,7 @@ class QuantizationCycleTests(unittest.TestCase):
         )
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         self.assertEqual(
             song.midi_recording_quantization,
             RecordingQuantization.SIXTEENTH_TRIPLET,
@@ -409,6 +412,7 @@ class RecordToggleTests(unittest.TestCase):
         self.assertFalse(song.session_record)
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
 
         self.assertTrue(controller.recording)
         self.assertTrue(track.arm)
@@ -433,8 +437,10 @@ class RecordToggleTests(unittest.TestCase):
         slot = track.clip_slots[0]
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         clip = slot.clip
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
 
         self.assertFalse(controller.recording)
         self.assertFalse(song.session_record)
@@ -466,6 +472,7 @@ class RecordToggleTests(unittest.TestCase):
         controller, surface, logs, backend, bridge = build_recording_controller(song)
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
 
         self.assertTrue(controller.recording)
         self.assertTrue(track.arm)
@@ -489,6 +496,7 @@ class RecordToggleTests(unittest.TestCase):
         slot = track.clip_slots[0]
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
 
         self.assertFalse(controller.recording)
         self.assertFalse(track.arm)
@@ -504,6 +512,7 @@ class RecordToggleTests(unittest.TestCase):
         controller, surface, logs, backend, bridge = build_recording_controller(song)
         slot = track.clip_slots[0]
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         self.assertTrue(controller.recording)
 
         controller.handle(ButtonPress(name="BROWSE"))
@@ -519,6 +528,7 @@ class RecordToggleTests(unittest.TestCase):
 
         # CAPTURE in Steps remains ignored after leaving Select.
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         self.assertFalse(controller.recording)
         self.assertFalse(song.session_record)
 
@@ -526,6 +536,7 @@ class RecordToggleTests(unittest.TestCase):
         song, track = _drum_song()
         controller, surface, logs, backend, bridge = build_recording_controller(song)
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
 
         controller.handle(Refresh())
 
@@ -545,6 +556,7 @@ class RecordToggleTests(unittest.TestCase):
         song.midi_recording_quantization = RecordingQuantization.OFF
         controller, surface, logs, backend, bridge = build_recording_controller(song)
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         self.assertTrue(controller.recording)
         old_slot = track.clip_slots[0]
 
@@ -565,6 +577,7 @@ class RecordToggleTests(unittest.TestCase):
         song.midi_recording_quantization = RecordingQuantization.QUARTER
         controller, surface, logs, backend, bridge = build_recording_controller(song)
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         old_slot = track.clip_slots[0]
         self.assertTrue(controller.recording)
 
@@ -586,6 +599,7 @@ class RecordToggleTests(unittest.TestCase):
             controller, surface, logs, backend, bridge = build_recording_controller(song)
 
             controller.handle(ButtonPress(name="CAPTURE"))
+            controller.handle(ButtonRelease(name="CAPTURE"))
 
             self.assertFalse(controller.recording)
             self.assertFalse(track.arm)
@@ -602,6 +616,7 @@ class RecordToggleTests(unittest.TestCase):
         song.view.highlighted_clip_slot = None
         controller, surface, logs, backend, bridge = build_recording_controller(song)
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         self.assertFalse(controller.recording)
         self.assertFalse(track.arm)
         self.assertFalse(song.session_record)
@@ -617,6 +632,7 @@ class RecordToggleTests(unittest.TestCase):
         controller, surface, logs, backend, bridge = build_recording_controller(song)
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
 
         self.assertFalse(controller.recording)
         self.assertFalse(track.arm)
@@ -642,6 +658,7 @@ class RecordToggleTests(unittest.TestCase):
         )
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
 
         self.assertFalse(controller.recording)
         self.assertFalse(song.session_record)
@@ -671,6 +688,7 @@ class RecordToggleTests(unittest.TestCase):
         )
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
 
         self.assertFalse(controller.recording)
         self.assertFalse(song.session_record)
@@ -691,6 +709,7 @@ class RecordToggleTests(unittest.TestCase):
         surface.status_messages.clear()
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
 
         self.assertTrue(controller.recording)
         self.assertTrue(track.arm)
@@ -701,6 +720,7 @@ class RecordToggleTests(unittest.TestCase):
         self.assertIn(MISSING_BRIDGE_MESSAGE, surface.status_messages)
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         self.assertFalse(controller.recording)
         self.assertFalse(song.session_record)
 
@@ -710,6 +730,7 @@ class RecordPadAuditionTests(unittest.TestCase):
         song, track = _drum_song(populated=(36, 37))
         controller, surface, logs, backend, bridge = build_recording_controller(song)
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         bridge.events.clear()
 
         controller.handle(PadPress(index=1))
@@ -728,6 +749,7 @@ class RecordPadAuditionTests(unittest.TestCase):
         song, track = _melodic_song()
         controller, surface, logs, backend, bridge = build_recording_controller(song)
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         bridge.events.clear()
 
         controller.handle(PadPress(index=1))
@@ -743,6 +765,7 @@ class RecordPadAuditionTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="TYPE"))
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         bridge.events.clear()
 
         controller.handle(PadPress(index=0))
@@ -774,6 +797,7 @@ class RecordPadAuditionTests(unittest.TestCase):
         controller.handle(ButtonPress(name="S2"))
         self.assertEqual(controller.active_selection.notes, (64, 67, 71, 72))
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         bridge.events.clear()
 
         controller.handle(PadPress(index=0))
@@ -893,6 +917,7 @@ class ShellRecordWiringTests(unittest.TestCase):
 
         self.main_c_instance.sent_midi.clear()
         capture.receive_value(127)
+        capture.receive_value(0)
         self.assertFalse(self.song.session_record)
         self.assertEqual(
             self.song.midi_recording_quantization,
@@ -908,6 +933,7 @@ class ShellRecordWiringTests(unittest.TestCase):
         main, bridge = self._create()
         capture = _find_shell_control(main, control_map.CAPTURE_CC)
         capture.receive_value(127)
+        capture.receive_value(0)
         self.assertTrue(self.song.session_record)
         self.assertEqual(
             self.song.midi_recording_quantization,
@@ -933,6 +959,7 @@ class ShellRecordWiringTests(unittest.TestCase):
         main, bridge = self._create()
         capture = _find_shell_control(main, control_map.CAPTURE_CC)
         capture.receive_value(127)
+        capture.receive_value(0)
         self.assertTrue(self.song.session_record)
         self.assertEqual(
             self.song.midi_recording_quantization,

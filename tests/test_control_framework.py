@@ -659,9 +659,11 @@ class OverlayModalityTests(unittest.TestCase):
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         self.assertTrue(controller.recording)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         self.assertFalse(controller.recording)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
 

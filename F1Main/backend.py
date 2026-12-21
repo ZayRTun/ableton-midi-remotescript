@@ -9,6 +9,9 @@ from .scale import normalize_live_scale_catalog
 
 DRUM_PAD_FIRST_NOTE = 36
 DRUM_PAD_COUNT = 16
+NON_CONTROL_DEVICE_PARAMETER_NAMES = frozenset(
+    ("device on", "device active")
+)
 STEP_BEATS = 0.25
 STEPS_PER_BAR = 16
 BAR_BEATS = STEP_BEATS * STEPS_PER_BAR
@@ -791,6 +794,9 @@ class LomLiveBackend:
                 name = str(getattr(raw, "name", "") or "")
             except Exception:
                 name = ""
+            normalized_name = " ".join(name.strip().casefold().split())
+            if normalized_name in NON_CONTROL_DEVICE_PARAMETER_NAMES:
+                continue
             parameters.append(
                 DeviceParameter(
                     index=index,

@@ -211,6 +211,7 @@ class PendingClipScaleTests(unittest.TestCase):
         _tap_type(controller)
 
         controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
         clip = track.clip_slots[0].clip
         self.assertIsNotNone(clip)
         self.assertEqual(clip.scale_name, "Minor")

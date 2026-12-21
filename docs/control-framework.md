@@ -3,9 +3,10 @@
 > **Current implementation notice.** This baseline V2 reference is retained
 > for historical context (TYPE gesture, Scale/Key overlay, scale banks,
 > chord formulas, palette roles). Several details are superseded by the
-> [Current F1 Sequencer Reference](current-features.md): device banks are
-> removed; S3/S4 are Select octave controls / overlay scale-bank selectors /
-> Steps page buttons; Steps mode has 64 steps, page copy, event editing,
+> [Current F1 Sequencer Reference](current-features.md): device banks switch
+> with CAPTURE + encoder (per-track/device memory, value scaling, display
+> parameters); S3/S4 are Select octave controls / overlay scale-bank selectors
+> / Steps page buttons; Steps mode has 64 steps, page copy, event editing,
 > mode-dependent SIZE defaults, Gate sub-steps 25/50/75 and Slide; track
 > context follows highlighted clip slots with startup selected-track
 > precedence; and the TB-303 rack preset documents rack macro controls.
@@ -34,16 +35,18 @@ The F1 has one owner for each control in each state:
 
 - **Global controls** stay predictable across pages and overlays:
   - `SYNC` (CC 12) toggles Live play/stop; LED bright while playing.
-  - `CAPTURE` (CC 14) toggles Select-mode recording (reports the existing
-    Steps-mode unavailable status in Steps).
+  - `CAPTURE` (CC 14) toggles Select-mode recording on tap/release; hold +
+    encoder changes device parameter banks (reports the existing Steps-mode
+    unavailable status on a Steps tap).
   - `QUANT` (CC 13) cycles record quantization.
   - `REVERSE` (CC 15) calls Live undo.
   - `SIZE` (CC 17) cycles the armed step parameter in normal mode and is
     blocked in the overlay.
-  - Knobs K1-K4 (CC 2-5) and faders F1-F4 (CC 6-9) control the context
-    device parameters and stay live in the overlay.
-  - `S3`/`S4` (CC 39-40) change device banks in normal mode and switch scale
-    banks cyclically in the overlay.
+  - Knobs K1-K4 (CC 2-5) and faders F1-F4 (CC 6-9) control the current
+    context device parameter bank with value scaling, show normalized values
+    on the display, and stay live in the overlay.
+  - `CAPTURE` + encoder changes device parameter banks; `S3`/`S4` (CC 39-40)
+    are Select octave / overlay scale-bank / Steps page controls.
 - **Page control:** `BROWSE` (CC 18) toggles Select and Steps. Its LED is
   bright in Steps and off in Select.
 - **Select page:** pads choose and audition; the encoder scrolls the active
@@ -73,14 +76,15 @@ not available from Drum Select or from Steps mode.
 | TYPE hold | Unavailable status | Open overlay | Unavailable status | No further action |
 | S1 | Unavailable status | Chord formula cycle with wrap; unavailable in Notes | Unavailable status | Blocked with status |
 | S2 | Unavailable status | Inversion cycle in Chords; unavailable in Notes | Unavailable status | Blocked with status |
-| S3/S4 | Device bank -/+ | Device bank -/+ | Device bank -/+ | Scale bank -/+ (skip empty banks, select first scale) |
+| S3/S4 | Octave-down unavailable status | Octave down/up | Page 1–4 select | Scale bank -/+ (skip empty banks, select first scale) |
 | SIZE | Armed step parameter | Armed step parameter | Armed step parameter | Blocked with status |
-| CAPTURE | Record toggle | Record toggle | Existing Steps unavailable status | Live |
+| CAPTURE | Record toggle on release tap | Record toggle on release tap | Existing Steps unavailable status on tap | Record toggle on tap; hold + encoder switches device bank |
 | SYNC / QUANT / REVERSE | Live | Live | Live | Live |
 | Pads | Drum picker/audition | Note/chord picker/audition | Step toggle / held step | Pads 1-12 root C-B; 13-16 inert |
 | Encoder turn | Scroll active drum pad | Scroll active selection | Scroll selection or edit held step | Cycle scale in current bank with wrap |
 | Encoder push | Audition active selection | Audition active selection | Audition active selection | Blocked with status |
-| Knobs/faders | Device parameters | Device parameters | Device parameters | Device parameters |
+| Knobs/faders | Context device bank (value scaling, display value) | Context device bank (value scaling, display value) | Context device bank (value scaling, display value) | Context device bank (value scaling, display value) |
+| CAPTURE + encoder | Device bank +/- | Device bank +/- | Device bank +/- | Device bank +/- |
 
 All unavailable or blocked actions use the existing status path: the message
 is stored on the controller, logged with `log_message`, and shown in Live's
@@ -279,8 +283,9 @@ unrecognized or injected active scale belongs to Other.
 | `S1`/`S2` outside Melodic Chords Select | `F1Main: S1/S2 require Melodic Chords Select mode` |
 
 Overlay live controls keep their normal behavior: `SYNC`, `CAPTURE`, `QUANT`,
-`REVERSE`, knobs, and faders. `CAPTURE` in the overlay still starts/stops
-Select-mode recording without closing the overlay. Overlay `S3`/`S4` and
+`REVERSE`, knobs, and faders. A `CAPTURE` tap in the overlay still
+starts/stops Select-mode recording without closing the overlay; `CAPTURE` held
+plus encoder turn changes device parameter banks. Plain overlay `S3`/`S4` and
 encoder turn belong to the overlay scale controls and never fall through to
 device banks or normal selection scrolling.
 
@@ -363,7 +368,7 @@ Selecting the already-active scale still shows its code.
 | `S2` in Chords Select | `0`, `1`, `2` | Chord inversion: root, first, second |
 | `SIZE` | `1`, `2`, `3`, `4` | Armed step parameter: Velocity, Gate/Length, Pitch (Melodic only), Nudge |
 | `QUANT` | `0`, `4`, `8`, `108`, `16`, `116`, `32` | Off, 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32 |
-| `S3`/`S4` outside overlay | `1`-`NN` | Device parameter bank number |
+| `CAPTURE` + encoder (device bank) | `1`-`N` | Device parameter bank number |
 | Overlay scale entry, scale cycle, bank switch | `1`-`NN` | 1-based global scale catalog index |
 | Held-step edit | Parameter value | Velocity 0-127, Gate 1-16, Pitch degree 1-N, Nudge 0-99 |
 

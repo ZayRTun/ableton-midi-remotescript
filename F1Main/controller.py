@@ -24,7 +24,9 @@ from .backend import (
 )
 from .control_map import BUTTON_NAMES, PAD_COUNT, flip_pad_rows
 from .device_controls import (
+    KNOB_INDEX_COUNT,
     NO_CONTEXT_DEVICE_MESSAGE,
+    PARAMETER_BANK_SIZE,
     PARAMETER_WRITE_FAILED_MESSAGE,
     DeviceControls,
 )
@@ -261,6 +263,8 @@ class SequencerController:
         self._held_step_clip_key = None
         self._held_step_clear_on_release = False
         self._held_step_interacted = False
+        self._capture_pressed = False
+        self._capture_bank_used = False
         self._armed_step_parameter = StepParameter.VELOCITY
         self._refresh_track = None
         self._refresh_slot = None
@@ -1625,6 +1629,9 @@ class SequencerController:
         self._on_button_press(name)
 
     def _dispatch_button_release(self, name: str) -> None:
+        if name == "CAPTURE":
+            self._on_capture_release()
+            return
         if name == "TYPE":
             self._on_type_release()
             return
@@ -1636,6 +1643,11 @@ class SequencerController:
             self._on_steps_s_release(name)
 
     def _dispatch_encoder_turn(self, delta: int) -> None:
+        if self._capture_pressed:
+            if delta:
+                self._capture_bank_used = True
+                self._navigate_device_bank(delta)
+            return
         if self._overlay_active:
             self._on_overlay_encoder_turn(delta)
             return
@@ -2258,7 +2270,8 @@ class SequencerController:
         if name == "BROWSE":
             self._toggle_pad_mode()
         elif name == "CAPTURE":
-            self._toggle_recording()
+            self._capture_pressed = True
+            self._capture_bank_used = False
         elif name == "QUANT":
             self._cycle_record_quantization()
         elif name == "S3":
@@ -3087,22 +3100,60 @@ class SequencerController:
         )
 
     def _on_knob_value(self, index: int, value: int) -> None:
-        self._device_controls.handle_knob(
+        display_value = self._device_controls.handle_knob(
             self._track_mode,
             self._active_selection,
             index,
             value,
             self._report_status,
         )
+        if display_value is not None:
+            self._show_display(display_value)
 
     def _on_fader_value(self, index: int, value: int) -> None:
-        self._device_controls.handle_fader(
+        display_value = self._device_controls.handle_fader(
             self._track_mode,
             self._active_selection,
             index,
             value,
             self._report_status,
         )
+        if display_value is not None:
+            self._show_display(display_value)
+
+    def _on_capture_release(self) -> None:
+        pressed = self._capture_pressed
+        bank_used = self._capture_bank_used
+        self._capture_pressed = False
+        self._capture_bank_used = False
+        if pressed and not bank_used:
+            self._toggle_recording()
+
+    def _navigate_device_bank(self, delta: int) -> None:
+        bank = self._device_controls.navigate_bank(
+            self._track_mode,
+            self._active_selection,
+            delta,
+            self._report_status,
+        )
+        if bank is None:
+            return
+        self._show_display(bank.number)
+        knobs = [name for name in bank.labels[:KNOB_INDEX_COUNT] if name]
+        faders = [
+            name
+            for name in bank.labels[KNOB_INDEX_COUNT:PARAMETER_BANK_SIZE]
+            if name
+        ]
+        parts = []
+        if knobs:
+            parts.append("K: " + ", ".join(knobs))
+        if faders:
+            parts.append("F: " + ", ".join(faders))
+        message = "F1: Parameter bank %d/%d" % (bank.number, bank.count)
+        if parts:
+            message += " — " + "; ".join(parts)
+        self._show_info(message)
 
     def _refresh_playback_state(self) -> None:
         song_playing = safe_bool(self._backend.song_is_playing)

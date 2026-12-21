@@ -17,9 +17,11 @@ document wins.
   binary is gitignored.
 - In Live, enable Track input for `IAC Driver (from_python)` and arm/monitor the
   instrument track receiving it.
-- Device parameter banks were removed. K1-K4 and F1-F4 always control the
-  selected/context device parameters 1-8. There is no `S3`/`S4` device-bank
-  control.
+- Device parameters are filtered to remove utility entries (`Device On`,
+  `Device Active`). K1-K4 and F1-F4 control 8 real parameters per bank of the
+  selected/context device. Hold `CAPTURE` + turn the encoder to change banks;
+  banks are remembered per track + device. Knob/fader takeover uses value
+  scaling, and the display shows the normalized parameter value while moving.
 
 ## 2. Track and clip context
 
@@ -58,14 +60,46 @@ document wins.
 | `BROWSE` | Toggle Select <-> Steps. LED bright in Steps. |
 | `TYPE` | Melodic Select only: tap toggles Notes <-> Chords; hold 0.5 s opens Scale/Key overlay. Unavailable otherwise. |
 | `SIZE` | Cycles armed held-step parameter and shows parameter code + status message. |
-| `CAPTURE` | Select mode: record/overdub into selected slot. Steps mode: unavailable status. |
+| `CAPTURE` | Tap (on release): Select mode record/overdub into selected slot; Steps mode unavailable status. Hold + encoder turn: change device parameter bank (never toggles record). |
 | `QUANT` | Cycles recording quantization. |
 | `SYNC` | Play/stop transport; LED follows `Song.is_playing`. |
 | `REVERSE` | Live undo. |
 | `ENCODER_PUSH` | Select/Steps: audition active selection. Steps with `S1` held: copy extended pages. Blocked in overlay. |
-| `K1-K4`, `F1-F4` | Context device parameters 1-8. |
+| `K1-K4`, `F1-F4` | Context device real parameters 1-8 of the current bank; values shown on the display. |
 | `S1-S4` | Context-sensitive; see Select and Steps sections. |
 | Pads | Context-sensitive picker, steps, and overlay roots. |
+
+### Device controls and parameter banks
+
+- Context device: Melodic = selected (blue-hand) device; Drum = first device
+  in the active drum pad's first chain; no device/parameters = idle.
+- `Device On` and `Device Active` are filtered from the parameter list; raw
+  LOM parameter indexes are preserved for writes. K1 starts on the first real
+  parameter (for example Drift Cutoff or Rack Macro 1).
+- Bank size is 8: K1-K4 = positions 1-4, F1-F4 = positions 5-8; banks wrap.
+- Hold `CAPTURE` + turn encoder clockwise/counterclockwise to change bank.
+  The gesture takes precedence over overlay scale cycling, Steps selection,
+  held-step editing, and `S1`+encoder loop-length control. Bank changes do not
+  write parameters.
+- Each track + device remembers its last bank. Switching away and back
+  restores that bank; first visit and new devices start at bank 1. Device
+  parameter count changes clamp to the last valid bank. Memory is in-session
+  only and resets on script/Live reload.
+- Knob/fader takeover uses value scaling, not pickup. After a bank, device,
+  or track change, movement changes the new parameter immediately, scaled
+  toward the nearest rail until physical and parameter positions converge;
+  it then follows 1:1. The first CC after startup seeds the physical position
+  without a jump. Changing bank/context re-engages value scaling without
+  jumping or writing.
+- Each successful parameter write shows its normalized value 0-127 on the
+  display while it changes. Write failures leave the display unchanged and
+  report `F1Main: failed to set device parameter`.
+- Bank feedback: display shows the bank number `1`-`N`; status shows
+  `F1: Parameter bank N/M — K: <names>; F: <names>` (partial last banks list
+  only assigned controls; unused controls are inert).
+- `CAPTURE` toggles recording on release when tapped without turning the
+  encoder; pressing and holding `CAPTURE` does not toggle recording.
+- Device controls remain live in Select, Steps, and the Scale/Key overlay.
 
 ### Select mode
 
@@ -282,7 +316,8 @@ Held-step encoder and presets:
 - Codes: root 1-12; global scale index 1-N; chord formula 1-8 or 1-15;
   inversion 0-2; SIZE parameter 1-4; loop length 16/32/48/64; record
   quantization codes; Velocity 0-127; Gate 25/50/75 or 1-16 or Slide 127;
-  Pitch degree 1-N; Nudge 0-99; page 1-4.
+  Pitch degree 1-N; Nudge 0-99; page 1-4; device parameter bank 1-N; device
+  parameter normalized value 0-127.
 - Informational status uses `F1: ...`; errors use `F1Main: ...`.
 - `SIZE` status: `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Nudge`.
 - Scale/selection status: `F1: Clip/Pending scale — ...` and
@@ -312,7 +347,7 @@ Held-step encoder and presets:
 ## 7. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (456 tests).
+  (470 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

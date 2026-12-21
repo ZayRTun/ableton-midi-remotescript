@@ -395,39 +395,43 @@
   repeat a held-step edit. Expected: clip notes still change and display still
   updates; only audition is silent.
 
-## 8. Device controls (K1–K4, F1–F4) and banks (S3/S4)
+## 8. Device controls (K1–K4, F1–F4) and parameter banks (CAPTURE + encoder)
 
-- [ ] **V1 — Melodic context device**: On Track B, select a device with at
-  least 8 parameters (e.g. Drift or Simpler) as the blue-hand device. Move
-  K1–K4 and F1–F4. Expected: K1–K4 control parameters 1–4, F1–F4 parameters
-  5–8 of bank 1; values change smoothly across parameter range.
-- [ ] **V2 — Drum context device**: On Track A, make active a populated drum
-  pad whose first chain contains a device with parameters. Move K1–K4/F1–F4.
-  Expected: controls target that chain device's parameters 1–8. Switch to a
-  pad with no chain/device and move controls: idle no-op with status/log
-  `F1Main: no context device parameter available`.
-- [ ] **V3 — Pickup/takeover**: After a track/device/bank change (controls
-  unlatched), move a knob/fader starting away from the parameter's current
-  position. Expected: parameter does not jump; movement is ignored until the
-  control comes within one CC step of or crosses the current position; the
-  catch itself does not write a jump; the next movement maps absolutely and
-  reaches min/max at CC 0/127. Verify K1 and F1 latch independently, and that
-  an unrelated refresh with the same context device keeps a latched control
-  latched.
-- [ ] **V4 — S3/S4 bank cycling**: With a device having >8 parameters, press
-  S4 then S3. Expected: S4 switches to next bank (wrapping), S3 previous
-  bank; display flashes bank number `1`–`NN`; K/F now control that bank's
-  parameters; bank change does not write any parameter; pickup unlatches
-  after bank change. With a ≤8-parameter device (one bank) or no context
-  device, S3/S4 are no-ops with `F1Main: no device parameter banks
-  available`.
-- [ ] **V5 — Bank reset on track/device change**: On a multi-bank device
-  select bank 2 (S4), then change selected track or context device and check
-  controls target bank 1 (e.g. K1 again controls parameter 1; pressing S4
-  shows bank 2). Expected: bank resets to 1 and pickup unlatches on context
-  device/selected-track change.
-- [ ] **V6 — Controls work in Select and Steps**: Repeat a K/F move in Select
-  and Steps modes. Expected: same context device/bank behaviour in both.
+- [ ] **V1 — Filtered parameters**: Select the Drift instrument track. Move
+      K1. Expected: it changes the first real Drift parameter, not Drift
+      power/on-off. Verify `Device On`/`Device Active` are not mapped and the
+      instrument stays enabled.
+- [ ] **V2 — Context device**: Melodic mode targets the blue-hand device; Drum
+      mode targets the first device of the active pad's first chain. Move
+      K1–F4 and confirm parameters 1–8 of that device change.
+- [ ] **V3 — Bank navigation**: With a device having >8 parameters, hold
+      CAPTURE and turn the encoder clockwise, then counterclockwise. Expected:
+      bank wraps (display `2`, then `1` or `2/2`); status shows
+      `F1: Parameter bank N/M — K: ...; F: ...`; K/F control the new bank's
+      parameters; bank change writes no parameter. Release CAPTURE: record
+      state must not change.
+- [ ] **V4 — CAPTURE tap**: Press and release CAPTURE without turning the
+      encoder. Expected: Select record/overdub toggles on release; pressing
+      and holding CAPTURE alone does not toggle record. In Steps, tap reports
+      `F1Main: record is only available in Select mode` on release.
+- [ ] **V5 — Bank memory per track+device**: On Track 1/Drift select bank 2.
+      Switch to Track 2, adjust its controls, then return to Track 1/Drift.
+      Expected: bank 2 is restored, and K1 still targets bank-2 parameter 1.
+      Switch to another device on the same track and back: each device keeps
+      its own bank.
+- [ ] **V6 — Value scaling takeover**: After a bank, device, or track change,
+      move a knob/fader starting away from the parameter value. Expected:
+      the parameter changes immediately without pickup wait; movement is
+      scaled and converges smoothly, then tracks 1:1 near the rail. No jump
+      on the first movement; first CC after startup only seeds position.
+- [ ] **V7 — Parameter value display**: While turning K1–K4/F1–F4, the F1
+      display shows the parameter's normalized value 0–127 (100–127 as
+      00–27+dot). Failed writes do not change the display and report
+      `F1Main: failed to set device parameter`.
+- [ ] **V8 — Controls in Select/Steps/overlay**: Repeat K/F moves and bank
+      navigation in Select, Steps, and with Scale/Key overlay open. Expected:
+      device controls work in all modes; CAPTURE+encoder takes precedence over
+      overlay scale cycling and Steps loop/selection.
 
 ## 9. Record/overdub and QUANT
 
@@ -519,8 +523,9 @@
 - [ ] **T6 — Track change resets state (Steps + Select)**: In Steps mode
   with bank 2 selected, a held step and a pending transient/playhead, change
   selected track (Drum → Melodic → audio/empty → back). Expected: mode
-  recomputed, default selection chosen, context device/bank reset to 1 with
-  pickup unlatched, held step cleared, playhead/transient cleared, pads/
+  recomputed, default selection chosen, context device resolved with bank 1
+  for a new context (or its remembered bank when returning) and value scaling
+  re-engaged, held step cleared, playhead/transient cleared, pads/
   display/button LEDs (including SYNC) refreshed; Record is off if it was
   active in Select before the track change, with previous quantization
   restored; audio/empty enters safe None mode.
@@ -618,8 +623,9 @@
   Input from_python Track fixes sound and recording.
 - [ ] **X5 — Missing context device/invalid device state**: On Track A
   active pad with no chain/device, or Track B with no blue-hand device
-  selected, move K1–K4/F1–F4 or press S3/S4. Expected: `NO_CONTEXT_DEVICE`
-  / `NO_BANK_MESSAGE` status/log; no parameter writes; no crash.
+  selected, move K1–K4/F1–F4 or use CAPTURE+encoder. Expected:
+  `NO_CONTEXT_DEVICE` status/log; no parameter writes; no crash; CAPTURE
+  release after the failed bank gesture does not toggle recording.
 - [ ] **X6 — TYPE/S1/S2/CAPTURE misuse**: Tap or hold TYPE in Drum/Steps,
   S1/S2 outside Melodic Chords Select, CAPTURE in Steps. Expected:
   respective status/log messages (`TYPE_UNAVAILABLE_MESSAGE`,
@@ -698,9 +704,11 @@ root selector palette).
   13–16 are inert.
 - [ ] **V8 — Overlay live controls**: With the overlay open, use SYNC,
   CAPTURE, QUANT, REVERSE, knobs K1–K4, and faders F1–F4. Expected: all
-  remain live and the overlay stays open. Confirm S3/S4 and encoder turn
+  remain live and the overlay stays open. Confirm plain S3/S4 and encoder turn
   change scale banks/scales as in V12–V13 below, with no device-bank change
-  or normal selection scroll and no MIDI note output.
+  or normal selection scroll and no MIDI note output. Separately, hold
+  CAPTURE + turn encoder: device bank changes with feedback, overlay scale
+  stays unchanged.
 - [ ] **V9 — Overlay TYPE exit restores state**: Move the picker selection
   away from degree 1, enter the overlay without changing root, then tap
   TYPE briefly. Expected: overlay closes, previous Notes/Chords picker and
@@ -878,8 +886,9 @@ root selector palette).
   push; Steps silent toggle ON/OFF, empty-slot clip creation (one undo
   group), existing-clip first-bar editing, held-step editing for
   Velocity/Gate/Pitch/Nudge including ON-step restore; playhead highlight and
-  held-cyan precedence; encoder scroll/clamp; device context, banks, and
-  pickup; CAPTURE record/overdub/quantization restore and QUANT cycle; SYNC,
+  held-cyan precedence; encoder scroll/clamp; device context, banks,
+  value scaling, and display values; CAPTURE record/overdub/quantization
+  restore and QUANT cycle; SYNC,
   REVERSE undo grouping, state resets on track/clip/scale changes; transient
   display keeping its last value while idle; and all listed status/error
   messages including missing bridge/IAC routing.
@@ -943,8 +952,10 @@ authoritative details are in [current-features.md](current-features.md).
 - [ ] Select a track header while an old clip slot remains highlighted; F1
       follows the selected track. Highlight/select a clip slot on another
       track; F1 follows that slot's track.
-- [ ] Confirm no device-bank behaviour exists: K1-K4/F1-F4 always control the
-      selected device parameters 1-8; S3/S4 do not change device banks.
+- [ ] Confirm device utility parameters (`Device On`/`Device Active`) are
+      filtered: K1 starts on the first real parameter; banks switch with
+      CAPTURE + encoder, persist per track+device, and use value scaling with
+      parameter values on the display.
 - [ ] Melodic Select S3/S4 shift octave down/up; Drum Select S3/S4 report the
       octave-unavailable message. Overlay S3/S4 still switch scale banks.
 
