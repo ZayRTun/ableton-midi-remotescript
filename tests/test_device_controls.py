@@ -744,7 +744,7 @@ DRIFT_PERSONAL_NAMES = (
     "Noise Gain",
     "LP Type",
     "Key > LPF",
-    "LP Mod Src 1",
+    "LP Mod Amt 2",
 )
 
 DRIFT_EXTRA_NAMES = (
@@ -864,7 +864,7 @@ class DriftPersonalBankTests(unittest.TestCase):
         _enter_bank(controller, 1)
         self.assertEqual(controller.display_value, 3)
         self.assertIn(
-            "F1: Parameter bank 3/5 — Osc 2 + Character — K: Osc 2 Wave, Osc 2 Oct, Osc 2 Detune, Osc 2 Gain; F: Noise Gain, LP Type, Key > LPF, LP Mod Src 1",
+            "F1: Parameter bank 3/5 — Osc 2 + Character — K: Osc 2 Wave, Osc 2 Oct, Osc 2 Detune, Osc 2 Gain; F: Noise Gain, LP Type, Key > LPF, LP Mod Amt 2",
             surface.status_messages[-1],
         )
         self._assert_bank_controls(
@@ -878,7 +878,7 @@ class DriftPersonalBankTests(unittest.TestCase):
                 "Noise Gain",
                 "LP Type",
                 "Key > LPF",
-                "LP Mod Src 1",
+                "LP Mod Amt 2",
             ),
         )
         self.assertEqual(by_name["LP Freq"].value, 1.0)
@@ -960,7 +960,7 @@ class DriftPersonalBankTests(unittest.TestCase):
         # Raw order after filtered Device On begins with reversed personal list.
         send_control(controller, 0, 64)
         send_control(controller, 0, 127)
-        self.assertAlmostEqual(by_name["LP Mod Src 1"].value, 1.0)
+        self.assertAlmostEqual(by_name["LP Mod Amt 2"].value, 1.0)
 
     def test_drift_bank_memory_restores_between_tracks(self):
         device = make_drift_device()

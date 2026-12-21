@@ -83,7 +83,7 @@ DRIFT_LAYOUT = DeviceBankLayout(
                 "Noise Gain",
                 "LP Type",
                 "Key > LPF",
-                "LP Mod Src 1",
+                "LP Mod Amt 2",
             ),
         ),
     ),

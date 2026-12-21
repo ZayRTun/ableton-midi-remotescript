@@ -404,7 +404,7 @@
       LP Freq, K2 LP Res, K3 HP Freq, K4 LP Mod Amt 1; F1-F4 Env 2 ADSR) and
       Bank 3 `Osc 2 + Character` (K1 Osc 2 Wave, K2 Osc 2 Oct, K3 Osc 2
       Detune, K4 Osc 2 Gain; F1 Noise Gain, F2 LP Type, F3 Key > LPF, F4 LP
-      Mod Src 1). Move a control on each and confirm the named parameter
+      Mod Amt 2). Move a control on each and confirm the named parameter
       changes.
 - [ ] **V1b — Default remainder banks**: Continue `CAPTURE+encoder` to Bank 4
       (`Default 1`) and later. Expected: remaining real Drift params in

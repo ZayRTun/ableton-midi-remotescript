@@ -89,7 +89,7 @@ document wins.
     `LP Mod Amt 1`; F `Env 2 Attack`, `Env 2 Decay`, `Env 2 Sustain`,
     `Env 2 Release`.
   - `Osc 2 + Character`: K `Osc 2 Wave`, `Osc 2 Oct`, `Osc 2 Detune`,
-    `Osc 2 Gain`; F `Noise Gain`, `LP Type`, `Key > LPF`, `LP Mod Src 1`.
+    `Osc 2 Gain`; F `Noise Gain`, `LP Type`, `Key > LPF`, `LP Mod Amt 2`.
   - Parameters in personal banks are excluded from all default banks.
     Missing optional Drift parameters leave only that control unassigned.
     Devices without a matching curated layout keep the automatic 8-parameter

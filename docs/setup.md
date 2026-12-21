@@ -729,7 +729,7 @@ overlay. This is independent of the armed step parameter.
   `Osc 1 + Amp Env` (Osc 1 Wave/Oct/Shape/Gain on K; Env 1 ADSR on F),
   `Filter + Filter Env` (LP Freq, LP Res, HP Freq, LP Mod Amt 1 on K; Env 2
   ADSR on F), and `Osc 2 + Character` (Osc 2 Wave/Oct/Detune/Gain on K;
-  Noise Gain, LP Type, Key > LPF, LP Mod Src 1 on F). Remaining real Drift
+  Noise Gain, LP Type, Key > LPF, LP Mod Amt 2 on F). Remaining real Drift
   parameters then appear in original order as compacted `Default 1`,
   `Default 2`, ... banks, excluding parameters already in personal banks.
   Other devices use default banks from bank 1.
