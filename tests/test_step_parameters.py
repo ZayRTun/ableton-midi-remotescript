@@ -397,7 +397,7 @@ class GateParameterTests(unittest.TestCase):
                     [(other_pitches[mode], 0.0, 0.5, 90)],
                 )
 
-    def test_gate_clamps_to_1_and_16_steps(self):
+    def test_gate_clamps_to_1_64_and_16_steps(self):
         song, track = drum_song()
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
@@ -418,13 +418,119 @@ class GateParameterTests(unittest.TestCase):
         self.assertEqual(controller.display_value, 16)
 
         controller.handle(EncoderDelta(delta=-30))
-        self.assertEqual(notes_at_step(track, 0)[0].duration, 0.25)
-        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(notes_at_step(track, 0)[0].duration, 0.0625)
+        self.assertEqual(controller.display_value, 64)
 
         controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(notes_at_step(track, 0)[0].duration, 0.0625)
+        self.assertEqual(controller.display_value, 64)
+        self.assertEqual(surface.displays, [2, 16, 16, 64, 64])
+
+    def test_gate_encoder_reaches_1_32_and_1_64_in_all_modes(self):
+        for mode in ("drum", "melodic_notes", "chords"):
+            with self.subTest(mode=mode):
+                song, track, chords = setup_mode(mode)
+                bridge = FakeNoteBridge()
+                controller, surface, logs, backend = build_controller(
+                    song=song, bridge=bridge
+                )
+                prepare_picker(controller, chords)
+                enter_steps(controller)
+                press_size(
+                    controller,
+                    DRUM_ARMED_PRESSES["gate"]
+                    if mode == "drum"
+                    else MELODIC_ARMED_PRESSES["gate"],
+                )
+                self.assertEqual(controller.display_value, 2)
+
+                controller.handle(PadPress(index=2))
+                controller.handle(EncoderDelta(delta=-1))
+                step_notes = notes_at_step(track, 2)
+                self.assertTrue(step_notes)
+                self.assertTrue(
+                    all(note.duration == 0.125 for note in step_notes)
+                )
+                self.assertEqual(controller.display_value, 32)
+                self.assertIn("Gate 1/32", surface.status_messages[-1])
+                self.assertIn("Step 3", surface.status_messages[-1])
+
+                controller.handle(EncoderDelta(delta=-1))
+                self.assertTrue(
+                    all(
+                        note.duration == 0.0625
+                        for note in notes_at_step(track, 2)
+                    )
+                )
+                self.assertEqual(controller.display_value, 64)
+                self.assertIn("Gate 1/64", surface.status_messages[-1])
+
+                controller.handle(EncoderDelta(delta=-1))
+                self.assertEqual(controller.display_value, 64)
+                self.assertTrue(
+                    all(
+                        note.duration == 0.0625
+                        for note in notes_at_step(track, 2)
+                    )
+                )
+
+                controller.handle(EncoderDelta(delta=1))
+                self.assertEqual(controller.display_value, 32)
+                self.assertTrue(
+                    all(
+                        note.duration == 0.125
+                        for note in notes_at_step(track, 2)
+                    )
+                )
+                controller.handle(EncoderDelta(delta=1))
+                self.assertEqual(controller.display_value, 1)
+                self.assertTrue(
+                    all(
+                        note.duration == 0.25
+                        for note in notes_at_step(track, 2)
+                    )
+                )
+
+    def test_existing_substep_durations_map_back_to_gate_codes(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": 0.0,
+                    "duration": 0.125,
+                    "velocity": 100,
+                },
+                {
+                    "pitch": 60,
+                    "start_time": 0.25,
+                    "duration": 0.0625,
+                    "velocity": 100,
+                },
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["gate"])
+
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=1))
         self.assertEqual(notes_at_step(track, 0)[0].duration, 0.25)
         self.assertEqual(controller.display_value, 1)
-        self.assertEqual(surface.displays, [2, 16, 16, 1, 1])
+        controller.handle(PadRelease(index=0))
+
+        controller.handle(PadPress(index=1))
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(notes_at_step(track, 1)[0].duration, 0.0625)
+        self.assertEqual(controller.display_value, 64)
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(notes_at_step(track, 1)[0].duration, 0.125)
+        self.assertEqual(controller.display_value, 32)
+        controller.handle(PadRelease(index=1))
 
 
 class PitchParameterTests(unittest.TestCase):

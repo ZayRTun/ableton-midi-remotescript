@@ -4,9 +4,11 @@ SIZE cycles these parameters. Melodic modes use Velocity -> Gate/Length ->
 Pitch -> Nudge; Drum mode skips Pitch. Each held step is a step event: its
 notes (one note, a chord, or a drum hit) are edited together. Each parameter
 has a default used when a fresh step is placed, and a display value shown
-while the held step is edited (Velocity 0-127, Gate 1-16 steps, Pitch
-resulting scale degree 1-N, Nudge 0-99 percent late). Pitch transposes the
-step event diatonically from the event's root pitch.
+while the held step is edited (Velocity 0-127, Gate 1/64, 1/32, 1-16 steps,
+Pitch resulting scale degree 1-N, Nudge 0-99 percent late). Gate display
+codes are denominators 64 and 32 below one step, and step counts 1-16 for
+whole steps. Pitch transposes the step event diatonically from the event's
+root pitch.
 """
 
 from dataclasses import dataclass, replace
@@ -21,6 +23,15 @@ VELOCITY_DEFAULT = 100
 GATE_MIN = 1
 GATE_MAX = 16
 GATE_DEFAULT = 1
+GATE_32ND_CODE = 32
+GATE_64TH_CODE = 64
+GATE_SUBSTEP_CODES = (GATE_32ND_CODE, GATE_64TH_CODE)
+GATE_32ND_DURATION = STEP_BEATS / 2.0
+GATE_64TH_DURATION = STEP_BEATS / 4.0
+GATE_VALUE_ORDER = (
+    GATE_64TH_CODE,
+    GATE_32ND_CODE,
+) + tuple(range(GATE_MIN, GATE_MAX + 1))
 GATE_SLIDE_VALUE = 127
 GATE_SLIDE_STEPS = 1.5
 GATE_SLIDE_DURATION = STEP_BEATS * GATE_SLIDE_STEPS
@@ -90,30 +101,60 @@ def is_gate_slide_value(value) -> bool:
     return value == GATE_SLIDE_VALUE
 
 
+def is_gate_substep_value(value) -> bool:
+    return value in GATE_SUBSTEP_CODES
+
+
+def gate_display_label(value) -> str | None:
+    if value == GATE_SLIDE_VALUE:
+        return "Gate Slide"
+    if value == GATE_32ND_CODE:
+        return "Gate 1/32"
+    if value == GATE_64TH_CODE:
+        return "Gate 1/64"
+    return None
+
+
 def gate_steps_from_duration(duration: float) -> int:
     value = float(duration)
     if abs(value - GATE_SLIDE_DURATION) <= GATE_SLIDE_TOLERANCE:
         return GATE_SLIDE_VALUE
-    steps = int(round(value / STEP_BEATS))
+    ratio = value / STEP_BEATS
+    if ratio < 0.375:
+        return GATE_64TH_CODE
+    if ratio < 0.75:
+        return GATE_32ND_CODE
+    steps = int(round(ratio))
     return clamp_gate_steps(steps)
 
 
 def gate_duration(steps: int) -> float:
     if is_gate_slide_value(steps):
         return GATE_SLIDE_DURATION
-    return clamp_gate_steps(steps) * STEP_BEATS
+    try:
+        value = int(steps)
+    except (TypeError, ValueError):
+        value = GATE_DEFAULT
+    if value == GATE_64TH_CODE:
+        return GATE_64TH_DURATION
+    if value == GATE_32ND_CODE:
+        return GATE_32ND_DURATION
+    return clamp_gate_steps(value) * STEP_BEATS
 
 
 def next_gate_value(current: int, delta: int, allow_slide: bool = False) -> int:
-    values = list(range(GATE_MIN, GATE_MAX + 1))
+    values = list(GATE_VALUE_ORDER)
     if allow_slide:
         values.append(GATE_SLIDE_VALUE)
     try:
         current_int = int(current)
     except (TypeError, ValueError):
-        current_int = GATE_MIN
+        current_int = GATE_DEFAULT
     if current_int not in values:
-        current_int = GATE_MAX if current_int == GATE_SLIDE_VALUE else GATE_MIN
+        if current_int == GATE_SLIDE_VALUE and not allow_slide:
+            current_int = GATE_MAX
+        else:
+            current_int = GATE_MIN
     index = values.index(current_int)
     try:
         delta_int = int(delta)

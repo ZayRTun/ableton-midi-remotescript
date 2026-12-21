@@ -74,6 +74,7 @@ from .step_editing import (
     StepParameter,
     apply_held_step_preset,
     edit_held_step,
+    gate_display_label,
     next_step_parameter,
 )
 
@@ -2129,25 +2130,28 @@ class SequencerController:
     def _show_gate_slide_info(
         self, parameter, value, global_index: int
     ) -> None:
-        if parameter is StepParameter.GATE and value == GATE_SLIDE_VALUE:
-            suffix = (
-                " (inactive)"
-                if global_index >= self._sequence_steps
-                else ""
-            )
-            self._show_info(
-                "F1: Step %d%s Gate Slide"
-                % (global_index + 1, suffix)
-            )
+        if parameter is not StepParameter.GATE:
+            return
+        label = gate_display_label(value)
+        if label is None:
+            return
+        suffix = (
+            " (inactive)"
+            if global_index >= self._sequence_steps
+            else ""
+        )
+        self._show_info(
+            "F1: Step %d%s %s"
+            % (global_index + 1, suffix, label)
+        )
 
     def _show_step_preset_info(self, parameter, edit, global_index: int) -> None:
         value = edit.value if edit.value is not None else "?"
         if parameter is StepParameter.VELOCITY:
             label = "Velocity %s" % value
         elif parameter is StepParameter.GATE:
-            if value == GATE_SLIDE_VALUE:
-                label = "Gate Slide"
-            else:
+            label = gate_display_label(value)
+            if label is None:
                 label = "Gate %s steps" % value
         elif parameter is StepParameter.PITCH:
             label = "Pitch degree %s" % value
