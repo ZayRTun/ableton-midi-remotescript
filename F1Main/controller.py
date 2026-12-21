@@ -120,10 +120,19 @@ MODIFIER_UNAVAILABLE_MESSAGE = (
 STEP_PARAMETER_NO_TARGET_MESSAGE = "F1Main: no held step notes to edit"
 OCTAVE_UNAVAILABLE_MESSAGE = "F1Main: octave requires Melodic Select mode"
 LOOP_WRITE_FAILED_MESSAGE = "F1Main: failed to set clip loop length"
+COPY_NOTHING_MESSAGE = "F1: Nothing to copy — no extended pages"
+COPY_EMPTY_SOURCE_MESSAGE = (
+    "F1: Nothing to copy — source pages are empty"
+)
+COPY_FAILED_MESSAGE = "F1Main: failed to copy step pages"
+COPY_RECORDING_MESSAGE = (
+    "F1Main: cannot copy pages while the selected clip slot is recording"
+)
 ROOT_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 INVERSION_NAMES = ("root position", "first inversion", "second inversion")
 STEPS_PER_PAGE = 16
 STEP_PAGE_COUNT = 4
+PAGE_BEATS = STEPS_PER_PAGE * STEP_BEATS
 STEPS_S_BUTTONS = ("S1", "S2", "S3", "S4")
 STEP_PARAMETER_LABELS = {
     StepParameter.VELOCITY: "Velocity",
@@ -255,6 +264,9 @@ class SequencerController:
         self._refresh_clip_kind = None
         self._scale_signature = None
         self._observed_scale_state = None
+        self._known_clip_pages = {}
+        self._pending_copy_baselines = {}
+        self._last_copy_undo = None
         self._info_message = None
         self._refresh_state()
         if self._bridge is None:
@@ -920,6 +932,179 @@ class SequencerController:
             1, min(MAX_SEQUENCE_STEPS, int(self._sequence_steps))
         )
         self._observed_loop_state = self._observed_loop_token()
+        self._sync_copy_extension_state()
+
+    def _pages_from_steps(self, steps) -> int:
+        try:
+            value = int(round(float(steps) / STEPS_PER_PAGE))
+        except (TypeError, ValueError):
+            value = 1
+        return max(1, min(STEP_PAGE_COUNT, value))
+
+    def _clip_copy_key(self):
+        identity = getattr(self._clip_state, "identity", None)
+        if identity is not None:
+            return ("clip", identity)
+        slot = safe_call(self._backend.selected_clip_slot, default=None)
+        slot_identity = _live_object_identity(slot)
+        if slot_identity is not None:
+            return ("slot", slot_identity)
+        return None
+
+    def _sync_copy_extension_state(self) -> None:
+        if self._clip_state.kind is not ClipKind.MIDI:
+            return
+        key = self._clip_copy_key()
+        if key is None:
+            return
+        pages = self._pages_from_steps(self._sequence_steps)
+        previous = self._known_clip_pages.get(key)
+        if previous is None:
+            self._known_clip_pages[key] = pages
+            return
+        if pages > previous:
+            if key not in self._pending_copy_baselines:
+                self._pending_copy_baselines[key] = previous
+        elif pages < previous:
+            baseline = self._pending_copy_baselines.get(key)
+            if baseline is not None and pages <= baseline:
+                self._pending_copy_baselines.pop(key, None)
+        self._known_clip_pages[key] = pages
+
+    @staticmethod
+    def _clip_notes_signature(notes):
+        return tuple(
+            sorted(
+                (
+                    int(note.pitch),
+                    round(float(note.start_time), 6),
+                    round(float(note.duration), 6),
+                    int(note.velocity),
+                )
+                for note in notes
+            )
+        )
+
+    def _page_index_for_note(self, note):
+        try:
+            start = float(note.start_time)
+        except (TypeError, ValueError):
+            return None
+        return int(math.floor((start + STEP_MATCH_TOLERANCE) / PAGE_BEATS))
+
+    def _remove_notes_batch(self, notes) -> bool:
+        notes = tuple(notes)
+        if not notes:
+            return True
+        note_ids = [note.note_id for note in notes]
+        if all(note_id is not None for note_id in note_ids):
+            return safe_bool(self._backend.remove_clip_notes_by_ids, note_ids)
+        removed = []
+        for note in notes:
+            ok = safe_bool(
+                self._backend.remove_clip_notes,
+                note.pitch,
+                note.start_time,
+                STEP_MATCH_TOLERANCE,
+            )
+            if not ok:
+                if removed:
+                    safe_bool(self._backend.add_clip_notes, removed)
+                return False
+            removed.append(note)
+        return True
+
+    def _copy_extended_pages(self) -> None:
+        self._refresh_state()
+        if self._track_mode is TrackMode.NONE:
+            self._report_status(NO_TRACK_MODE_MESSAGE)
+            return
+        message = _clip_kind_status(self._clip_state.kind)
+        if message is not None:
+            self._report_status(message)
+            return
+        if self._clip_state.kind is not ClipKind.MIDI:
+            self._report_status(NO_TARGET_CLIP_MESSAGE)
+            return
+        if safe_bool(self._backend.selected_clip_slot_is_recording):
+            self._report_status(COPY_RECORDING_MESSAGE)
+            return
+        key = self._clip_copy_key()
+        baseline = (
+            self._pending_copy_baselines.get(key)
+            if key is not None
+            else None
+        )
+        current_pages = self._pages_from_steps(self._sequence_steps)
+        if baseline is None or current_pages <= baseline:
+            self._show_info(COPY_NOTHING_MESSAGE)
+            return
+        source_notes = [[] for _ in range(baseline)]
+        target_notes = []
+        for note in self._clip_state.notes:
+            page = self._page_index_for_note(note)
+            if page is None:
+                continue
+            if 0 <= page < baseline:
+                source_notes[page].append(note)
+            elif baseline <= page < current_pages:
+                target_notes.append(note)
+        if not any(source_notes):
+            self._show_info(COPY_EMPTY_SOURCE_MESSAGE)
+            return
+        copied_notes = []
+        for target_page in range(baseline, current_pages):
+            source_page = target_page % baseline
+            offset = (target_page - source_page) * PAGE_BEATS
+            for note in source_notes[source_page]:
+                copied_notes.append(
+                    ClipNote(
+                        pitch=int(note.pitch),
+                        start_time=float(note.start_time) + offset,
+                        duration=float(note.duration),
+                        velocity=int(note.velocity),
+                    )
+                )
+        restore_notes = tuple(
+            ClipNote(
+                pitch=int(note.pitch),
+                start_time=float(note.start_time),
+                duration=float(note.duration),
+                velocity=int(note.velocity),
+            )
+            for note in target_notes
+        )
+        self._last_copy_undo = None
+        cleared = False
+        added = False
+        with self._undo_transaction():
+            cleared = self._remove_notes_batch(target_notes)
+            if cleared:
+                added = safe_bool(self._backend.add_clip_notes, copied_notes)
+                if not added and restore_notes:
+                    safe_bool(self._backend.add_clip_notes, restore_notes)
+        self._refresh_clip_state()
+        if not cleared or not added:
+            self._report_status(COPY_FAILED_MESSAGE)
+            return
+        if key is not None:
+            self._pending_copy_baselines.pop(key, None)
+            self._known_clip_pages[key] = current_pages
+        self._last_copy_undo = (
+            key,
+            baseline,
+            current_pages,
+            self._clip_notes_signature(self._clip_state.notes),
+        )
+        self._render_pads()
+        source_label = "P1" if baseline == 1 else "P1-P%d" % baseline
+        target_label = ", ".join(
+            "P%d" % (page + 1)
+            for page in range(baseline, current_pages)
+        )
+        self._show_info(
+            "F1: Copied %s into %s" % (source_label, target_label)
+        )
 
     def _preserved_selection(self):
         current = self._active_selection
@@ -1384,6 +1569,17 @@ class SequencerController:
         self._on_pad_release(index)
 
     def _dispatch_button_press(self, name: str) -> None:
+        if (
+            self._pad_mode is PadMode.STEPS
+            and not self._overlay_active
+            and name == "ENCODER_PUSH"
+            and "S1" in self._s_pressed
+            and self._held_step_index is None
+        ):
+            if self._s_pressed == {"S1"} and not self._s_chord_consumed:
+                self._s_suppressed.add("S1")
+                self._copy_extended_pages()
+            return
         if (
             self._pad_mode is PadMode.STEPS
             and not self._overlay_active
@@ -1911,6 +2107,7 @@ class SequencerController:
         self._working_loop_steps = new_steps
         self._working_loop_initialized = True
         self._sequence_steps = new_steps
+        self._last_copy_undo = None
         if has_clip:
             self._refresh_state()
         else:
@@ -2045,9 +2242,25 @@ class SequencerController:
         self._refresh_display()
 
     def _undo_last_action(self) -> None:
+        copy_undo = self._last_copy_undo
+        self._last_copy_undo = None
+        if copy_undo is not None and len(copy_undo) == 4:
+            self._refresh_clip_state()
+            key, _baseline, _pages, signature = copy_undo
+            if (
+                self._clip_copy_key() == key
+                and self._clip_notes_signature(self._clip_state.notes)
+                != signature
+            ):
+                copy_undo = None
         if not safe_bool(self._backend.undo):
+            self._last_copy_undo = copy_undo
             self._report_status(UNDO_FAILED_MESSAGE)
             return
+        if copy_undo is not None:
+            key, baseline = copy_undo[0], copy_undo[1]
+            if key is not None:
+                self._pending_copy_baselines[key] = baseline
         self._held_step_index = None
         self._held_step_target = None
         self._held_step_clear_on_release = False
@@ -2208,6 +2421,7 @@ class SequencerController:
             self._begin_recording()
 
     def _begin_recording(self) -> None:
+        self._last_copy_undo = None
         self._refresh_clip_state()
         was_empty = self._clip_state.kind is ClipKind.EMPTY
         record_length = self._working_loop_steps * STEP_BEATS
@@ -2300,6 +2514,7 @@ class SequencerController:
         return True
 
     def _add_step_notes(self, selection, step_start: float) -> bool:
+        self._last_copy_undo = None
         notes = [
             ClipNote(
                 pitch=pitch,
@@ -2357,6 +2572,7 @@ class SequencerController:
                 cleared = self._remove_step_event(notes)
         self._refresh_clip_state()
         if cleared:
+            self._last_copy_undo = None
             suffix = (
                 " (inactive)"
                 if target.step_index >= self._sequence_steps
@@ -2658,6 +2874,7 @@ class SequencerController:
             self._refresh_clip_state()
             self._report_status(STEP_EDIT_FAILED_MESSAGE)
             return False
+        self._last_copy_undo = None
         self._maybe_follow_pitch_change(
             target.notes, updated_notes, root_pitch
         )

@@ -116,6 +116,7 @@ class SelectedClipState:
     kind: ClipKind
     length: float = 0.0
     notes: tuple[ClipNote, ...] = ()
+    identity: object = None
 
     @property
     def has_clip(self) -> bool:
@@ -209,6 +210,8 @@ class LiveBackend(Protocol):
     def set_selected_clip_loop_length(self, length_beats: float) -> bool: ...
 
     def selected_clip_slot(self): ...
+
+    def selected_clip_slot_is_recording(self) -> bool: ...
 
     def selected_track_armed(self) -> bool: ...
 
@@ -1094,6 +1097,15 @@ class LomLiveBackend:
                     return position
         return self.song_current_time()
 
+    def selected_clip_slot_is_recording(self) -> bool:
+        slot = self._selected_clip_slot()
+        if slot is None:
+            return False
+        try:
+            return bool(getattr(slot, "is_recording", False))
+        except Exception:
+            return False
+
     def selected_clip_state(self) -> SelectedClipState:
         slot = self._selected_clip_slot()
         if slot is None:
@@ -1104,12 +1116,24 @@ class LomLiveBackend:
         if clip is None:
             return SelectedClipState(ClipKind.NONE)
         length = _clip_length(clip)
+        identity = getattr(clip, "_live_ptr", None)
+        if identity is None:
+            identity = id(clip)
         if getattr(clip, "is_audio_clip", False):
-            return SelectedClipState(ClipKind.AUDIO, length=length)
+            return SelectedClipState(
+                ClipKind.AUDIO, length=length, identity=identity
+            )
         if _clip_is_midi(clip):
             notes = self.read_clip_notes(0.0, MAX_SEQUENCE_BEATS)
-            return SelectedClipState(ClipKind.MIDI, length=length, notes=notes)
-        return SelectedClipState(ClipKind.UNSUPPORTED, length=length)
+            return SelectedClipState(
+                ClipKind.MIDI,
+                length=length,
+                notes=notes,
+                identity=identity,
+            )
+        return SelectedClipState(
+            ClipKind.UNSUPPORTED, length=length, identity=identity
+        )
 
     def selected_clip_scale_state(self):
         clip = self._selected_clip()
