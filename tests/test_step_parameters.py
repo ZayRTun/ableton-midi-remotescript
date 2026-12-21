@@ -419,14 +419,14 @@ class GateParameterTests(unittest.TestCase):
 
         controller.handle(EncoderDelta(delta=-30))
         self.assertEqual(notes_at_step(track, 0)[0].duration, 0.0625)
-        self.assertEqual(controller.display_value, 64)
+        self.assertEqual(controller.display_value, 25)
 
         controller.handle(EncoderDelta(delta=-1))
         self.assertEqual(notes_at_step(track, 0)[0].duration, 0.0625)
-        self.assertEqual(controller.display_value, 64)
-        self.assertEqual(surface.displays, [2, 16, 16, 64, 64])
+        self.assertEqual(controller.display_value, 25)
+        self.assertEqual(surface.displays, [2, 16, 16, 25, 25])
 
-    def test_gate_encoder_reaches_1_32_and_1_64_in_all_modes(self):
+    def test_gate_encoder_reaches_75_50_and_25_percent_substeps(self):
         for mode in ("drum", "melodic_notes", "chords"):
             with self.subTest(mode=mode):
                 song, track, chords = setup_mode(mode)
@@ -449,11 +449,21 @@ class GateParameterTests(unittest.TestCase):
                 step_notes = notes_at_step(track, 2)
                 self.assertTrue(step_notes)
                 self.assertTrue(
-                    all(note.duration == 0.125 for note in step_notes)
+                    all(note.duration == 0.1875 for note in step_notes)
                 )
-                self.assertEqual(controller.display_value, 32)
-                self.assertIn("Gate 1/32", surface.status_messages[-1])
+                self.assertEqual(controller.display_value, 75)
+                self.assertIn("Gate 3/4 step", surface.status_messages[-1])
                 self.assertIn("Step 3", surface.status_messages[-1])
+
+                controller.handle(EncoderDelta(delta=-1))
+                self.assertTrue(
+                    all(
+                        note.duration == 0.125
+                        for note in notes_at_step(track, 2)
+                    )
+                )
+                self.assertEqual(controller.display_value, 50)
+                self.assertIn("Gate 1/32", surface.status_messages[-1])
 
                 controller.handle(EncoderDelta(delta=-1))
                 self.assertTrue(
@@ -462,11 +472,11 @@ class GateParameterTests(unittest.TestCase):
                         for note in notes_at_step(track, 2)
                     )
                 )
-                self.assertEqual(controller.display_value, 64)
+                self.assertEqual(controller.display_value, 25)
                 self.assertIn("Gate 1/64", surface.status_messages[-1])
 
                 controller.handle(EncoderDelta(delta=-1))
-                self.assertEqual(controller.display_value, 64)
+                self.assertEqual(controller.display_value, 25)
                 self.assertTrue(
                     all(
                         note.duration == 0.0625
@@ -475,13 +485,10 @@ class GateParameterTests(unittest.TestCase):
                 )
 
                 controller.handle(EncoderDelta(delta=1))
-                self.assertEqual(controller.display_value, 32)
-                self.assertTrue(
-                    all(
-                        note.duration == 0.125
-                        for note in notes_at_step(track, 2)
-                    )
-                )
+                self.assertEqual(controller.display_value, 50)
+                controller.handle(EncoderDelta(delta=1))
+                self.assertEqual(controller.display_value, 75)
+                self.assertEqual(notes_at_step(track, 2)[0].duration, 0.1875)
                 controller.handle(EncoderDelta(delta=1))
                 self.assertEqual(controller.display_value, 1)
                 self.assertTrue(
@@ -508,6 +515,12 @@ class GateParameterTests(unittest.TestCase):
                     "duration": 0.0625,
                     "velocity": 100,
                 },
+                {
+                    "pitch": 60,
+                    "start_time": 0.5,
+                    "duration": 0.1875,
+                    "velocity": 100,
+                },
             ],
         )
         bridge = FakeNoteBridge()
@@ -519,6 +532,9 @@ class GateParameterTests(unittest.TestCase):
 
         controller.handle(PadPress(index=0))
         controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(notes_at_step(track, 0)[0].duration, 0.1875)
+        self.assertEqual(controller.display_value, 75)
+        controller.handle(EncoderDelta(delta=1))
         self.assertEqual(notes_at_step(track, 0)[0].duration, 0.25)
         self.assertEqual(controller.display_value, 1)
         controller.handle(PadRelease(index=0))
@@ -526,12 +542,20 @@ class GateParameterTests(unittest.TestCase):
         controller.handle(PadPress(index=1))
         controller.handle(EncoderDelta(delta=-1))
         self.assertEqual(notes_at_step(track, 1)[0].duration, 0.0625)
-        self.assertEqual(controller.display_value, 64)
+        self.assertEqual(controller.display_value, 25)
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(notes_at_step(track, 1)[0].duration, 0.125)
-        self.assertEqual(controller.display_value, 32)
+        self.assertEqual(controller.display_value, 50)
         controller.handle(PadRelease(index=1))
 
+        controller.handle(PadPress(index=2))
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(notes_at_step(track, 2)[0].duration, 0.125)
+        self.assertEqual(controller.display_value, 50)
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(notes_at_step(track, 2)[0].duration, 0.1875)
+        self.assertEqual(controller.display_value, 75)
+        controller.handle(PadRelease(index=2))
 
 class PitchParameterTests(unittest.TestCase):
     def test_melodic_notes_pitch_transposes_by_scale_degrees_and_displays_result(self):
