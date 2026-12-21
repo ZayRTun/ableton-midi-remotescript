@@ -479,8 +479,19 @@ Press **BROWSE** (CC 18) to latch between **Select** and **Steps** modes. The
 BROWSE LED is bright in Steps and off in Select. Entering Steps clears any
 held-step edit state and turns Record off (restoring Live's quantization) if
 it was active. Returning to Select restores the picker colours and
-behaviour. Switching to Steps with an audio/non-MIDI clip or on an audio/empty
-track reports the corresponding status message safely.
+behaviour.
+
+Entering Steps also auto-targets the selected track's actively playing MIDI
+clip: if Live's highlighted clip slot is a different (not playing) slot, F1
+sets `Song.view.highlighted_clip_slot` to the playing slot before reading the
+Steps grid, scale, and playhead. The same one-time detection runs on the first
+step-page control event after returning from the session page while Steps is
+already active. Only actively playing MIDI clips count (queued/triggered and
+audio clips are ignored); if none is playing the current highlighted slot
+stays. After entry, manual clip selection is respected—no continuous
+forcing—until the next Steps mode or page entry. Switching to Steps with an
+audio/non-MIDI clip or on an audio/empty track reports the corresponding
+status message safely.
 
 ### 8.2 Select mode: Drum Rack
 
@@ -725,6 +736,13 @@ CC 23) at beat 3.75, reading left-to-right and row by row downward.
   Live track/scene refresh hooks (`_on_selected_track_changed`,
   `_on_selected_scene_changed`) and the `Song.view.highlighted_clip_slot`
   observer where Live provides it (see section 9 for observer caveats).
+- Entering Steps (BROWSE Select→Steps), or using the step page for the first
+  time after returning from the session page while already in Steps,
+  automatically targets the selected track's actively playing MIDI clip by
+  moving Live's highlighted clip slot to it (section 8.1). This ensures the
+  grid and playhead show the audible clip instead of a highlighted stopped
+  clip. Triggered/queued and audio clips are ignored; manual selection after
+  entry is not overridden until the next entry.
 
 ### 8.6 Encoder turn and encoder push
 
@@ -922,7 +940,10 @@ Implemented in `LomLiveBackend` (`F1Main/backend.py`):
 
 While the selected clip is playing, the Steps grid shows a yellow playhead
 colour on the current step pad (moving left-to-right, row by row downward).
-The 7-segment display does not count steps during playback; it only shows
+Entering Steps automatically retargets the selected track's playing MIDI clip
+if Live's highlighted slot is a different stopped slot (section 8.1), so the
+playhead normally appears without manually re-selecting the playing clip. The
+7-segment display does not count steps during playback; it only shows
 transient values.
 
 - **Playback evaluation** happens only while `Song.is_playing` is true. The
@@ -1216,6 +1237,7 @@ if the hardware/Live differs.
 | Undo reverses wrong/too little | One undo group per action; ensure Live focused on the Set and that the action actually opened a group. | REVERSE calls `Song.undo()`; step toggles (including clip creation) and each held-step encoder tick are grouped. Invalid no-ops do not open groups. Check `UNDO_FAILED_MESSAGE` if backend undo unavailable. |
 | Playhead highlight missing | Transport stopped, selected clip not playing, selected slot empty/audio, track None, or playhead only shown in Steps mode. | Start/fire the selected clip (SYNC only toggles global transport, not the clip). Ensure selected clip is playing and MIDI; switch to Steps (playhead never shows in Select). Clip position wraps modulo 4 beats over first bar. |
 | Clip-slot selection doesn't refresh Steps grid | `Song.view.highlighted_clip_slot` observer unavailable in this Live version. | Check Log.txt for `F1Main: could not observe Song.view.highlighted_clip_slot`; trigger a refresh via scene/track selection or wait for the playback poll. See section 9 item 5 for adding a refresh trigger if needed. |
+| Steps targets stopped clip while another clip plays | Expected when entering Steps? F1 retargets on Steps entry / first step-page event; if you manually selected the stopped clip afterward, that selection is intentionally preserved until the next entry. | Toggle BROWSE Select→Steps or switch to session page and back to step page, or stop the other clip. Queued/triggered clips are not auto-targeted; wait until they are actively playing. |
 
 | Shift page controls show right feedback but pads don't reset after page switch | Controller Editor Shift page CCs don't match section 7.7 or Shift pad LEDs not configured with channel 13 / Indexed mode. | Confirm `F1Main_Sequencer` Shift page map matches section 7.7; in MIDI Monitor Shift controls must send `0xBC` on CC 44–80, Shift display feedback is CC 81. Pads must be `LED On = For MIDI In`, `Color Mode = Indexed`, channel 13. |
 | Shift page Mixer knobs/faders don't move or jump | Mixer layer not active (`TYPE` toggles K/F layer; Session mode default = Mixer), no sends on the Set, or value scaling seeded at first CC. | Confirm `TYPE` LED dim (Mixer) and status shows `F1: ... Volume/Send`; first CC after startup/window/send change only seeds physical position; with no return tracks status says `F1: no sends available`. |

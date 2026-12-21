@@ -175,6 +175,36 @@ class F1MainShellTests(unittest.TestCase):
         self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 36, 100)])
         pad_1.receive_value(0)
 
+    def test_entering_steps_auto_targets_playing_clip_through_shell(self):
+        track = FakeTrack(
+            name="Synth",
+            devices=[FakeDevice(name="Drift")],
+            clip_slots_count=3,
+        )
+        slot0, slot1 = track.clip_slots[0], track.clip_slots[1]
+        slot0.create_clip(4.0)
+        slot1.create_clip(4.0)
+        slot1.clip.add_new_notes(
+            {"notes": [{"pitch": 62, "start_time": 0.0, "duration": 0.25, "velocity": 100}]}
+        )
+        song = FakeSong(tracks=[track])
+        song.select_track(track, 0)
+        slot1.is_playing = True
+        track.playing_slot_index = 1
+        song.start_playing()
+        self.song = song
+        self.main_c_instance = FakeCInstance(song)
+        self.bridge_c_instance = FakeCInstance(song)
+        main, _bridge = self._create_with_bridge()
+
+        browse = find_control(main, control_map.BUTTON_CCS["BROWSE"])
+        browse.receive_value(127)
+        browse.receive_value(0)
+
+        self.assertIs(song.view.highlighted_clip_slot, slot1)
+        self.assertEqual(main._controller.pad_mode.name, "STEPS")
+        self.assertEqual(main._controller.playhead_step, 1)
+
     def test_melodic_track_pad_press_sends_scale_root(self):
         self.song.select_track(self.melodic_track)
         main, bridge = self._create_with_bridge()

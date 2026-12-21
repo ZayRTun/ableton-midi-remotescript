@@ -261,6 +261,18 @@
   slot selected, press BROWSE. Expected: BROWSE LED bright; Steps grid shown
   for the active voice (empty steps off); press BROWSE again: LED off,
   Select picker returns.
+- [ ] **ST1b — Steps auto-targets playing clip**: On Track A put 3 clips in
+  one track; highlight clip 1 (stopped), start clip 2 playing, then press
+  BROWSE to enter Steps. Expected: Live's highlighted clip moves to clip 2;
+  the Steps grid shows clip 2's notes and playhead, and editing affects clip 2
+  (not clip 1). Then manually highlight clip 1 in Live while Steps is active:
+  F1 follows clip 1 and stays there on further step controls (manual override
+  wins). Switch to the session page, highlight clip 1 again, return to the
+  step page while Steps is active, and press any step-page control: F1
+  re-targets clip 2 on that first event. Pressing BROWSE as the first event
+  to leave Steps does not force a target. A clip that is only queued/triggered
+  (not actively playing) or an audio clip is not auto-targeted; with no
+  playing clip the highlighted slot stays.
 - [ ] **ST2 — First step ON creates 1-bar clip + notes (silent)**: On an
   empty MIDI clip slot, enter Steps, press step 1 (top-left pad, CC 32).
   Expected: a 1-bar (4-beat) clip is created in the slot; active voice note

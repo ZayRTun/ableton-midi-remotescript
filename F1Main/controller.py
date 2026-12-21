@@ -485,7 +485,11 @@ class SequencerController:
             self._activate_page(PAGE_SHIFT)
             self._shift_page.handle(event)
             return
-        if self._active_page == PAGE_BASIC and self._shift_page.active:
+        entering_basic_page = self._active_page == PAGE_SHIFT
+        preview_showing = (
+            self._active_page == PAGE_BASIC and self._shift_page.active
+        )
+        if preview_showing:
             # First explicit Basic-page event while the startup Shift preview
             # is still showing: stop Shift feedback rendering and refresh
             # Basic. Keep Live's session highlight visible (a physical page
@@ -494,6 +498,15 @@ class SequencerController:
             self._shift_page.deactivate()
             self._force_render_basic_feedback()
         self._activate_page(PAGE_BASIC)
+        if (
+            (entering_basic_page or preview_showing)
+            and self._pad_mode is PadMode.STEPS
+            and not (
+                isinstance(event, ButtonPress)
+                and event.name == "BROWSE"
+            )
+        ):
+            self._target_steps_playing_clip()
         if isinstance(event, PadPress):
             self._dispatch_pad_press(event.index)
         elif isinstance(event, PadRelease):
@@ -525,6 +538,17 @@ class SequencerController:
         self._render_pads(force=True)
         self._render_button_leds()
         self._display.force_refresh()
+
+    def _target_steps_playing_clip(self) -> bool:
+        if self._pad_mode is not PadMode.STEPS:
+            return False
+        changed = safe_bool(
+            self._backend.focus_selected_track_playing_clip
+        )
+        if not changed:
+            return False
+        self._refresh_state()
+        return True
 
     def _on_shift_track_context_changed(self) -> None:
         self._refresh_state()
@@ -2582,6 +2606,7 @@ class SequencerController:
                 self._stop_recording()
             self._pad_mode = PadMode.STEPS
             self._button_leds["BROWSE"] = LedState.BRIGHT
+            self._target_steps_playing_clip()
             self._refresh_clip_state()
             message = _clip_kind_status(self._clip_state.kind)
             if message is not None:
