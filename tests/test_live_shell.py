@@ -198,6 +198,51 @@ class F1MainShellTests(unittest.TestCase):
         pad_1.receive_value(127)
         self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 60, 100)])
 
+    def test_control_callback_exception_is_logged_and_does_not_escape(self):
+        main, _bridge = self._create_with_bridge()
+
+        def fail_handle(event):
+            raise RuntimeError("controller boom")
+
+        original = main._controller.handle
+        main._controller.handle = fail_handle
+        try:
+            pad_1 = find_control(main, control_map.PAD_CCS[0])
+            pad_1.receive_value(127)  # must not raise into Live
+        finally:
+            main._controller.handle = original
+
+        self.assertTrue(
+            any(
+                "F1Main: control callback failed" in line
+                for line in self.main_c_instance.logs
+            )
+        )
+        # Recovery: normal input handling still works after the failure.
+        pad_1.receive_value(0)
+        pad_1.receive_value(127)
+        pad_1.receive_value(0)
+
+    def test_poll_callback_exception_is_logged_and_does_not_escape(self):
+        main, _bridge = self._create_with_bridge()
+
+        def fail_tick():
+            raise RuntimeError("poll boom")
+
+        original = main._controller.tick
+        main._controller.tick = fail_tick
+        try:
+            main._poll_playback()  # must not raise
+        finally:
+            main._controller.tick = original
+
+        self.assertTrue(
+            any(
+                "F1Main: poll callback failed" in line
+                for line in self.main_c_instance.logs
+            )
+        )
+
     def test_missing_bridge_is_safe_and_logged(self):
         main = self.create_main(self.main_c_instance)
 

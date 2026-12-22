@@ -298,6 +298,9 @@ class SequencerController:
         self._info_message = None
         self._suppress_pending_loop_inheritance = False
         self._last_input_time = self._now()
+        self._handling_event = False
+        self._in_refresh_state = False
+        self._refresh_pending = False
         self._shift_page = ShiftPage(
             backend=self._backend,
             device_controls=self._device_controls,
@@ -536,11 +539,29 @@ class SequencerController:
             return
         self._release_held_inputs(STALE_INPUT_MESSAGE)
 
+    def _process_pending_refresh(self) -> None:
+        if self._handling_event or self._in_refresh_state:
+            return
+        while self._refresh_pending:
+            self._refresh_pending = False
+            self._refresh_state()
+
     def handle(self, event) -> None:
         if isinstance(event, Refresh):
+            if self._handling_event or self._in_refresh_state:
+                self._refresh_pending = True
+                return
             self._refresh_state()
             return
         self._last_input_time = self._now()
+        self._handling_event = True
+        try:
+            self._handle_input_event(event)
+        finally:
+            self._handling_event = False
+            self._process_pending_refresh()
+
+    def _handle_input_event(self, event) -> None:
         page = getattr(event, "page", PAGE_BASIC)
         if page == PAGE_SHIFT:
             self._activate_page(PAGE_SHIFT)
@@ -698,6 +719,18 @@ class SequencerController:
         return mode if isinstance(mode, TrackMode) else self._track_mode
 
     def _refresh_state(self) -> None:
+        if self._in_refresh_state:
+            self._refresh_pending = True
+            return
+        self._in_refresh_state = True
+        try:
+            self._refresh_state_body()
+        finally:
+            self._in_refresh_state = False
+            if not self._handling_event:
+                self._process_pending_refresh()
+
+    def _refresh_state_body(self) -> None:
         current_track = safe_call(self._backend.selected_track)
         current_slot = safe_call(self._backend.selected_clip_slot)
         current_track_identity = _live_object_identity(current_track)

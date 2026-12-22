@@ -7,6 +7,8 @@ semantic events, and routes controller feedback to the F1 output port.
 
 from __future__ import absolute_import, print_function, unicode_literals
 
+import time
+
 from _Framework import Task
 from _Framework.ButtonElement import ButtonElement
 from _Framework.ControlSurface import ControlSurface
@@ -46,6 +48,8 @@ class F1Main(ControlSurface):
             session_highlight=self._set_shift_session_highlight,
         )
         self._poll_task = None
+        self._last_callback_error_at = 0.0
+        self._last_callback_error_source = None
         self._start_playback_poll()
         self._view_listeners = []
         self._transport_listeners = []
@@ -64,22 +68,38 @@ class F1Main(ControlSurface):
             control.name = "f1_cc_%d" % cc
             control.add_value_listener(self._on_control_value, identify_sender=True)
 
-    def _on_control_value(self, value, sender=None):
-        if self._controller is None or sender is None:
-            return
-        event = translate_cc(sender.message_identifier(), value)
-        if event is None:
-            return
+    def _log_callback_error(self, source, error) -> None:
+        now = time.monotonic()
         if (
-            getattr(event, "page", PAGE_BASIC) == PAGE_BASIC
-            and self._controller.pad_mode is PadMode.STEPS
+            source == self._last_callback_error_source
+            and now - self._last_callback_error_at < 2.0
         ):
-            if isinstance(event, PadPress):
-                event = PadPress(index=flip_pad_rows(event.index))
-            elif isinstance(event, PadRelease):
-                event = PadRelease(index=flip_pad_rows(event.index))
-        self._ensure_bridge()
-        self._controller.handle(event)
+            return
+        self._last_callback_error_source = source
+        self._last_callback_error_at = now
+        self.log_message(
+            "F1Main: %s callback failed: %r" % (source, error)
+        )
+
+    def _on_control_value(self, value, sender=None):
+        try:
+            if self._controller is None or sender is None:
+                return
+            event = translate_cc(sender.message_identifier(), value)
+            if event is None:
+                return
+            if (
+                getattr(event, "page", PAGE_BASIC) == PAGE_BASIC
+                and self._controller.pad_mode is PadMode.STEPS
+            ):
+                if isinstance(event, PadPress):
+                    event = PadPress(index=flip_pad_rows(event.index))
+                elif isinstance(event, PadRelease):
+                    event = PadRelease(index=flip_pad_rows(event.index))
+            self._ensure_bridge()
+            self._controller.handle(event)
+        except Exception as error:
+            self._log_callback_error("control", error)
 
     def _set_shift_session_highlight(
         self,
@@ -142,32 +162,41 @@ class F1Main(ControlSurface):
             self._controller.set_bridge(bridge)
 
     def _on_track_list_changed(self, *args):
-        super_method = getattr(
-            super(F1Main, self), "_on_track_list_changed", None
-        )
-        if callable(super_method):
-            try:
-                super_method()
-            except Exception:
-                pass
-        self._refresh_from_live()
+        try:
+            super_method = getattr(
+                super(F1Main, self), "_on_track_list_changed", None
+            )
+            if callable(super_method):
+                try:
+                    super_method()
+                except Exception:
+                    pass
+            self._refresh_from_live()
+        except Exception as error:
+            self._log_callback_error("track_list", error)
 
     def _on_scene_list_changed(self, *args):
-        super_method = getattr(
-            super(F1Main, self), "_on_scene_list_changed", None
-        )
-        if callable(super_method):
-            try:
-                super_method()
-            except Exception:
-                pass
-        self._refresh_from_live()
+        try:
+            super_method = getattr(
+                super(F1Main, self), "_on_scene_list_changed", None
+            )
+            if callable(super_method):
+                try:
+                    super_method()
+                except Exception:
+                    pass
+            self._refresh_from_live()
+        except Exception as error:
+            self._log_callback_error("scene_list", error)
 
     def _on_selected_track_changed(self):
-        super(F1Main, self)._on_selected_track_changed()
-        self._backend.prefer_selected_track()
-        self._refresh_from_live()
-        self._log_context("selected_track")
+        try:
+            super(F1Main, self)._on_selected_track_changed()
+            self._backend.prefer_selected_track()
+            self._refresh_from_live()
+            self._log_context("selected_track")
+        except Exception as error:
+            self._log_callback_error("selected_track", error)
 
     def _log_context(self, source):
         if self._controller is None:
@@ -184,8 +213,11 @@ class F1Main(ControlSurface):
         )
 
     def _on_selected_scene_changed(self):
-        super(F1Main, self)._on_selected_scene_changed()
-        self._refresh_from_live()
+        try:
+            super(F1Main, self)._on_selected_scene_changed()
+            self._refresh_from_live()
+        except Exception as error:
+            self._log_callback_error("selected_scene", error)
 
     def _observe_view(self):
         view = getattr(self.song(), "view", None)
@@ -208,9 +240,12 @@ class F1Main(ControlSurface):
             )
 
     def _on_highlighted_clip_slot_changed(self, *args):
-        self._backend.prefer_highlighted_clip_slot()
-        self._refresh_from_live()
-        self._log_context("highlighted_clip_slot")
+        try:
+            self._backend.prefer_highlighted_clip_slot()
+            self._refresh_from_live()
+            self._log_context("highlighted_clip_slot")
+        except Exception as error:
+            self._log_callback_error("highlighted_clip_slot", error)
 
     def _remove_view_listeners(self):
         for remove_listener, callback in self._view_listeners:
@@ -229,9 +264,12 @@ class F1Main(ControlSurface):
         )
 
     def _poll_playback(self):
-        if self._controller is None:
-            return
-        self._controller.tick()
+        try:
+            if self._controller is None:
+                return
+            self._controller.tick()
+        except Exception as error:
+            self._log_callback_error("poll", error)
 
     def _stop_playback_poll(self):
         task = self._poll_task
@@ -244,10 +282,13 @@ class F1Main(ControlSurface):
             pass
 
     def _refresh_from_live(self):
-        if self._controller is None:
-            return
-        self._ensure_bridge()
-        self._controller.handle(Refresh())
+        try:
+            if self._controller is None:
+                return
+            self._ensure_bridge()
+            self._controller.handle(Refresh())
+        except Exception as error:
+            self._log_callback_error("refresh", error)
 
     def _observe_transport(self):
         song = self.song()
@@ -265,8 +306,11 @@ class F1Main(ControlSurface):
             self.log_message("F1Main: could not observe Song.is_playing")
 
     def _on_song_is_playing_changed(self, *args):
-        if self._controller is not None:
-            self._controller.refresh_transport_led()
+        try:
+            if self._controller is not None:
+                self._controller.refresh_transport_led()
+        except Exception as error:
+            self._log_callback_error("transport", error)
 
     def _remove_transport_listeners(self):
         for remove_listener, callback in self._transport_listeners:
@@ -294,8 +338,11 @@ class F1Main(ControlSurface):
             )
 
     def _on_current_song_time_changed(self, *args):
-        if self._controller is not None:
-            self._controller.tick()
+        try:
+            if self._controller is not None:
+                self._controller.tick()
+        except Exception as error:
+            self._log_callback_error("song_time", error)
 
     def _remove_song_time_listeners(self):
         for remove_listener, callback in self._song_time_listeners:
