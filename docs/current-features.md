@@ -286,8 +286,8 @@ Held-step encoder and presets:
 
 ### Ratchet
 
-- **Ratchet**: repeat count `1-4`; default 1 (normal), encoder `±1`, presets
-  1/2/3/4. Display shows count; status `F1: Ratchet off` for 1 or
+- **Ratchet**: repeat count `1-8`; default 1 (normal), encoder `±1`, presets
+  1/2/4/8. Display shows count; status `F1: Ratchet off` for 1 or
   `F1: Ratchet Nx`.
   - Repeats every pitch in the held event N times at evenly spaced starts
     inside the 1/16 step:
@@ -297,13 +297,15 @@ Held-step encoder and presets:
   - Each hit duration is `gate_duration / N`, capped at one ratchet interval
     (`STEP_BEATS / N`), so hits never overlap. Reading Gate back multiplies
     the first hit duration by N; ratchet therefore caps effective Gate at
-    1 step (Slide/2-step gates read back as 1 step while ratcheted).
+    1 step (Slide/2-step gates read back as 1 step while ratcheted). Nudge is
+    capped by count as needed to keep every hit inside the step ownership
+    window (99% for 1-2 hits, 98% for 3-5, 97% for 6-7, 96% for 8).
   - N=1 keeps ordinary Gate/Nudge behaviour unchanged.
   - Scope: Melodic Notes repeats all notes; Chords repeats all chord voices
     together per hit; Drum repeats only the active drum hit. Velocity, Pitch
     and Nudge edits apply to all copies.
   - Readback infers ratchet only when every pitch in the step has the same
-    repeat count (2-4) at matching evenly spaced starts inside the step;
+    repeat count (2-8) at matching evenly spaced starts inside the step;
     otherwise existing/manual notes read as Ratchet 1.
   - Changing ratchet count replaces the held event notes in one undo group on
     release; failure rolls back and keeps original notes. Page copy, signature
@@ -420,7 +422,8 @@ Held-step encoder and presets:
 - Codes: root 1-12; global scale index 1-N; chord formula 1-8 or 1-15;
   inversion 0-2; SIZE parameter code 1-5; loop length 16/32/48/64; record
   quantization codes; Velocity 0-127; Gate 25/50/75 or 1-16 or Slide 127;
-  Pitch degree 1-N; Ratchet 1-4; Nudge 0-99; page 1-4; device parameter bank
+  Pitch degree 1-N; Ratchet 1-8; Nudge 0-99 (ratchet-count capped); page
+  1-4; device parameter bank
   1-N; continuous device parameter value 0-127; quantized device parameter
   option number 1-N.
 - Informational status uses `F1: ...`; errors use `F1Main: ...`.
@@ -751,7 +754,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (621 tests).
+  (622 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.
