@@ -9,10 +9,12 @@ timestamps.
 from __future__ import absolute_import
 
 import os
+import select
 import subprocess
 
 DEFAULT_DESTINATION = "from_python"
 HELPER_FILENAME = "f1bridge-midi-helper"
+HELPER_STARTUP_TIMEOUT_SECONDS = 5.0
 
 
 class HelperMidiOutput:
@@ -28,6 +30,19 @@ class HelperMidiOutput:
             stderr=subprocess.PIPE,
             bufsize=0,
         )
+        try:
+            ready, _, _ = select.select(
+                [self._process.stdout], [], [], HELPER_STARTUP_TIMEOUT_SECONDS
+            )
+        except Exception:
+            ready = []
+        if not ready:
+            try:
+                self._process.kill()
+                self._process.wait()
+            except Exception:
+                pass
+            raise RuntimeError("helper startup timed out")
         line = self._process.stdout.readline()
         text = line.decode("utf-8", "replace").strip() if line else ""
         if not text.startswith("READY "):

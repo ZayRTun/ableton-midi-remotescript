@@ -120,7 +120,17 @@ class F1Main(ControlSurface):
 
     def _find_bridge(self):
         for control_surface in self._control_surfaces():
-            if getattr(control_surface, "is_f1_note_bridge", False):
+            if not getattr(
+                control_surface, "is_f1_note_bridge", False
+            ):
+                continue
+            available = getattr(control_surface, "is_available", True)
+            if callable(available):
+                try:
+                    available = available()
+                except Exception:
+                    available = True
+            if available:
                 return control_surface
         return None
 

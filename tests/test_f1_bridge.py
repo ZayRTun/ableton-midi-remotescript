@@ -142,6 +142,44 @@ class F1BridgeShellTests(unittest.TestCase):
             ],
         )
 
+    def test_helper_send_failure_restarts_helper_once_and_retries(self):
+        class FlakyHelperMidiOutput:
+            instances = []
+
+            def __init__(self, helper_path, destination_substring):
+                self.helper_path = helper_path
+                self.destination_substring = destination_substring
+                self.destination_name = "IAC Driver " + destination_substring
+                self.messages = []
+                self.fail_next = len(FlakyHelperMidiOutput.instances) == 0
+                FlakyHelperMidiOutput.instances.append(self)
+
+            def send_message(self, message):
+                if self.fail_next:
+                    self.fail_next = False
+                    raise RuntimeError("helper died")
+                self.messages.append(tuple(message))
+
+            def close(self):
+                pass
+
+        self.bridge_module.HelperMidiOutput = FlakyHelperMidiOutput
+        bridge = self.create_instance(self.c_instance)
+        self.assertTrue(bridge.is_available)
+
+        bridge.send_note_on(60, velocity=100, channel=0)
+
+        self.assertEqual(len(FlakyHelperMidiOutput.instances), 2)
+        self.assertEqual(
+            FlakyHelperMidiOutput.instances[1].messages,
+            [(0x90, 60, 100)],
+        )
+        self.assertEqual(self.c_instance.sent_midi, [])
+        self.assertIn("F1Bridge: helper restarted", self.c_instance.logs)
+
+        bridge.disconnect()
+        self.assertFalse(bridge.is_available)
+
     def test_coremidi_init_failure_logs_and_falls_back(self):
         class FailingHelperMidiOutput:
             def __init__(self, helper_path, destination_substring):

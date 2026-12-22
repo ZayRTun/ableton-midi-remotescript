@@ -426,7 +426,13 @@ class SequencerController:
 
     @property
     def bridge_available(self) -> bool:
-        return self._bridge is not None
+        bridge = self._bridge
+        if bridge is None:
+            return False
+        available = getattr(bridge, "is_available", True)
+        if callable(available):
+            available = safe_call(available, default=True)
+        return bool(available)
 
     @property
     def display_value(self):
@@ -497,7 +503,7 @@ class SequencerController:
         self._type_hold_triggered = False
         if getattr(self, "_shift_page", None) is not None:
             self._shift_page.clear_pressed_state()
-        if self._bridge is not None:
+        if self.bridge_available:
             for notes in held.values():
                 for note in notes:
                     self._bridge.send_note_off(note, channel=0)
@@ -2255,7 +2261,7 @@ class SequencerController:
                 "F1: %s — %s"
                 % (self._selection_label(selection), self._scale_summary())
             )
-        if self._bridge is None:
+        if not self.bridge_available:
             self._report_missing_bridge(log=False)
             return
         for note in selection.notes:
@@ -2290,7 +2296,7 @@ class SequencerController:
                 self._commit_held_step_update(original, draft, clip_key)
             self._render_pads()
         notes = self._held_pads.pop(index, None)
-        if notes is None or self._bridge is None:
+        if notes is None or not self.bridge_available:
             return
         for note in notes:
             self._bridge.send_note_off(note, channel=0)
@@ -2760,7 +2766,7 @@ class SequencerController:
         if was_empty and self._clip_state.kind is ClipKind.MIDI:
             self._apply_working_scale_to_selected_clip()
         self._render_button_leds()
-        if self._bridge is None:
+        if not self.bridge_available:
             self._report_missing_bridge(log=True)
 
     def _stop_recording(self) -> None:
@@ -2908,7 +2914,7 @@ class SequencerController:
     def _audition_selection(self, selection) -> None:
         if not selection.notes:
             return
-        if self._bridge is None:
+        if not self.bridge_available:
             self._report_missing_bridge(log=False)
             return
         for note in selection.notes:

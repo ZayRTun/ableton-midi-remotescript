@@ -233,6 +233,18 @@ class F1MainShiftShellTests(unittest.TestCase):
         self.assertNotAlmostEqual(expected, 0.75)
         self.assertIn((0xBC, 81, round(expected * 127)), self.main_c_instance.sent_midi)
 
+    def test_reloaded_bridge_is_rediscovered_after_disconnect(self):
+        main, bridge1 = self._create_with_bridge()
+        self.assertIs(main._controller._bridge, bridge1)
+        bridge1.disconnect()
+        self.assertFalse(main._controller.bridge_available)
+
+        bridge2 = self.create_bridge(self.bridge_c_instance)
+        main._ensure_bridge()
+
+        self.assertIs(main._controller._bridge, bridge2)
+        self.assertTrue(main._controller.bridge_available)
+
     def test_disconnect_hides_shift_session_highlight(self):
         main, _bridge = self._create_with_bridge()
         find_control(main, control_map.SHIFT_ENCODER_PUSH_CC).receive_value(0)

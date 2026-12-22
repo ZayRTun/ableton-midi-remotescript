@@ -52,6 +52,22 @@ def _press_each_pad(controller, bridge, surface):
     return notes, degrees
 
 
+class BridgeAvailabilityTests(unittest.TestCase):
+    def test_unavailable_bridge_is_treated_as_missing_and_silent(self):
+        song, track = melodic_song()
+
+        class DisconnectedBridge(FakeNoteBridge):
+            is_available = False
+
+        bridge = DisconnectedBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
+        self.assertFalse(controller.bridge_available)
+        self.assertEqual(bridge.events, [])
+
 class InputWatchdogAndPanicTests(unittest.TestCase):
     def test_stale_held_pad_is_released_by_watchdog(self):
         song, track = melodic_song()
