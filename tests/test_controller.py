@@ -1075,7 +1075,7 @@ class BrowseModeTests(unittest.TestCase):
         self.assertEqual(surface.button_leds["BROWSE"], LedState.OFF)
         self.assertEqual(bridge.events, [])
 
-    def test_encoder_turn_cycles_all_midi_notes_with_note_number_display(self):
+    def test_encoder_turn_cycles_all_notes_with_note_display_within_page(self):
         drum_rack = make_drum_rack((36, 38, 51))
         track = FakeTrack(name="Drums", devices=[drum_rack])
         song = FakeSong(tracks=[track])
@@ -1089,7 +1089,8 @@ class BrowseModeTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.pad_index, 0)
         self.assertEqual(controller.active_selection.display_code, 36)
 
-        # Every MIDI note 0-127 is visited, including empty pads.
+        # Every note within the current 16-note page is visited, including
+        # empty pads.
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.drum_note, 37)
         self.assertEqual(controller.active_selection.notes, ())
@@ -1113,26 +1114,23 @@ class BrowseModeTests(unittest.TestCase):
         self.assertEqual(controller.display_value, 51)
         self.assertEqual(controller.pad_colour(15), PadColour.BRIGHT_GREEN)
 
-        # Clockwise wraps 127 -> 0; counter-clockwise wraps 0 -> 127.
+        # Wrap inside the page: pad 16 (51) -> pad 1 (36); counter-clockwise
+        # wraps 36 -> 51 instead of leaving the page.
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(controller.active_selection.drum_note, 52)
-        self.assertEqual(controller.display_value, 52)
-        controller.handle(EncoderDelta(delta=75))
-        self.assertEqual(controller.active_selection.drum_note, 127)
-        self.assertEqual(controller.display_value, 127)
-        controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(controller.active_selection.drum_note, 0)
-        self.assertEqual(controller.display_value, 0)
+        self.assertEqual(controller.active_selection.drum_note, 36)
+        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.display_value, 36)
         controller.handle(EncoderDelta(delta=-1))
-        self.assertEqual(controller.active_selection.drum_note, 127)
-        self.assertEqual(controller.display_value, 127)
+        self.assertEqual(controller.active_selection.drum_note, 51)
+        self.assertEqual(controller.active_selection.pad_index, 15)
+        self.assertEqual(controller.display_value, 51)
         self.assertEqual(
-            surface.displays, [37, 38, 51, 52, 127, 0, 127]
+            surface.displays, [37, 38, 51, 36, 51]
         )
         self.assertEqual(bridge.events, [])
 
-    def test_encoder_turn_scrolls_drum_window_across_full_midi_range(self):
-        drum_rack = make_drum_rack((36, 60, 120))
+    def test_drum_select_encoder_wrap_keeps_populated_pads_visible(self):
+        drum_rack = make_drum_rack((36, 54))
         track = FakeTrack(name="Drums", devices=[drum_rack])
         song = FakeSong(tracks=[track])
         song.select_track(track)
@@ -1140,30 +1138,20 @@ class BrowseModeTests(unittest.TestCase):
 
         self.assertEqual(controller.active_selection.drum_note, 36)
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(15), PadColour.OFF)
 
-        controller.handle(EncoderDelta(delta=24))
-        self.assertEqual(controller.active_selection.drum_note, 60)
-        self.assertEqual(controller.active_selection.pad_index, 8)
-        self.assertEqual(controller.display_value, 60)
-        self.assertEqual(controller.pad_colour(8), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.active_selection.drum_note, 51)
+        self.assertEqual(controller.active_selection.pad_index, 15)
+        self.assertEqual(controller.display_value, 51)
+        # Still on page 36-51: populated note 36 remains visible/selectable.
+        self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE)
 
-        controller.handle(EncoderDelta(delta=60))
-        self.assertEqual(controller.active_selection.drum_note, 120)
-        self.assertEqual(controller.active_selection.pad_index, 4)
-        self.assertEqual(controller.display_value, 120)
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
+        controller.handle(PadPress(index=0))
+        self.assertEqual(controller.active_selection.drum_note, 36)
+        self.assertEqual(controller.active_selection.notes, (36,))
+        controller.handle(PadRelease(index=0))
 
-        controller.handle(EncoderDelta(delta=-60))
-        self.assertEqual(controller.active_selection.drum_note, 60)
-        self.assertEqual(controller.active_selection.pad_index, 8)
-        self.assertEqual(controller.display_value, 60)
-        self.assertEqual(controller.pad_colour(8), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(0), PadColour.OFF)
-
-    def test_encoder_turn_reaches_empty_notes_below_c1(self):
+    def test_drum_page_jump_reaches_notes_below_c1_and_above_127_wrap(self):
         drum_rack = make_drum_rack((10, 100))
         track = FakeTrack(name="Drums", devices=[drum_rack])
         song = FakeSong(tracks=[track])
@@ -1173,7 +1161,13 @@ class BrowseModeTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.drum_note, 36)
         self.assertEqual(controller.active_selection.notes, ())
 
-        controller.handle(EncoderDelta(delta=-26))
+        # Two pages back from C1: page 4-19; move within it to note 10.
+        controller.handle(ButtonPress(name="S3"))
+        controller.handle(EncoderDelta(delta=-2))
+        controller.handle(ButtonRelease(name="S3"))
+        self.assertEqual(controller.active_selection.drum_note, 4)
+        self.assertEqual(controller.display_value, 4)
+        controller.handle(EncoderDelta(delta=6))
         self.assertEqual(controller.active_selection.drum_note, 10)
         self.assertEqual(controller.active_selection.notes, (10,))
         self.assertEqual(controller.active_selection.pad_index, 6)

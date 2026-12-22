@@ -541,12 +541,12 @@ When the selected track contains a Drum Rack, Select mode is a Drum picker:
   `F1Bridge` (Note On velocity 100 on press, Note Off on release; channel 0).
   Pressing an empty rack pad does not select or audition and reports
   `EMPTY_DRUM_PAD_MESSAGE`.
-- Encoder turn visits **every MIDI note 0–127 in steps of one**, including
-  empty pads; clockwise wraps `127 → 0`, counter-clockwise `0 → 127`. The
-  16-note page changes when the active note crosses its page boundary. The
-  display shows the selected **MIDI note number `0`–`127`** (100–127 render
-  as `00`–`27` + dot). Empty-pad selection produces no notes/audition;
-  pressing/auditioning it reports `EMPTY_DRUM_PAD_MESSAGE`.
+- Plain encoder turn moves **one MIDI note at a time within the current
+  16-note page**, including empty pads, wrapping inside that page
+  (`pad 16 → pad 1` and `pad 1 → pad 16`). Display shows the selected
+  **MIDI note number `0`–`127`** (100–127 render as `00`–`27` + dot).
+  Empty-pad selection produces no notes/audition; pressing/auditioning it
+  reports `EMPTY_DRUM_PAD_MESSAGE`.
 - **Page jump**: hold `S3` or `S4` and turn the encoder to jump 16 notes (one
   page) per encoder step; clockwise advances, counter-clockwise goes back.
   The local pad position is preserved and page jumps wrap through all cyclic
@@ -788,10 +788,10 @@ behaviour:
 
 | Context | Encoder turn | Display |
 |---|---|---|
-| Select mode, Drum | Cycles the active drum note previous/next one MIDI note at a time across 0–127, including empty pads; clockwise wraps `127 → 0`, counter-clockwise `0 → 127`; the 16-note page changes on page boundaries. | MIDI note number `0`–`127` (100–127 as `00`–`27` + dot). |
+| Select mode, Drum | Cycles the active drum note previous/next one MIDI note at a time within the current 16-note page, including empty pads; wraps inside the page (`pad 16 → pad 1`, `pad 1 → pad 16`). | MIDI note number `0`–`127` (100–127 as `00`–`27` + dot). |
 | Select mode, Drum + `S3` or `S4` held | Jumps 16 notes (one cyclic page) per encoder step; clockwise advances, counter-clockwise goes back; local pad position preserved. | New selected MIDI note number `0`–`127`. |
 | Select mode, Melodic (Notes and Chords) | Moves the active note/chord root by whole scale degrees across the full in-scale MIDI range, clamping at the range ends; the 16-degree window scrolls to keep it visible. | Scale degree of the note / chord root `1`–`N`. |
-| Steps mode, no step held | Same full-range scroll as Select for Drum (all MIDI notes 0–127) / Melodic Notes / Chords. | Drum MIDI note number `0`–`127` or melodic/chord degree `1`–`N`. |
+| Steps mode, no step held | Full-range single-note scroll for Drum (all MIDI notes 0–127, including empty, wrap `127 ↔ 0`) / Melodic Notes / Chords. | Drum MIDI note number `0`–`127` or melodic/chord degree `1`–`N`. |
 | Steps mode, step held | Edits armed parameter of that held step (Velocity/Gate/Pitch/Nudge). | Armed parameter's current value. |
 | Audio/empty track | Safe no-op with status message. | Unchanged. |
 

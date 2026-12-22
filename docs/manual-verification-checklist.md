@@ -131,22 +131,23 @@
   selected clip (via Steps or directly in Live). Return to Select. Expected:
   that voice's pad (when not active) shows the dim green presence hint;
   active voice remains bright green; empty pads stay off.
-- [ ] **D5 — Select Drum encoder full MIDI range**: Put populated pads at
-  notes well outside the visible 16-note window (e.g. 10 and 120). Turn the
-  encoder in Drum Select. Expected: it visits **every MIDI note 0–127 one at
-  a time**, including empty pads; clockwise wraps `127 → 0` and
-  counter-clockwise wraps `0 → 127`; active selection/window and pad colours
-  update; display shows the selected MIDI note number `0`–`127` (100–127 as
-  `00`–`27` + dot), not a local `1`–`16` pad number. Default selection stays
-  C1/36.
+- [ ] **D5 — Select Drum encoder within page**: In Drum Select turn the
+  encoder. Expected: it moves one MIDI note at a time through the current
+  16-note page, including empty pads; wraps inside the page (`pad 16 → pad 1`
+  and `pad 1 → pad 16`), so populated pads on the page stay visible/selectable.
+  Display shows the MIDI note number `0`–`127` (100–127 as `00`–`27` + dot).
+  Counter-clockwise from C1/36 wraps to pad 16/51 on the same page (not an
+  all-empty previous page). Default selection stays C1/36.
 - [ ] **D5b — Drum page jump (Select only)**: In Drum Select, hold `S3` or
   `S4` and turn the encoder clockwise/counter-clockwise. Expected: each step
   jumps one 16-note page (36↔52↔68↔84↔100↔116↔4↔20↔36 order; page 116 wraps
   pads 13–16 to notes 0–3), keeping the same local pad position (e.g. pad 3
   note 38 → note 54 pad 3). Display shows the new MIDI note number; pages
-  wrap. Releasing the held button does not show `OCTAVE_UNAVAILABLE`; tapping
+  wrap; plain encoder again works only within the new page boundary.
+  Releasing the held button does not show `OCTAVE_UNAVAILABLE`; tapping
   `S3`/`S4` alone on release does. Enter Steps: holding `S3`/`S4` + encoder
-  must keep normal Steps behavior (no 16-note page jump).
+  keeps normal Steps behavior and single-note Drum encoder spans 0–127 with
+  wrap `127 ↔ 0` (no 16-note page jump).
 - [ ] **D6 — Encoder push audition**: Press the encoder push on Track A.
   Expected: active drum voice sounds once as a short fixed audition
   (~0.25 s; Log.txt `F1Bridge note on` then `note off`); selection does not

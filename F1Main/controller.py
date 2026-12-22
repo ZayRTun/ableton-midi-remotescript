@@ -2010,7 +2010,7 @@ class SequencerController:
                 self._drum_page_modifiers_pressed
             )
             if delta:
-                self._cycle_drum_pad(int(delta) * PAD_COUNT)
+                self._jump_drum_page(int(delta))
             return
         self._on_encoder_turn(delta)
 
@@ -3484,19 +3484,58 @@ class SequencerController:
             return
         if delta == 0:
             return
+        selection = self._active_selection
         current = (
-            self._active_selection.drum_note
-            if self._active_selection is not None
-            else None
+            selection.drum_note if selection is not None else None
         )
         if current is None:
             current = DEFAULT_DRUM_NOTE
-        note = (int(current) + delta) % 128
-        selection = self._drum_selection_for_note(note)
-        self._active_selection = selection
+        if self._pad_mode is PadMode.SELECT and selection is not None:
+            local_index = (
+                (int(selection.pad_index) + delta) % PAD_COUNT
+            )
+            note = (
+                int(self._drum_window_start) + local_index
+            ) % 128
+        else:
+            note = (int(current) + delta) % 128
+        next_selection = self._drum_selection_for_note(note)
+        self._active_selection = next_selection
         self._refresh_context()
         self._render_pads()
-        self._show_display(selection.display_code)
+        self._show_display(next_selection.display_code)
+
+    def _jump_drum_page(self, delta: int) -> None:
+        try:
+            delta = int(delta)
+        except (TypeError, ValueError):
+            return
+        if delta == 0:
+            return
+        selection = self._active_selection
+        current = (
+            selection.drum_note if selection is not None else None
+        )
+        if current is None:
+            current = DEFAULT_DRUM_NOTE
+        local_index = (
+            int(selection.pad_index)
+            if selection is not None
+            and 0 <= int(selection.pad_index) < PAD_COUNT
+            else 0
+        )
+        offset = (int(current) - DEFAULT_DRUM_NOTE) % 128
+        page_index = offset // PAD_COUNT
+        new_page = (page_index + delta) % (128 // PAD_COUNT)
+        new_start = (
+            DEFAULT_DRUM_NOTE + new_page * PAD_COUNT
+        ) % 128
+        note = (new_start + local_index) % 128
+        next_selection = self._drum_selection_for_note(note)
+        self._active_selection = next_selection
+        self._refresh_context()
+        self._render_pads()
+        self._show_display(next_selection.display_code)
 
     def _refresh_context(self) -> None:
         self._device_controls.refresh_context(

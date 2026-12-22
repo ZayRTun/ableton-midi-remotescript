@@ -151,11 +151,11 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
     `36-51, 52-67, 68-83, 84-99, 100-115, 116-127 + 0-3, 4-19, 20-35`.
     Default page starts at 36 (C1-D#2) with pad 1 = C1/note 36.
   - Default selection is C1 / MIDI note 36, even when empty.
-  - Plain encoder visits **every MIDI note 0-127 in steps of one**, including
-    empty pads; clockwise wraps `127 -> 0`, counter-clockwise `0 -> 127`.
-    The 16-note page changes when the active note crosses a page boundary.
-    The display shows the selected **MIDI note number 0-127** (100-127 render
-    as `00-27` + dot using the standard display convention).
+  - Plain encoder moves one MIDI note at a time **within the current 16-note
+    page**, including empty pads; it wraps inside that page (pad 16 -> pad 1
+    and pad 1 -> pad 16) rather than leaving the page. The display shows the
+    selected **MIDI note number 0-127** (100-127 render as `00-27` + dot using
+    the standard display convention).
   - Empty pads are selectable by the encoder: selection has no notes, pad
     color stays off, pressing/auditioning reports
     `F1Main: drum pad is empty`. Existing populated pad presses select and
@@ -168,8 +168,9 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
     pages. Tap `S3`/`S4` alone still reports
     `F1Main: octave requires Melodic Select mode` on release. Page jump applies
     only to Drum **Select**, not Steps.
-  - Steps mode no-step encoder uses the same full-range single-note Drum
-    cycling and MIDI-note display (no 16-note page modifier).
+  - Steps mode no-step encoder keeps the full-range single-note Drum cycling
+    across MIDI 0-127 with `127 -> 0` / `0 -> 127` wrap and MIDI-note display
+    (no 16-note page modifier).
 - Melodic Select:
   - `S1`: chord formula cycle (1-8 scale-bound, 1-15 Chromatic), with LED.
   - `S2`: shared chord inversion cycle 0-1-2.
