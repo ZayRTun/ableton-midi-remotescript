@@ -554,7 +554,7 @@ class StepsModeTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=2))
 
         self.assertEqual(controller.active_selection.notes, (38,))
-        self.assertEqual(controller.display_value, 38)
+        self.assertEqual(controller.display_value, 3)
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_GREEN)
         self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
     def test_steps_mode_refreshes_when_selected_clip_slot_changes(self):
@@ -623,11 +623,11 @@ class PadAuditionTests(unittest.TestCase):
 
         self.assertEqual(controller.track_mode, TrackMode.DRUM)
         self.assertEqual(controller.active_selection.notes, (36,))
-        self.assertEqual(controller.active_selection.display_code, 36)
+        self.assertEqual(controller.active_selection.display_code, 1)
 
         controller.handle(PadPress(index=0))
         self.assertEqual(bridge.events, [("on", 36, 100, 0)])
-        self.assertEqual(controller.display_value, 36)
+        self.assertEqual(controller.display_value, 1)
 
         controller.handle(PadRelease(index=0))
         self.assertEqual(
@@ -661,7 +661,7 @@ class PadAuditionTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.drum_note, 36)
         self.assertEqual(controller.active_selection.notes, ())
         self.assertEqual(controller.active_selection.pad_index, 0)
-        self.assertEqual(controller.active_selection.display_code, 36)
+        self.assertEqual(controller.active_selection.display_code, 1)
         self.assertIsNone(controller.display_value)
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
         self.assertEqual(controller.pad_colour(4), PadColour.DIM_BLUE)
@@ -699,11 +699,11 @@ class PadAuditionTests(unittest.TestCase):
 
         self.assertEqual(controller.active_selection.notes, (38,))
         self.assertEqual(controller.active_selection.pad_index, 2)
-        self.assertEqual(controller.active_selection.display_code, 38)
+        self.assertEqual(controller.active_selection.display_code, 3)
         self.assertEqual(controller.pad_colour(2), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE)
-        self.assertEqual(controller.display_value, 38)
-        self.assertEqual(surface.displays[-1], 38)
+        self.assertEqual(controller.display_value, 3)
+        self.assertEqual(surface.displays[-1], 3)
         self.assertEqual(bridge.events, [("on", 38, 100, 0)])
 
         controller.handle(PadRelease(index=2))
@@ -724,7 +724,7 @@ class PadAuditionTests(unittest.TestCase):
 
         self.assertEqual(controller.active_selection.notes, (51,))
         self.assertEqual(controller.active_selection.pad_index, 15)
-        self.assertEqual(controller.active_selection.display_code, 51)
+        self.assertEqual(controller.active_selection.display_code, 16)
         self.assertEqual(controller.pad_colour(15), PadColour.BRIGHT_GREEN)
         self.assertEqual(bridge.events, [("on", 51, 100, 0)])
         controller.handle(PadRelease(index=15))
@@ -892,7 +892,7 @@ class PadAuditionTests(unittest.TestCase):
         controller.handle(PadRelease(index=0))
         self.assertFalse(controller.bridge_available)
         self.assertEqual(controller.active_selection.notes, (36,))
-        self.assertEqual(controller.display_value, 36)
+        self.assertEqual(controller.display_value, 1)
 
     def test_missing_bridge_still_selects_and_cycles_drum_voice(self):
         drum_rack = make_drum_rack((36, 40))
@@ -907,19 +907,19 @@ class PadAuditionTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.pad_index, 4)
         self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE)
-        self.assertEqual(controller.display_value, 40)
+        self.assertEqual(controller.display_value, 5)
         controller.handle(PadRelease(index=4))
 
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.notes, ())
         self.assertEqual(controller.active_selection.drum_note, 41)
-        self.assertEqual(controller.display_value, 41)
+        self.assertEqual(controller.display_value, 6)
 
         controller.handle(EncoderDelta(delta=-5))
         self.assertEqual(controller.active_selection.notes, (36,))
         self.assertEqual(controller.active_selection.pad_index, 0)
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.display_value, 36)
+        self.assertEqual(controller.display_value, 1)
         self.assertFalse(controller.bridge_available)
         self.assertEqual(controller.status_message, MISSING_BRIDGE_MESSAGE)
         self.assertIn(MISSING_BRIDGE_MESSAGE, surface.status_messages)
@@ -1087,7 +1087,7 @@ class BrowseModeTests(unittest.TestCase):
         )
         self.assertEqual(controller.active_selection.notes, (36,))
         self.assertEqual(controller.active_selection.pad_index, 0)
-        self.assertEqual(controller.active_selection.display_code, 36)
+        self.assertEqual(controller.active_selection.display_code, 1)
 
         # Every note within the current 16-note page is visited, including
         # empty pads.
@@ -1095,7 +1095,7 @@ class BrowseModeTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.drum_note, 37)
         self.assertEqual(controller.active_selection.notes, ())
         self.assertEqual(controller.active_selection.pad_index, 1)
-        self.assertEqual(controller.display_value, 37)
+        self.assertEqual(controller.display_value, 2)
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE)
 
@@ -1103,7 +1103,7 @@ class BrowseModeTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.drum_note, 38)
         self.assertEqual(controller.active_selection.notes, (38,))
         self.assertEqual(controller.active_selection.pad_index, 2)
-        self.assertEqual(controller.display_value, 38)
+        self.assertEqual(controller.display_value, 3)
         self.assertEqual(controller.pad_colour(2), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE)
 
@@ -1111,7 +1111,7 @@ class BrowseModeTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.drum_note, 51)
         self.assertEqual(controller.active_selection.notes, (51,))
         self.assertEqual(controller.active_selection.pad_index, 15)
-        self.assertEqual(controller.display_value, 51)
+        self.assertEqual(controller.display_value, 16)
         self.assertEqual(controller.pad_colour(15), PadColour.BRIGHT_GREEN)
 
         # Wrap inside the page: pad 16 (51) -> pad 1 (36); counter-clockwise
@@ -1119,13 +1119,13 @@ class BrowseModeTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.drum_note, 36)
         self.assertEqual(controller.active_selection.pad_index, 0)
-        self.assertEqual(controller.display_value, 36)
+        self.assertEqual(controller.display_value, 1)
         controller.handle(EncoderDelta(delta=-1))
         self.assertEqual(controller.active_selection.drum_note, 51)
         self.assertEqual(controller.active_selection.pad_index, 15)
-        self.assertEqual(controller.display_value, 51)
+        self.assertEqual(controller.display_value, 16)
         self.assertEqual(
-            surface.displays, [37, 38, 51, 36, 51]
+            surface.displays, [2, 3, 16, 1, 16]
         )
         self.assertEqual(bridge.events, [])
 
@@ -1142,7 +1142,7 @@ class BrowseModeTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=-1))
         self.assertEqual(controller.active_selection.drum_note, 51)
         self.assertEqual(controller.active_selection.pad_index, 15)
-        self.assertEqual(controller.display_value, 51)
+        self.assertEqual(controller.display_value, 16)
         # Still on page 36-51: populated note 36 remains visible/selectable.
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE)
 
@@ -1171,14 +1171,14 @@ class BrowseModeTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.drum_note, 10)
         self.assertEqual(controller.active_selection.notes, (10,))
         self.assertEqual(controller.active_selection.pad_index, 6)
-        self.assertEqual(controller.display_value, 10)
+        self.assertEqual(controller.display_value, 7)
         self.assertEqual(controller.pad_colour(6), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(0), PadColour.OFF)
 
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.drum_note, 11)
         self.assertEqual(controller.active_selection.notes, ())
-        self.assertEqual(controller.display_value, 11)
+        self.assertEqual(controller.display_value, 8)
 
     def test_encoder_turn_delta_moves_across_all_drum_notes(self):
         drum_rack = make_drum_rack((36, 38, 51))
@@ -1191,12 +1191,12 @@ class BrowseModeTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=2))
         self.assertEqual(controller.active_selection.notes, (38,))
         self.assertEqual(controller.active_selection.pad_index, 2)
-        self.assertEqual(controller.display_value, 38)
+        self.assertEqual(controller.display_value, 3)
 
         controller.handle(EncoderDelta(delta=-2))
         self.assertEqual(controller.active_selection.notes, (36,))
         self.assertEqual(controller.active_selection.pad_index, 0)
-        self.assertEqual(controller.display_value, 36)
+        self.assertEqual(controller.display_value, 1)
 
     def test_encoder_turn_with_no_populated_drum_pads_cycles_empty_notes(self):
         drum_rack = make_drum_rack(())
@@ -1215,7 +1215,7 @@ class BrowseModeTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.drum_note, 37)
         self.assertEqual(controller.active_selection.notes, ())
-        self.assertEqual(controller.display_value, 37)
+        self.assertEqual(controller.display_value, 2)
         self.assertTrue(
             all(controller.pad_colour(i) == PadColour.OFF for i in range(16))
         )
@@ -1249,24 +1249,29 @@ class BrowseModeTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=2))
         self.assertEqual(controller.active_selection.drum_note, 38)
         self.assertEqual(controller.active_selection.pad_index, 2)
-        self.assertEqual(controller.display_value, 38)
+        self.assertEqual(controller.display_value, 3)
 
         # Hold S4 + clockwise: whole window advances 16 notes; pad 3 stays pad 3.
+        # Page jump displays the new page start note (52).
         controller.handle(ButtonPress(name="S4"))
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.drum_note, 54)
         self.assertEqual(controller.active_selection.pad_index, 2)
-        self.assertEqual(controller.display_value, 54)
+        self.assertEqual(controller.display_value, 52)
         self.assertEqual(controller.pad_colour(2), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE)
         controller.handle(ButtonRelease(name="S4"))
+        # Next within-page action returns to local pad number.
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.drum_note, 55)
+        self.assertEqual(controller.display_value, 4)
 
-        # Page wrap: 8 page jumps at pad 1 returns to C1/36.
+        # Page jumps wrap and show the new page start note.
         controller.handle(ButtonPress(name="S3"))
         controller.handle(EncoderDelta(delta=-2))
-        self.assertEqual(controller.active_selection.drum_note, 22)
-        self.assertEqual(controller.active_selection.pad_index, 2)
-        self.assertEqual(controller.display_value, 22)
+        self.assertEqual(controller.active_selection.drum_note, 23)
+        self.assertEqual(controller.active_selection.pad_index, 3)
+        self.assertEqual(controller.display_value, 20)
         controller.handle(ButtonRelease(name="S3"))
         self.assertNotIn(OCTAVE_UNAVAILABLE_MESSAGE, surface.status_messages)
 
@@ -1295,7 +1300,7 @@ class BrowseModeTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=12))
         self.assertEqual(controller.active_selection.drum_note, 0)
         self.assertEqual(controller.active_selection.pad_index, 12)
-        self.assertEqual(controller.display_value, 0)
+        self.assertEqual(controller.display_value, 13)
         self.assertEqual(controller.pad_colour(12), PadColour.BRIGHT_GREEN)
 
     def test_s3_s4_tap_reports_octave_unavailable_and_top_page_does_not_jump(self):
@@ -2206,42 +2211,46 @@ class EncoderNavigationTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.drum_note, 37)
         self.assertEqual(controller.active_selection.notes, ())
-        self.assertEqual(controller.display_value, 37)
+        self.assertEqual(controller.display_value, 2)
         self.assertEqual(controller.pad_mode, PadMode.STEPS)
 
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.drum_note, 38)
         self.assertEqual(controller.active_selection.notes, (38,))
-        self.assertEqual(controller.display_value, 38)
+        self.assertEqual(controller.display_value, 3)
 
         controller.handle(EncoderDelta(delta=13))
         self.assertEqual(controller.active_selection.drum_note, 51)
-        self.assertEqual(controller.display_value, 51)
+        self.assertEqual(controller.display_value, 16)
 
         # Wrap inside the page (51 -> 36), not out to the next MIDI page.
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.drum_note, 36)
-        self.assertEqual(controller.display_value, 36)
+        self.assertEqual(controller.display_value, 1)
         controller.handle(EncoderDelta(delta=-1))
         self.assertEqual(controller.active_selection.drum_note, 51)
-        self.assertEqual(controller.display_value, 51)
+        self.assertEqual(controller.display_value, 16)
 
-        # S3/S4 + encoder changes the 16-note drum page and suppresses the
-        # S-button step-page tap on release.
+        # S3/S4 + encoder changes the 16-note drum page (displaying the new
+        # page start note) and suppresses the step-page tap on release.
         step_page_before = controller.step_page
         controller.handle(ButtonPress(name="S3"))
         controller.handle(EncoderDelta(delta=-1))
         self.assertEqual(controller.active_selection.drum_note, 35)
         self.assertEqual(controller.active_selection.pad_index, 15)
-        self.assertEqual(controller.display_value, 35)
+        self.assertEqual(controller.display_value, 20)
         controller.handle(ButtonRelease(name="S3"))
         self.assertEqual(controller.step_page, step_page_before)
+        # Next within-page move returns to local pad number.
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.active_selection.drum_note, 34)
+        self.assertEqual(controller.display_value, 15)
 
         controller.handle(ButtonPress(name="S4"))
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(controller.active_selection.drum_note, 51)
-        self.assertEqual(controller.active_selection.pad_index, 15)
-        self.assertEqual(controller.display_value, 51)
+        self.assertEqual(controller.active_selection.drum_note, 50)
+        self.assertEqual(controller.active_selection.pad_index, 14)
+        self.assertEqual(controller.display_value, 36)
         controller.handle(ButtonRelease(name="S4"))
         self.assertEqual(controller.step_page, step_page_before)
 

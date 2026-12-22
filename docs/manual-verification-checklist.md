@@ -120,7 +120,7 @@
 - [ ] **D2 — Select pad audition (held Note On/Off)**: Press and hold a
   populated pad other than the active one. Expected: it becomes active
   (bright green; previous active becomes dim blue/dim-green as
-  appropriate); its MIDI note number `0`–`127` flashes on the display; its drum
+  appropriate); its local pad number `1`–`16` flashes on the display; its drum
   note sounds while held (Log.txt: `F1Bridge note on note=<pad note> vel=100
   ch=0`) and stops on release (Log.txt: `F1Bridge note off note=<pad note>
   ch=0`).
@@ -135,28 +135,32 @@
   encoder. Expected: it moves one MIDI note at a time through the current
   16-note page, including empty pads; wraps inside the page (`pad 16 → pad 1`
   and `pad 1 → pad 16`), so populated pads on the page stay visible/selectable.
-  Display shows the MIDI note number `0`–`127` (100–127 as `00`–`27` + dot).
-  Counter-clockwise from C1/36 wraps to pad 16/51 on the same page (not an
-  all-empty previous page). Default selection stays C1/36.
+  Display shows the local pad number `1`–`16` (bottom-left = 1, top-right =
+  16), not the MIDI note number. Counter-clockwise from C1/36 (pad 1) wraps to
+  pad 16/note 51 on the same page. Default selection stays C1/36.
 - [ ] **D5b — Drum page jump (Select and Steps)**: In Drum Select, hold `S3`
   or `S4` and turn the encoder clockwise/counter-clockwise. Expected: each
   step jumps one 16-note page (36↔52↔68↔84↔100↔116↔4↔20↔36 order; page 116
   wraps pads 13–16 to notes 0–3), keeping the same local pad position (e.g.
-  pad 3 note 38 → note 54 pad 3). Display shows the new MIDI note number;
-  pages wrap; plain encoder again works only within the new page boundary.
-  Releasing the held button does not show `OCTAVE_UNAVAILABLE`; tapping
-  `S3`/`S4` alone on release does. Enter Steps: without a held step, plain
-  Drum encoder also wraps within the current page, and `S3`/`S4` + encoder
-  jumps drum pages while suppressing the step-page select tap on release.
+  pad 3 note 38 → note 54 pad 3). During page jump display shows the **new
+  page start note** (36↔52↔68↔84↔100↔116↔4↔20; 100/116 use dot convention)
+  and keeps it until the next action; the next within-page encoder turn or
+  pad press returns to local pad numbers `1`–`16`. Pages wrap; plain encoder
+  again works only within the new page boundary. Releasing the held button
+  does not show `OCTAVE_UNAVAILABLE`; tapping `S3`/`S4` alone on release
+  does. Enter Steps: without a held step, plain Drum encoder also wraps
+  within the current page showing pad numbers `1`–`16`, and `S3`/`S4` +
+  encoder jumps drum pages showing the new page start note until next
+  action while suppressing the step-page select tap on release.
 - [ ] **D6 — Encoder push audition**: Press the encoder push on Track A.
   Expected: active drum voice sounds once as a short fixed audition
   (~0.25 s; Log.txt `F1Bridge note on` then `note off`); selection does not
   change.
 - [ ] **D7 — Empty Drum Rack / no populated pads**: On a Drum Rack track
   with no populated pads (or temporarily remove pad contents), turn the
-  encoder: it cycles empty MIDI notes (default 36, then 37, ...), display
-  shows the MIDI note number, active selection has no notes, and pads stay
-  off. Empty pad press or encoder-push audition reports
+  encoder: it cycles empty MIDI notes within page 36–51 (pad numbers 1–16),
+  display shows the local pad number, active selection has no notes, and pads
+  stay off. Empty pad press or encoder-push audition reports
   `EMPTY_DRUM_PAD_MESSAGE`; no crash.
 - [ ] **D8 — Drum context device (optional here, covered in §8)**: Active
   pad changes to a pad with a chain device; K1–K4/F1–F4 should follow that
@@ -323,9 +327,9 @@
 - [ ] **ST10 — Steps encoder (no step held) scrolls selection**: With no
   step held, turn the encoder in Steps mode:
   - [ ] Drum: cycles MIDI notes within the current 16-note page including
-    empty, wrapping pad 16 ↔ pad 1; `S3`/`S4` + encoder jumps drum pages;
-    grid repaints for the active voice, display shows MIDI note number
-    `0`–`127`, stays in Steps.
+    empty, wrapping pad 16 ↔ pad 1; `S3`/`S4` + encoder jumps drum pages
+    (display page start note until next action); grid repaints for active
+    voice, normal display shows local pad number `1`–`16`, stays in Steps.
   - [ ] Melodic Notes: moves active note by whole scale degrees across full
     range (window scrolls in Select), grid repaints, display flashes scale
     degree (`1`–`N`), stays in Steps.

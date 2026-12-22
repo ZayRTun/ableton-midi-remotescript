@@ -280,6 +280,7 @@ class SequencerController:
         self._s_suppressed = set()
         self._drum_page_modifiers_pressed = set()
         self._drum_page_modifiers_used = set()
+        self._drum_page_display_override = None
         self._s_chord_consumed = False
         self._observed_loop_state = None
         self._status_message = None
@@ -515,6 +516,7 @@ class SequencerController:
         self._s_suppressed.clear()
         self._drum_page_modifiers_pressed.clear()
         self._drum_page_modifiers_used.clear()
+        self._drum_page_display_override = None
         self._s_chord_consumed = False
         self._capture_pressed = False
         self._capture_bank_used = False
@@ -1458,6 +1460,7 @@ class SequencerController:
 
     def _clear_transient_state(self) -> None:
         self._display.clear_transient()
+        self._drum_page_display_override = None
 
     def _report_refresh_errors(self) -> None:
         if self._active_page != PAGE_BASIC:
@@ -1525,7 +1528,7 @@ class SequencerController:
         return ActiveSelection(
             notes=(note,) if populated else (),
             pad_index=local_index,
-            display_code=note,
+            display_code=local_index + 1,
             drum_note=note,
         )
 
@@ -1907,6 +1910,7 @@ class SequencerController:
         )
 
     def _dispatch_pad_press(self, index: int) -> None:
+        self._drum_page_display_override = None
         if self._overlay_active:
             self._on_overlay_pad_press(index)
             return
@@ -2489,6 +2493,7 @@ class SequencerController:
         self._jump_step_page(STEPS_S_BUTTONS.index(name))
 
     def _jump_step_page(self, page: int) -> None:
+        self._drum_page_display_override = None
         page = max(0, min(STEP_PAGE_COUNT - 1, int(page)))
         auto_follow_was_on = self._auto_follow
         if self._auto_follow:
@@ -2663,6 +2668,7 @@ class SequencerController:
         self._show_step_preset_info(parameter, edit, global_index)
 
     def _on_button_press(self, name: str) -> None:
+        self._drum_page_display_override = None
         if self._held_step_index is not None:
             self._held_step_interacted = True
         if name == "BROWSE":
@@ -2837,6 +2843,7 @@ class SequencerController:
         self._s_suppressed.clear()
         self._drum_page_modifiers_pressed.clear()
         self._drum_page_modifiers_used.clear()
+        self._drum_page_display_override = None
         self._s_chord_consumed = False
         self._auto_follow_playing_page = None
         if self._pad_mode is PadMode.SELECT:
@@ -3515,6 +3522,7 @@ class SequencerController:
             note = (int(current) + delta) % 128
         next_selection = self._drum_selection_for_note(note)
         self._active_selection = next_selection
+        self._drum_page_display_override = None
         self._refresh_context()
         self._render_pads()
         self._show_display(next_selection.display_code)
@@ -3547,9 +3555,10 @@ class SequencerController:
         note = (new_start + local_index) % 128
         next_selection = self._drum_selection_for_note(note)
         self._active_selection = next_selection
+        self._drum_page_display_override = new_start
         self._refresh_context()
         self._render_pads()
-        self._show_display(next_selection.display_code)
+        self._show_display(new_start)
 
     def _refresh_context(self) -> None:
         self._device_controls.refresh_context(
@@ -3689,6 +3698,11 @@ class SequencerController:
     def _display_idle_value(self):
         if self._overlay_active:
             return self._current_root_pitch_class() + 1
+        if (
+            self._track_mode is TrackMode.DRUM
+            and self._drum_page_display_override is not None
+        ):
+            return self._drum_page_display_override
         if self._pad_mode is PadMode.STEPS:
             return self._step_page + 1
         selection = self._active_selection

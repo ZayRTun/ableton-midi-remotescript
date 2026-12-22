@@ -103,7 +103,7 @@ class F1MainShellTests(unittest.TestCase):
         )
 
         # Hardware feedback for the selected pad and display is routed to main's F1 port.
-        self.assertIn((0xBC, 43, 36), self.main_c_instance.sent_midi)
+        self.assertIn((0xBC, 43, 1), self.main_c_instance.sent_midi)
         pad_cc_messages = [
             message for message in self.main_c_instance.sent_midi if message[1] == control_map.PAD_CCS[0]
         ]
@@ -255,7 +255,7 @@ class F1MainShellTests(unittest.TestCase):
 
         self.assertEqual(self.bridge_c_instance.sent_midi, [])
         # Main still sends its own hardware feedback.
-        self.assertIn((0xBC, 43, 36), self.main_c_instance.sent_midi)
+        self.assertIn((0xBC, 43, 1), self.main_c_instance.sent_midi)
 
     def test_late_loaded_bridge_is_discovered_on_next_pad_event(self):
         main = self.create_main(self.main_c_instance)
@@ -294,7 +294,7 @@ class F1MainShellTests(unittest.TestCase):
         pad_3 = find_control(main, control_map.PAD_CCS[2])
         pad_3.receive_value(127)
         self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 38, 100)])
-        self.assertIn((0xBC, 43, 38), self.main_c_instance.sent_midi)
+        self.assertIn((0xBC, 43, 3), self.main_c_instance.sent_midi)
 
         pad_3.receive_value(0)
         self.assertEqual(
@@ -311,7 +311,7 @@ class F1MainShellTests(unittest.TestCase):
             if status == (0xB0 | control_map.MIDI_CHANNEL)
             and cc == control_map.DISPLAY_CC
         ]
-        self.assertEqual(display_messages, [38, 39])
+        self.assertEqual(display_messages, [3, 4])
 
         self.song.select_track(FakeTrack(name="Audio", has_midi_input=False))
         main._on_selected_track_changed()

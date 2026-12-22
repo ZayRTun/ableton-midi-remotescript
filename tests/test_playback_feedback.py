@@ -334,18 +334,18 @@ class DisplayPriorityTests(unittest.TestCase):
         clock = FakeClock()
         controller, surface, _, backend = build_controller(song, clock=clock)
 
-        controller.handle(EncoderDelta(delta=2))  # selects note 38 -> display 38
-        self.assertEqual(controller.display_value, 38)
+        controller.handle(EncoderDelta(delta=2))  # selects pad 3 -> display 3
+        self.assertEqual(controller.display_value, 3)
         clock.advance(DISPLAY_TRANSIENT_SECONDS)
         controller.tick()
-        self.assertEqual(controller.display_value, 38)
+        self.assertEqual(controller.display_value, 3)
 
         _start_playback(song, slot, 0.0)
         controller.tick()
-        self.assertEqual(controller.display_value, 38)
+        self.assertEqual(controller.display_value, 3)
         slot.clip.playing_position = 0.75
         controller.tick()
-        self.assertEqual(controller.display_value, 38)
+        self.assertEqual(controller.display_value, 3)
     def test_stopped_without_transient_keeps_display_blank(self):
         song, track, slot = _drum_clip_song()
         controller, surface, _, backend = build_controller(song, clock=FakeClock())
@@ -376,20 +376,20 @@ class DisplayPriorityTests(unittest.TestCase):
         controller.tick()
         self.assertIsNone(controller.display_value)
 
-        controller.handle(EncoderDelta(delta=2))  # transient 38
-        self.assertEqual(controller.display_value, 38)
+        controller.handle(EncoderDelta(delta=2))  # transient pad 3
+        self.assertEqual(controller.display_value, 3)
 
         clock.advance(0.5)
         slot.clip.playing_position = 1.25  # step 6
         controller.tick()
-        self.assertEqual(controller.display_value, 38)
+        self.assertEqual(controller.display_value, 3)
         self.assertEqual(controller.playhead_step, 6)
 
-        controller.handle(EncoderDelta(delta=13))  # latest transient 51
-        self.assertEqual(controller.display_value, 51)
+        controller.handle(EncoderDelta(delta=13))  # latest transient pad 16
+        self.assertEqual(controller.display_value, 16)
         clock.advance(DISPLAY_TRANSIENT_SECONDS - 0.01)
         controller.tick()
-        self.assertEqual(controller.display_value, 51)
+        self.assertEqual(controller.display_value, 16)
 
         clock.advance(0.01)
         controller.tick()
@@ -401,15 +401,45 @@ class DisplayPriorityTests(unittest.TestCase):
         clock = FakeClock()
         controller, surface, _, backend = build_controller(song, clock=clock)
         controller.handle(EncoderDelta(delta=2))
-        self.assertEqual(controller.display_value, 38)
+        self.assertEqual(controller.display_value, 3)
         displays_before = list(surface.displays)
 
         clock.advance(DISPLAY_TRANSIENT_SECONDS)
         controller.tick()
 
         # Context is the active selection code, which matches the last value.
-        self.assertEqual(controller.display_value, 38)
+        self.assertEqual(controller.display_value, 3)
         self.assertEqual(surface.displays, displays_before)
+
+
+class DrumPageDisplayTests(unittest.TestCase):
+    def test_page_jump_shows_page_start_note_until_next_action(self):
+        song, track, slot = _drum_clip_song(populated=(36, 38, 52, 54))
+        clock = FakeClock()
+        controller, surface, _, backend = build_controller(song, clock=clock)
+
+        # Pad 3 within page 36-51.
+        controller.handle(EncoderDelta(delta=2))
+        self.assertEqual(controller.display_value, 3)
+
+        # Page jump forward displays the new page start note (52), not active 54.
+        controller.handle(ButtonPress(name="S4"))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.drum_note, 54)
+        self.assertEqual(controller.active_selection.pad_index, 2)
+        self.assertEqual(controller.display_value, 52)
+        controller.handle(ButtonRelease(name="S4"))
+
+        # The page start note stays visible beyond the normal transient expiry
+        # until the next action.
+        clock.advance(DISPLAY_TRANSIENT_SECONDS + 1.0)
+        controller.tick()
+        self.assertEqual(controller.display_value, 52)
+
+        # Next within-page encoder move returns to local pad number 4.
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.drum_note, 55)
+        self.assertEqual(controller.display_value, 4)
 
 
 class StalePlayheadClearingTests(unittest.TestCase):

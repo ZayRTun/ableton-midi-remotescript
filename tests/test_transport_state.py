@@ -884,7 +884,7 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
 
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.drum_note, 37)
-        self.assertEqual(controller.display_value, 37)
+        self.assertEqual(controller.display_value, 2)
         self.assertEqual(controller.active_selection.notes, ())
         controller.handle(ButtonPress(name="ENCODER_PUSH"))
         controller.handle(ButtonRelease(name="ENCODER_PUSH"))

@@ -153,9 +153,9 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   - Default selection is C1 / MIDI note 36, even when empty.
   - Plain encoder moves one MIDI note at a time **within the current 16-note
     page**, including empty pads; it wraps inside that page (pad 16 -> pad 1
-    and pad 1 -> pad 16) rather than leaving the page. The display shows the
-    selected **MIDI note number 0-127** (100-127 render as `00-27` + dot using
-    the standard display convention).
+    and pad 1 -> pad 16) rather than leaving the page. During normal pad
+    navigation/presses the display shows the **local pad number `1-16`**
+    (bottom-left = 1, top-right = 16).
   - Empty pads are selectable by the encoder: selection has no notes, pad
     color stays off, pressing/auditioning reports
     `F1Main: drum pad is empty`. Existing populated pad presses select and
@@ -164,13 +164,16 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   - **Page jump**: hold `S3` or `S4` and turn the encoder to jump 16 notes
     (one page) per encoder step; clockwise advances the page, counter-clockwise
     goes back. The same local pad position is kept (C1 pad 1 -> note 52 pad 1;
-    pad 3 note 38 -> note 54 pad 3). Page jumps wrap through all 8 cyclic
-    pages. Tap `S3`/`S4` alone in Select still reports
-    `F1Main: octave requires Melodic Select mode` on release.
+    pad 3 note 38 -> note 54 pad 3). During a page jump the display shows the
+    **new page start note** (`36, 52, 68, 84, 100, 116, 4, 20`; 100-116 use the
+    standard >99 dot display) and keeps it until the next action; the next
+    within-page encoder turn or pad press returns to local pad numbers `1-16`.
+    Page jumps wrap through all 8 cyclic pages. Tap `S3`/`S4` alone in Select
+    still reports `F1Main: octave requires Melodic Select mode` on release.
   - Steps mode no-step Drum encoder behaves the same: single-note cycling and
-    wrap **within the current 16-note page**, and `S3`/`S4` + encoder jumps
-    drum pages (suppressing that press's step-page select on release). The
-    display shows the MIDI note number `0-127`.
+    wrap **within the current 16-note page** (display local pad number `1-16`),
+    and `S3`/`S4` + encoder jumps drum pages (display new page start note until
+    next action; suppress that press's step-page select on release).
 - Melodic Select:
   - `S1`: chord formula cycle (1-8 scale-bound, 1-15 Chromatic), with LED.
   - `S2`: shared chord inversion cycle 0-1-2.
@@ -786,7 +789,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (623 tests).
+  (624 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.
