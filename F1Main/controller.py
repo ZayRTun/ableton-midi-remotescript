@@ -2,7 +2,6 @@
 
 import math
 import time
-from bisect import bisect_left, bisect_right
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -109,7 +108,6 @@ UNDO_FAILED_MESSAGE = "F1Main: failed to undo the last action"
 NO_TRACK_MODE_MESSAGE = (
     "F1Main: selected track has no MIDI instrument (audio or empty track)"
 )
-NO_DRUM_VOICES_MESSAGE = "F1Main: Drum Rack has no populated pads"
 EMPTY_DRUM_PAD_MESSAGE = "F1Main: drum pad is empty"
 NO_ACTIVE_SELECTION_MESSAGE = "F1Main: no active selection"
 TYPE_UNAVAILABLE_MESSAGE = "F1Main: TYPE requires Melodic Select mode"
@@ -251,7 +249,6 @@ class SequencerController:
         }
         self._chord_inversion = 0
         self._drum_pad_by_note = {}
-        self._drum_populated_notes = ()
         self._drum_window_start = DEFAULT_DRUM_NOTE
         self._clip_notes_full = ()
         self._clip_pitches = frozenset()
@@ -281,6 +278,8 @@ class SequencerController:
         self._auto_follow_playing_page = None
         self._s_pressed = set()
         self._s_suppressed = set()
+        self._drum_page_modifiers_pressed = set()
+        self._drum_page_modifiers_used = set()
         self._s_chord_consumed = False
         self._observed_loop_state = None
         self._status_message = None
@@ -502,6 +501,7 @@ class SequencerController:
             or self._capture_pressed
             or self._type_pressed_at is not None
             or self._s_pressed
+            or self._drum_page_modifiers_pressed
             or self._shift_page.has_pressed_controls
         )
 
@@ -513,6 +513,8 @@ class SequencerController:
         self._reset_held_step_state()
         self._s_pressed.clear()
         self._s_suppressed.clear()
+        self._drum_page_modifiers_pressed.clear()
+        self._drum_page_modifiers_used.clear()
         self._s_chord_consumed = False
         self._capture_pressed = False
         self._capture_bank_used = False
@@ -776,16 +778,8 @@ class SequencerController:
                 lambda: tuple(self._backend.all_drum_pads()), default=()
             )
             self._drum_pad_by_note = {pad.note: pad for pad in pads}
-            self._drum_populated_notes = tuple(
-                sorted(
-                    note
-                    for note, pad in self._drum_pad_by_note.items()
-                    if pad.populated
-                )
-            )
         else:
             self._drum_pad_by_note = {}
-            self._drum_populated_notes = ()
         self._refresh_clip_state()
         scale_changed = False
         if self._track_mode is TrackMode.MELODIC:
@@ -808,6 +802,8 @@ class SequencerController:
         if track_changed or mode_changed or slot_changed:
             self._s_pressed.clear()
             self._s_suppressed.clear()
+            self._drum_page_modifiers_pressed.clear()
+            self._drum_page_modifiers_used.clear()
             self._s_chord_consumed = False
         if self._recording_session.recording and (
             self._track_mode is TrackMode.NONE
@@ -1513,23 +1509,23 @@ class SequencerController:
     def _drum_pad_for_note(self, note: int):
         return self._drum_pad_by_note.get(int(note))
 
+    def _drum_note_for_pad(self, index: int) -> int:
+        return (int(self._drum_window_start) + int(index)) % 128
+
     def _drum_selection_for_note(self, note: int) -> ActiveSelection:
         note = max(0, min(127, int(note)))
-        window = self._drum_window_start
-        if note > window + PAD_COUNT - 1:
-            window = note - (PAD_COUNT - 1)
-        elif note < window:
-            window = note
-        self._drum_window_start = max(
-            0, min(127 - (PAD_COUNT - 1), window)
-        )
-        local_index = note - self._drum_window_start
+        offset = (note - DEFAULT_DRUM_NOTE) % 128
+        page_index = offset // PAD_COUNT
+        local_index = offset % PAD_COUNT
+        self._drum_window_start = (
+            DEFAULT_DRUM_NOTE + page_index * PAD_COUNT
+        ) % 128
         pad = self._drum_pad_for_note(note)
         populated = pad is not None and pad.populated
         return ActiveSelection(
             notes=(note,) if populated else (),
             pad_index=local_index,
-            display_code=local_index + 1,
+            display_code=note,
             drum_note=note,
         )
 
@@ -1607,7 +1603,7 @@ class SequencerController:
         if selection is None:
             return PadColour.OFF
         if self._track_mode is TrackMode.DRUM:
-            note = self._drum_window_start + index
+            note = self._drum_note_for_pad(index)
             pad = self._drum_pad_for_note(note)
             if pad is None or not pad.populated:
                 return PadColour.OFF
@@ -1647,9 +1643,12 @@ class SequencerController:
 
     def _selection_label(self, selection) -> str:
         if self._track_mode is TrackMode.DRUM:
-            return "Drum %s" % self._note_name(
-                self._drum_window_start + selection.pad_index
+            note = (
+                selection.drum_note
+                if selection.drum_note is not None
+                else self._drum_note_for_pad(selection.pad_index)
             )
+            return "Drum %s" % self._note_name(note)
         if self._track_mode is TrackMode.MELODIC:
             if (
                 self._picker_mode is MelodicPickerMode.CHORDS
@@ -1948,6 +1947,14 @@ class SequencerController:
         if self._overlay_active:
             self._on_overlay_button_press(name)
             return
+        if (
+            self._pad_mode is PadMode.SELECT
+            and self._track_mode is TrackMode.DRUM
+            and name in ("S3", "S4")
+        ):
+            self._drum_page_modifiers_pressed.add(name)
+            self._drum_page_modifiers_used.discard(name)
+            return
         self._on_button_press(name)
 
     def _dispatch_button_release(self, name: str) -> None:
@@ -1956,6 +1963,19 @@ class SequencerController:
             return
         if name == "TYPE":
             self._on_type_release()
+            return
+        if (
+            self._pad_mode is PadMode.SELECT
+            and not self._overlay_active
+            and self._track_mode is TrackMode.DRUM
+            and name in ("S3", "S4")
+        ):
+            was_pressed = name in self._drum_page_modifiers_pressed
+            used = name in self._drum_page_modifiers_used
+            self._drum_page_modifiers_pressed.discard(name)
+            self._drum_page_modifiers_used.discard(name)
+            if was_pressed and not used:
+                self._on_select_octave(-1 if name == "S3" else 1)
             return
         if (
             self._pad_mode is PadMode.STEPS
@@ -1980,6 +2000,17 @@ class SequencerController:
         ):
             self._s_suppressed.add("S1")
             self._adjust_loop_length(delta)
+            return
+        if (
+            self._pad_mode is PadMode.SELECT
+            and self._track_mode is TrackMode.DRUM
+            and self._drum_page_modifiers_pressed
+        ):
+            self._drum_page_modifiers_used.update(
+                self._drum_page_modifiers_pressed
+            )
+            if delta:
+                self._cycle_drum_pad(int(delta) * PAD_COUNT)
             return
         self._on_encoder_turn(delta)
 
@@ -2287,7 +2318,7 @@ class SequencerController:
         if index in self._held_pads:
             return
         if self._track_mode is TrackMode.DRUM:
-            note = self._drum_window_start + index
+            note = self._drum_note_for_pad(index)
             pad = self._drum_pad_for_note(note)
             if pad is None or not pad.populated:
                 self._report_status(EMPTY_DRUM_PAD_MESSAGE)
@@ -2790,6 +2821,8 @@ class SequencerController:
         self._reset_held_step_state()
         self._s_pressed.clear()
         self._s_suppressed.clear()
+        self._drum_page_modifiers_pressed.clear()
+        self._drum_page_modifiers_used.clear()
         self._s_chord_consumed = False
         self._auto_follow_playing_page = None
         if self._pad_mode is PadMode.SELECT:
@@ -2997,6 +3030,8 @@ class SequencerController:
 
     def _audition_selection(self, selection) -> None:
         if not selection.notes:
+            if self._track_mode is TrackMode.DRUM:
+                self._report_status(EMPTY_DRUM_PAD_MESSAGE)
             return
         if not self.bridge_available:
             self._report_missing_bridge(log=False)
@@ -3442,16 +3477,12 @@ class SequencerController:
         self._render_pads()
         self._show_display(selection.display_code)
 
-    def _advance_drum_note(self, current: int, notes, delta: int) -> int:
-        if delta > 0:
-            index = (bisect_right(notes, current) + delta - 1) % len(notes)
-        else:
-            index = (bisect_left(notes, current) + delta) % len(notes)
-        return notes[index]
-
     def _cycle_drum_pad(self, delta: int) -> None:
-        if not self._drum_populated_notes:
-            self._report_status(NO_DRUM_VOICES_MESSAGE)
+        try:
+            delta = int(delta)
+        except (TypeError, ValueError):
+            return
+        if delta == 0:
             return
         current = (
             self._active_selection.drum_note
@@ -3460,9 +3491,7 @@ class SequencerController:
         )
         if current is None:
             current = DEFAULT_DRUM_NOTE
-        note = self._advance_drum_note(
-            current, self._drum_populated_notes, int(delta)
-        )
+        note = (int(current) + delta) % 128
         selection = self._drum_selection_for_note(note)
         self._active_selection = selection
         self._refresh_context()
@@ -3595,6 +3624,7 @@ class SequencerController:
             or self._capture_pressed
             or self._type_pressed_at is not None
             or self._s_pressed
+            or self._drum_page_modifiers_pressed
         )
 
     def _sync_display_hold(self) -> None:

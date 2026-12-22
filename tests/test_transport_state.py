@@ -9,7 +9,6 @@ from F1Main.controller import (
     MODIFIER_UNAVAILABLE_MESSAGE,
     NO_ACTIVE_SELECTION_MESSAGE,
     NO_CONTEXT_DEVICE_MESSAGE,
-    NO_DRUM_VOICES_MESSAGE,
     NO_TRACK_MODE_MESSAGE,
     NON_MIDI_CLIP_MESSAGE,
     RECORD_STEPS_MODE_MESSAGE,
@@ -728,7 +727,7 @@ class StateResetTests(unittest.TestCase):
         song.select_track(track)
         controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
         controller.handle(ButtonPress(name="BROWSE"))
-        controller.handle(EncoderDelta(delta=1))  # active voice 38
+        controller.handle(EncoderDelta(delta=2))  # active voice 38
         self.assertEqual(controller.active_selection.notes, (38,))
         self.assertEqual(controller.pad_colour(0), PadColour.DIM_GREEN)
         self.assertEqual(controller.pad_colour(1), PadColour.OFF)
@@ -875,20 +874,26 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         self.assertIn(NO_CONTEXT_DEVICE_MESSAGE, surface.status_messages)
         self.assertEqual(parameter.value, 1.0)
 
-    def test_empty_drum_pad_and_no_drum_voices_report_status(self):
+    def test_empty_drum_pads_cycle_and_report_when_pressed_or_auditioned(self):
         song, track = drum_song(populated=())
-        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
+        controller, surface, logs, backend = build_controller(
+            song, bridge=FakeNoteBridge()
+        )
         self.assertEqual(controller.active_selection.drum_note, 36)
         self.assertEqual(controller.active_selection.notes, ())
 
-        # With no populated drum pads, the encoder reports NO_DRUM_VOICES.
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(controller.active_selection.drum_note, 36)
-        self.assertIn(NO_DRUM_VOICES_MESSAGE, logs)
-        self.assertIn(NO_DRUM_VOICES_MESSAGE, surface.status_messages)
+        self.assertEqual(controller.active_selection.drum_note, 37)
+        self.assertEqual(controller.display_value, 37)
+        self.assertEqual(controller.active_selection.notes, ())
+        controller.handle(ButtonPress(name="ENCODER_PUSH"))
+        controller.handle(ButtonRelease(name="ENCODER_PUSH"))
+        self.assertIn(EMPTY_DRUM_PAD_MESSAGE, surface.status_messages)
 
         song, track = drum_song(populated=(36,))
-        controller, surface, logs, backend = build_controller(song, bridge=FakeNoteBridge())
+        controller, surface, logs, backend = build_controller(
+            song, bridge=FakeNoteBridge()
+        )
         controller.handle(PadPress(index=5))
         self.assertIn(EMPTY_DRUM_PAD_MESSAGE, logs)
         self.assertIn(EMPTY_DRUM_PAD_MESSAGE, surface.status_messages)

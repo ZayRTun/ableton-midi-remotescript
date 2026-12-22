@@ -145,12 +145,36 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 - Pads pick and audition the active selection: Drum voice, melodic note, or
   diatonic chord.
 - Encoder turn scrolls the active selection.
+- Drum Select:
+  - 16 pads show a 16-note Drum Rack page (pad 1 bottom-left = page start
+    note, ascending). Pages are anchored at C1=36 in cyclic 16-note groups:
+    `36-51, 52-67, 68-83, 84-99, 100-115, 116-127 + 0-3, 4-19, 20-35`.
+    Default page starts at 36 (C1-D#2) with pad 1 = C1/note 36.
+  - Default selection is C1 / MIDI note 36, even when empty.
+  - Plain encoder visits **every MIDI note 0-127 in steps of one**, including
+    empty pads; clockwise wraps `127 -> 0`, counter-clockwise `0 -> 127`.
+    The 16-note page changes when the active note crosses a page boundary.
+    The display shows the selected **MIDI note number 0-127** (100-127 render
+    as `00-27` + dot using the standard display convention).
+  - Empty pads are selectable by the encoder: selection has no notes, pad
+    color stays off, pressing/auditioning reports
+    `F1Main: drum pad is empty`. Existing populated pad presses select and
+    audition; active populated pad bright green, other populated pads dim blue
+    / dim green presence hint.
+  - **Page jump**: hold `S3` or `S4` and turn the encoder to jump 16 notes
+    (one page) per encoder step; clockwise advances the page, counter-clockwise
+    goes back. The same local pad position is kept (C1 pad 1 -> note 52 pad 1;
+    pad 3 note 38 -> note 54 pad 3). Page jumps wrap through all 8 cyclic
+    pages. Tap `S3`/`S4` alone still reports
+    `F1Main: octave requires Melodic Select mode` on release. Page jump applies
+    only to Drum **Select**, not Steps.
+  - Steps mode no-step encoder uses the same full-range single-note Drum
+    cycling and MIDI-note display (no 16-note page modifier).
 - Melodic Select:
   - `S1`: chord formula cycle (1-8 scale-bound, 1-15 Chromatic), with LED.
   - `S2`: shared chord inversion cycle 0-1-2.
   - `S3`: octave down.
   - `S4`: octave up.
-- Drum Select: `S3`/`S4` report `F1Main: octave requires Melodic Select mode`.
 - Formula/inversion indices are retained separately per family and reset only
   on script reload.
 
@@ -761,7 +785,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (625 tests).
+  (623 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

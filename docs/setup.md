@@ -439,7 +439,7 @@ Numeric codes sent by the script:
 | Overlay entry / scale selection / S3/S4 bank switch | `1`–`NN` | 1-based global scale catalog index in the ordered banks (Main, then Pentatonic/Blues/Symmetric, then Other sorted case-insensitively). With the fallback or full curated Live catalog: 1 Major, 2 Minor, 3 Dorian, 4 Phrygian, 5 Lydian, 6 Mixolydian, 7 Locrian, 8 Harmonic Minor, 9 Melodic Minor, 10 Major Pentatonic, 11 Minor Pentatonic, 12 Minor Blues, 13 Whole Tone, 14 Half-whole Dim., 15 Whole-half Dim., 16 Chromatic; Other scales follow from 17. Selecting the active scale still shows its code. See [control-framework.md](control-framework.md) section 7.2. |
 | S1 press (Chords Select only) | `1`–`8` or `1`–`15` | 1-based chord formula index in the active family: scale-bound `1` Triad … `8` Octave; Chromatic `1` Major … `15` Trichord. Wraps to `1`; see section 8.4 and [control-framework.md](control-framework.md) section 7.4. |
 | S2 press (Chords Select only) | `1`, `2`, `0` | New inversion after cycling: first press `1`, second `2`, third wraps to `0` (root). |
-| Select pad press / encoder selection cycle | `1`–`16` or `1`–`N` | Drum pad number `1`–`16` (local to the 16-pad window); melodic note scale degree `1`–`N` (usually `1`–`7`); chord root degree `1`–`N`. |
+| Select pad press / encoder selection cycle | `0`–`127` or `1`–`N` | Drum MIDI note number `0`–`127` (100–127 render as `00`–`27` + dot); melodic note scale degree `1`–`N` (usually `1`–`7`); chord root degree `1`–`N`. |
 | `CAPTURE` + encoder (device bank) | `1`–`N` | Device parameter bank number; status shows bank name and control names (Drift has three curated personal banks before `Default 1`, `Default 2`, ...). |
 | Held-step parameter edit | See table below | Armed parameter's current value on every encoder tick. |
 
@@ -525,27 +525,35 @@ reports the corresponding status message safely.
 
 When the selected track contains a Drum Rack, Select mode is a Drum picker:
 
-- The 16 pads show a **16-note MIDI window** of the Drum Rack in Select
-  order: pad 1 (bottom-left) = window start note, ascending left-to-right and
-  bottom-to-top to pad 16 (top-right). The initial window is notes 36–51
-  (C1–D#2); it scrolls across notes 0–127 as the active pad moves outside it.
+- The 16 pads show a **16-note MIDI page** of the Drum Rack in Select order:
+  pad 1 (bottom-left) = page start note, ascending left-to-right and
+  bottom-to-top to pad 16 (top-right). Pages are anchored at C1=36 in cyclic
+  16-note groups: `36-51, 52-67, 68-83, 84-99, 100-115, 116-127 + 0-3, 4-19,
+  20-35`. The initial page is 36–51 (C1–D#2) with pad 1 = C1/note 36.
 - Default active pad is **note 36 (C1)**, even if that rack pad is empty;
   active selection exists with no notes until a populated pad is selected or
   the encoder reaches one.
 - Pad colours: active populated voice bright green; other populated pads dim
   blue; populated pads whose note has steps anywhere in the selected clip dim
   green presence hint; empty rack pads off. An active empty pad stays off.
-- Pressing a populated pad selects that voice (highlights it, shows its local
-  pad number `1`–`16` on the display) and auditions its drum note through
+- Pressing a populated pad selects that voice (highlights it, shows its MIDI
+  note number `0`–`127` on the display) and auditions its drum note through
   `F1Bridge` (Note On velocity 100 on press, Note Off on release; channel 0).
   Pressing an empty rack pad does not select or audition and reports
   `EMPTY_DRUM_PAD_MESSAGE`.
-- Encoder turn visits **only populated Drum Rack pads** across the full MIDI
-  range 0–127, wrapping around. Empty notes are skipped. When the selected
-  note moves outside the 16-note window, the window scrolls to keep it on a
-  pad. The display shows the local pad number `1`–`16`. Empty-pad selection
-  produces no notes/audition and Steps/encoder-push actions are safe no-ops.
-- Encoder push auditions the active voice as a short note (section 8.6).
+- Encoder turn visits **every MIDI note 0–127 in steps of one**, including
+  empty pads; clockwise wraps `127 → 0`, counter-clockwise `0 → 127`. The
+  16-note page changes when the active note crosses its page boundary. The
+  display shows the selected **MIDI note number `0`–`127`** (100–127 render
+  as `00`–`27` + dot). Empty-pad selection produces no notes/audition;
+  pressing/auditioning it reports `EMPTY_DRUM_PAD_MESSAGE`.
+- **Page jump**: hold `S3` or `S4` and turn the encoder to jump 16 notes (one
+  page) per encoder step; clockwise advances, counter-clockwise goes back.
+  The local pad position is preserved and page jumps wrap through all cyclic
+  pages. Only applies to Drum Select (not Steps). Tapping `S3`/`S4` alone
+  reports `OCTAVE_UNAVAILABLE_MESSAGE` on release.
+- Encoder push auditions the active voice as a short note (section 8.6);
+  pushing on an empty selected drum pad reports `EMPTY_DRUM_PAD_MESSAGE`.
 - Drum Rack context device for K1–K4/F1–F4 is the first device in the first
   chain of the active drum pad (section 8.7).
 
@@ -780,9 +788,10 @@ behaviour:
 
 | Context | Encoder turn | Display |
 |---|---|---|
-| Select mode, Drum | Cycles the active drum pad previous/next across populated Drum Rack pads in MIDI note order across 0–127, wrapping and skipping empty pads; the 16-note window scrolls to keep the active pad visible. | Local pad number `1`–`16`. |
+| Select mode, Drum | Cycles the active drum note previous/next one MIDI note at a time across 0–127, including empty pads; clockwise wraps `127 → 0`, counter-clockwise `0 → 127`; the 16-note page changes on page boundaries. | MIDI note number `0`–`127` (100–127 as `00`–`27` + dot). |
+| Select mode, Drum + `S3` or `S4` held | Jumps 16 notes (one cyclic page) per encoder step; clockwise advances, counter-clockwise goes back; local pad position preserved. | New selected MIDI note number `0`–`127`. |
 | Select mode, Melodic (Notes and Chords) | Moves the active note/chord root by whole scale degrees across the full in-scale MIDI range, clamping at the range ends; the 16-degree window scrolls to keep it visible. | Scale degree of the note / chord root `1`–`N`. |
-| Steps mode, no step held | Same full-range scroll as Select for Drum (populated pads) / Melodic Notes / Chords. | Local pad number `1`–`16` or degree `1`–`N`. |
+| Steps mode, no step held | Same full-range scroll as Select for Drum (all MIDI notes 0–127) / Melodic Notes / Chords. | Drum MIDI note number `0`–`127` or melodic/chord degree `1`–`N`. |
 | Steps mode, step held | Edits armed parameter of that held step (Velocity/Gate/Pitch/Nudge). | Armed parameter's current value. |
 | Audio/empty track | Safe no-op with status message. | Unchanged. |
 
@@ -1347,8 +1356,7 @@ audition shows status without re-logging after load). Exact texts and triggers:
 | `TRANSPORT_FAILED_MESSAGE` | `F1Main: failed to toggle Song transport` | SYNC start/stop backend failure. |
 | `UNDO_FAILED_MESSAGE` | `F1Main: failed to undo the last action` | REVERSE undo backend failure. |
 | `NO_TRACK_MODE_MESSAGE` | `F1Main: selected track has no MIDI instrument (audio or empty track)` | Selected track is audio/empty MIDI with no devices, or controls used then. |
-| `NO_DRUM_VOICES_MESSAGE` | `F1Main: Drum Rack has no populated pads` | Drum encoder turn when the Drum Rack pad-slot list is unavailable/empty (a rack exposing 16 slots still cycles all 16, including empty pads). |
-| `EMPTY_DRUM_PAD_MESSAGE` | `F1Main: drum pad is empty` | Pressing an empty Drum Rack pad in Drum Select. |
+| `EMPTY_DRUM_PAD_MESSAGE` | `F1Main: drum pad is empty` | Pressing or encoder-push auditioning an empty Drum Rack pad in Drum Select. |
 | `NO_ACTIVE_SELECTION_MESSAGE` | `F1Main: no active selection` | Encoder push or unavailable selection (e.g. no chord/notes). |
 | `NO_CONTEXT_DEVICE_MESSAGE` | `F1Main: no context device parameter available` | Knob/fader moved or CAPTURE+encoder bank navigation attempted with no context device/parameter. |
 | `TYPE_UNAVAILABLE_MESSAGE` | `F1Main: TYPE requires Melodic Select mode` | TYPE tap or hold pressed in Drum mode or Steps mode. |

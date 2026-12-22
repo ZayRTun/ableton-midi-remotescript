@@ -1108,6 +1108,7 @@ class SelectOctaveTests(unittest.TestCase):
         song.select_track(track, 0)
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="S3"))
+        controller.handle(ButtonRelease(name="S3"))
         self.assertEqual(controller.status_message, OCTAVE_UNAVAILABLE_MESSAGE)
         self.assertIn(OCTAVE_UNAVAILABLE_MESSAGE, logs)
 

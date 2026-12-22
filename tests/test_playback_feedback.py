@@ -334,18 +334,18 @@ class DisplayPriorityTests(unittest.TestCase):
         clock = FakeClock()
         controller, surface, _, backend = build_controller(song, clock=clock)
 
-        controller.handle(EncoderDelta(delta=1))  # selects pad 38 -> code 3
-        self.assertEqual(controller.display_value, 3)
+        controller.handle(EncoderDelta(delta=2))  # selects note 38 -> display 38
+        self.assertEqual(controller.display_value, 38)
         clock.advance(DISPLAY_TRANSIENT_SECONDS)
         controller.tick()
-        self.assertEqual(controller.display_value, 3)
+        self.assertEqual(controller.display_value, 38)
 
         _start_playback(song, slot, 0.0)
         controller.tick()
-        self.assertEqual(controller.display_value, 3)
+        self.assertEqual(controller.display_value, 38)
         slot.clip.playing_position = 0.75
         controller.tick()
-        self.assertEqual(controller.display_value, 3)
+        self.assertEqual(controller.display_value, 38)
     def test_stopped_without_transient_keeps_display_blank(self):
         song, track, slot = _drum_clip_song()
         controller, surface, _, backend = build_controller(song, clock=FakeClock())
@@ -376,20 +376,20 @@ class DisplayPriorityTests(unittest.TestCase):
         controller.tick()
         self.assertIsNone(controller.display_value)
 
-        controller.handle(EncoderDelta(delta=1))  # transient 3
-        self.assertEqual(controller.display_value, 3)
+        controller.handle(EncoderDelta(delta=2))  # transient 38
+        self.assertEqual(controller.display_value, 38)
 
         clock.advance(0.5)
         slot.clip.playing_position = 1.25  # step 6
         controller.tick()
-        self.assertEqual(controller.display_value, 3)
+        self.assertEqual(controller.display_value, 38)
         self.assertEqual(controller.playhead_step, 6)
 
-        controller.handle(EncoderDelta(delta=13))  # latest transient 16
-        self.assertEqual(controller.display_value, 16)
+        controller.handle(EncoderDelta(delta=13))  # latest transient 51
+        self.assertEqual(controller.display_value, 51)
         clock.advance(DISPLAY_TRANSIENT_SECONDS - 0.01)
         controller.tick()
-        self.assertEqual(controller.display_value, 16)
+        self.assertEqual(controller.display_value, 51)
 
         clock.advance(0.01)
         controller.tick()
@@ -400,15 +400,15 @@ class DisplayPriorityTests(unittest.TestCase):
         song, track, slot = _drum_clip_song(populated=(36, 38, 51))
         clock = FakeClock()
         controller, surface, _, backend = build_controller(song, clock=clock)
-        controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(controller.display_value, 3)
+        controller.handle(EncoderDelta(delta=2))
+        self.assertEqual(controller.display_value, 38)
         displays_before = list(surface.displays)
 
         clock.advance(DISPLAY_TRANSIENT_SECONDS)
         controller.tick()
 
         # Context is the active selection code, which matches the last value.
-        self.assertEqual(controller.display_value, 3)
+        self.assertEqual(controller.display_value, 38)
         self.assertEqual(surface.displays, displays_before)
 
 
