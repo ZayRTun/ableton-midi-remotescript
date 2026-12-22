@@ -3460,6 +3460,15 @@ class SequencerController:
                 position = safe_float(
                     self._backend.selected_clip_playing_position
                 )
+                loop_state = self._observed_clip_loop_state()
+                if loop_state is not None:
+                    if loop_state.looping:
+                        origin = max(0.0, float(loop_state.loop_start))
+                    else:
+                        origin = max(
+                            0.0, float(getattr(loop_state, "start_marker", 0.0))
+                        )
+                    position = position - origin
             else:
                 position = safe_float(self._backend.song_current_time)
             step = sequence_step_number_at_position(

@@ -151,6 +151,36 @@ class PlayheadControllerTests(unittest.TestCase):
         self.assertEqual(controller.playhead_step, 3)
         self.assertEqual(controller.pad_colour(2), PadColour.PLAYHEAD)
 
+    def test_playhead_is_relative_to_clip_loop_and_start_markers(self):
+        song, track, slot = _drum_clip_song()
+        controller, surface, _, backend = build_controller(song, clock=FakeClock())
+        controller.handle(ButtonPress(name="BROWSE"))
+        slot.clip.loop_start = 1.0
+        slot.clip.loop_end = 5.0
+        slot.clip._end_marker = 5.0
+        _start_playback(song, slot, 1.0)
+
+        cases = [
+            (1.0, 1),
+            (1.25, 2),
+            (4.75, 16),
+            (5.0, 1),
+        ]
+        for position, expected in cases:
+            with self.subTest(position=position):
+                slot.clip.playing_position = position
+                controller.tick()
+                self.assertEqual(controller.playhead_step, expected)
+
+        slot.clip.looping = False
+        slot.clip.start_marker = 1.0
+        slot.clip._end_marker = 5.0
+        slot.clip.loop_start = 0.0
+        slot.clip.loop_end = 4.0
+        slot.clip.playing_position = 1.25
+        controller.tick()
+        self.assertEqual(controller.playhead_step, 2)
+
     def test_playhead_highlights_current_step_and_overrides_step_colours(self):
         song, track, slot = _drum_clip_song(
             populated=(36, 38),

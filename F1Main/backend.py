@@ -149,6 +149,7 @@ class ClipLoopState:
     loop_start: float = 0.0
     loop_end: float = 0.0
     end_marker: float = 0.0
+    start_marker: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -1580,10 +1581,10 @@ class LomLiveBackend:
         length = finite_float(getattr(clip, "length", 0.0), 0.0)
         if length <= 0.0 and looping:
             length = max(0.0, loop_end - loop_start)
+        start_marker = finite_float(
+            getattr(clip, "start_marker", 0.0), 0.0
+        )
         if length <= 0.0 and not looping:
-            start_marker = finite_float(
-                getattr(clip, "start_marker", 0.0), 0.0
-            )
             length = max(0.0, end_marker - start_marker)
         if length <= 0.0:
             length = BAR_BEATS
@@ -1593,6 +1594,7 @@ class LomLiveBackend:
             loop_start=loop_start,
             loop_end=loop_end,
             end_marker=end_marker,
+            start_marker=start_marker,
         )
 
     def set_selected_clip_loop_length(self, length_beats: float) -> bool:
