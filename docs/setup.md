@@ -897,6 +897,17 @@ held.
 - Each encoder tick that changes the held step is one undo group. Changing
   the armed parameter with SIZE affects only subsequent held-step edits, not
   existing notes.
+- **Multi-step toggle**: press and hold multiple step pads before any edit
+  interaction (encoder/SIZE/S preset) to enter batch toggle mode. All held
+  pads show cyan; encoder/SIZE/S1-S4 show
+  `F1: Multi-step toggle — release step pads before editing` and are ignored.
+  Empty steps add the active selection event, occupied steps clear the active
+  event for the active drum voice; mixed add/clear is supported. Releasing any
+  pad keeps the batch pending until all pressed pads release, then commits
+  everything in one undo group (creating an empty clip once if needed;
+  add-failure restores cleared notes). Success status is
+  `F1: Steps 1, 3 added/cleared/toggled — REVERSE to restore`. If a single
+  held step is edited first, additional pad presses are ignored until release.
 
 | Parameter | Range / default | Edit and display |
 |---|---|---|

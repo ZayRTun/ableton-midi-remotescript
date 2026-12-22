@@ -125,6 +125,9 @@ MODIFIER_UNAVAILABLE_MESSAGE = (
     "F1Main: S1/S2 require Melodic Chords Select mode"
 )
 STEP_PARAMETER_NO_TARGET_MESSAGE = "F1Main: no held step notes to edit"
+MULTI_STEP_EDIT_MESSAGE = (
+    "F1: Multi-step toggle — release step pads before editing"
+)
 STALE_INPUT_MESSAGE = "F1Main: released stale input state"
 PANIC_MESSAGE = "F1: Panic — released held controls"
 INPUT_STALE_TIMEOUT_SECONDS = 8.0
@@ -187,6 +190,17 @@ def _clip_kind_status(kind: ClipKind) -> str | None:
     if kind is ClipKind.UNSUPPORTED:
         return NON_MIDI_CLIP_MESSAGE
     return None
+
+
+@dataclass
+class _HeldStepBatchItem:
+    pad_index: int
+    original: HeldStepTarget
+    draft: HeldStepTarget
+    new_event: bool
+    was_empty_clip: bool
+    clip_key: object
+    clear_on_release: bool
 
 
 @dataclass(frozen=True)
@@ -295,6 +309,9 @@ class SequencerController:
         self._held_step_clip_key = None
         self._held_step_clear_on_release = False
         self._held_step_interacted = False
+        self._held_step_indices = set()
+        self._held_step_batch = []
+        self._held_step_batch_mode = False
         self._capture_pressed = False
         self._capture_bank_used = False
         self._armed_step_parameter = StepParameter.VELOCITY
@@ -1786,7 +1803,7 @@ class SequencerController:
         # active selection bright green > other occupied step dim green > off.
         # Steps outside the loop length remain editable but show stored notes
         # dim blue-grey (no active bright green, no playhead).
-        if index == self._held_step_index:
+        if index in self._held_step_indices:
             return PadColour.CYAN
         global_index = self._global_step_index(index)
         inactive = global_index >= self._sequence_steps
@@ -2318,19 +2335,57 @@ class SequencerController:
         self._held_step_clip_key = None
         self._held_step_clear_on_release = False
         self._held_step_interacted = False
+        self._held_step_indices.clear()
+        self._held_step_batch = []
+        self._held_step_batch_mode = False
+
+    def _step_batch_active(self) -> bool:
+        return bool(self._held_step_batch_mode)
 
     def _on_pad_press(self, index: int) -> None:
         if not 0 <= index < PAD_COUNT:
             return
         if self._pad_mode is PadMode.STEPS:
-            if (
-                self._held_step_index is not None
-                and self._held_step_index != index
-            ):
+            if index in self._held_step_indices:
+                return
+            if self._held_step_indices:
+                if self._step_batch_active():
+                    if any(
+                        item.pad_index == index
+                        for item in self._held_step_batch
+                    ):
+                        return
+                    item = self._make_step_hold_item(index)
+                    if item is not None:
+                        self._held_step_batch.append(item)
+                        self._held_step_indices.add(index)
+                        self._render_pads()
+                    return
+                if self._held_step_interacted:
+                    return
+                first_item = self._current_batch_item_from_primary()
+                if first_item is None:
+                    return
+                second_item = self._make_step_hold_item(index)
+                if second_item is None:
+                    return
+                self._held_step_batch_mode = True
+                self._held_step_batch = [first_item, second_item]
+                self._held_step_indices.add(index)
+                self._render_pads()
                 return
             self._reset_held_step_state()
+            self._held_step_indices.add(index)
             self._held_step_index = index
-            self._start_step_hold(index)
+            item = self._make_step_hold_item(index)
+            if item is not None:
+                self._held_step_batch = [item]
+                self._held_step_original_target = item.original
+                self._held_step_target = item.draft
+                self._held_step_new_event = item.new_event
+                self._held_step_was_empty_clip = item.was_empty_clip
+                self._held_step_clip_key = item.clip_key
+                self._held_step_clear_on_release = item.clear_on_release
             self._render_pads()
             return
         if index in self._held_pads:
@@ -2371,32 +2426,51 @@ class SequencerController:
         self._held_pads[index] = selection.notes
 
     def _on_pad_release(self, index: int) -> None:
-        if self._pad_mode is PadMode.STEPS and self._held_step_index == index:
-            draft = self._held_step_target
-            original = self._held_step_original_target
-            new_event = self._held_step_new_event
-            was_empty_clip = self._held_step_was_empty_clip
-            clip_key = self._held_step_clip_key
-            clear_on_release = (
-                self._held_step_clear_on_release
-                and not self._held_step_interacted
-            )
-            interacted = self._held_step_interacted
-            self._reset_held_step_state()
-            if new_event and draft is not None:
-                self._commit_new_held_step(
-                    original, draft, clip_key, was_empty_clip
+        if self._pad_mode is PadMode.STEPS and index in self._held_step_indices:
+            self._held_step_indices.discard(index)
+            if self._step_batch_active():
+                if not self._held_step_indices:
+                    items = list(self._held_step_batch)
+                    self._reset_held_step_state()
+                    self._commit_step_batch(items)
+                    self._render_pads()
+                else:
+                    self._held_step_index = next(
+                        iter(self._held_step_indices), None
+                    )
+                    self._render_pads()
+                notes = self._held_pads.pop(index, None)
+                if notes is None or not self.bridge_available:
+                    return
+                for note in notes:
+                    self._bridge.send_note_off(note, channel=0)
+                return
+            if self._held_step_index == index:
+                draft = self._held_step_target
+                original = self._held_step_original_target
+                new_event = self._held_step_new_event
+                was_empty_clip = self._held_step_was_empty_clip
+                clip_key = self._held_step_clip_key
+                clear_on_release = (
+                    self._held_step_clear_on_release
+                    and not self._held_step_interacted
                 )
-            elif clear_on_release and original is not None:
-                self._clear_step_target(original)
-            elif (
-                interacted
-                and original is not None
-                and draft is not None
-                and draft.notes != original.notes
-            ):
-                self._commit_held_step_update(original, draft, clip_key)
-            self._render_pads()
+                interacted = self._held_step_interacted
+                self._reset_held_step_state()
+                if new_event and draft is not None:
+                    self._commit_new_held_step(
+                        original, draft, clip_key, was_empty_clip
+                    )
+                elif clear_on_release and original is not None:
+                    self._clear_step_target(original)
+                elif (
+                    interacted
+                    and original is not None
+                    and draft is not None
+                    and draft.notes != original.notes
+                ):
+                    self._commit_held_step_update(original, draft, clip_key)
+                self._render_pads()
         notes = self._held_pads.pop(index, None)
         if notes is None or not self.bridge_available:
             return
@@ -2441,6 +2515,11 @@ class SequencerController:
         if name in self._s_pressed:
             return
         self._s_pressed.add(name)
+        if self._step_batch_active():
+            self._s_suppressed.add(name)
+            self._render_button_leds()
+            self._show_info(MULTI_STEP_EDIT_MESSAGE)
+            return
         if self._held_step_index is not None:
             self._s_suppressed.add(name)
             self._apply_steps_s_preset(name)
@@ -2635,6 +2714,9 @@ class SequencerController:
         )
 
     def _apply_steps_s_preset(self, name: str) -> None:
+        if self._step_batch_active():
+            self._show_info(MULTI_STEP_EDIT_MESSAGE)
+            return
         if self._held_step_index is None:
             return
         self._held_step_interacted = True
@@ -2669,6 +2751,9 @@ class SequencerController:
 
     def _on_button_press(self, name: str) -> None:
         self._drum_page_display_override = None
+        if self._step_batch_active() and name == "SIZE":
+            self._show_info(MULTI_STEP_EDIT_MESSAGE)
+            return
         if self._held_step_index is not None:
             self._held_step_interacted = True
         if name == "BROWSE":
@@ -2926,22 +3011,24 @@ class SequencerController:
             if started:
                 safe_call(self._backend.end_undo_step)
 
-    def _start_step_hold(self, index: int) -> None:
+    def _make_step_hold_item(self, index: int):
         self._refresh_clip_state()
         state = self._clip_state
         message = _clip_kind_status(state.kind)
         if message is not None:
             self._report_status(message)
-            return
+            return None
         target = self._held_target_for_step(index)
         if target is not None:
-            self._held_step_original_target = target
-            self._held_step_target = target
-            self._held_step_new_event = False
-            self._held_step_was_empty_clip = False
-            self._held_step_clip_key = self._clip_copy_key()
-            self._held_step_clear_on_release = True
-            return
+            return _HeldStepBatchItem(
+                pad_index=index,
+                original=target,
+                draft=target,
+                new_event=False,
+                was_empty_clip=False,
+                clip_key=self._clip_copy_key(),
+                clear_on_release=True,
+            )
         selection = self._active_selection
         if (
             selection is None
@@ -2949,10 +3036,10 @@ class SequencerController:
             or state.kind is ClipKind.NONE
         ):
             self._report_status(NO_TARGET_CLIP_MESSAGE)
-            return
+            return None
         if state.kind not in (ClipKind.EMPTY, ClipKind.MIDI):
             self._report_status(NO_TARGET_CLIP_MESSAGE)
-            return
+            return None
         global_index = self._global_step_index(index)
         step_start = self._step_start(global_index)
         draft_notes = tuple(
@@ -2969,16 +3056,127 @@ class SequencerController:
             notes=draft_notes,
             root_pitch=self._selection_root_pitch(selection),
         )
-        self._held_step_original_target = draft
-        self._held_step_target = draft
-        self._held_step_new_event = True
-        self._held_step_was_empty_clip = state.kind is ClipKind.EMPTY
-        self._held_step_clip_key = (
-            self._clip_copy_key()
-            if state.kind is ClipKind.MIDI
-            else None
+        return _HeldStepBatchItem(
+            pad_index=index,
+            original=draft,
+            draft=draft,
+            new_event=True,
+            was_empty_clip=state.kind is ClipKind.EMPTY,
+            clip_key=(
+                self._clip_copy_key()
+                if state.kind is ClipKind.MIDI
+                else None
+            ),
+            clear_on_release=False,
         )
-        self._held_step_clear_on_release = False
+
+    def _current_batch_item_from_primary(self):
+        if (
+            self._held_step_original_target is None
+            or self._held_step_target is None
+        ):
+            return None
+        return _HeldStepBatchItem(
+            pad_index=self._held_step_index,
+            original=self._held_step_original_target,
+            draft=self._held_step_target,
+            new_event=self._held_step_new_event,
+            was_empty_clip=self._held_step_was_empty_clip,
+            clip_key=self._held_step_clip_key,
+            clear_on_release=self._held_step_clear_on_release,
+        )
+
+    def _start_step_hold(self, index: int) -> None:
+        item = self._make_step_hold_item(index)
+        if item is None:
+            return
+        self._held_step_original_target = item.original
+        self._held_step_target = item.draft
+        self._held_step_new_event = item.new_event
+        self._held_step_was_empty_clip = item.was_empty_clip
+        self._held_step_clip_key = item.clip_key
+        self._held_step_clear_on_release = item.clear_on_release
+
+    def _commit_step_batch(self, items) -> bool:
+        items = list(items)
+        if len(items) < 2:
+            return False
+        self._refresh_clip_state()
+        state = self._clip_state
+        new_items = [item for item in items if item.new_event]
+        clear_items = [item for item in items if not item.new_event]
+        if new_items:
+            empty_items = [item for item in new_items if item.was_empty_clip]
+            existing_items = [item for item in new_items if not item.was_empty_clip]
+            if empty_items and state.kind is not ClipKind.EMPTY:
+                self._report_status(STEP_EDIT_FAILED_MESSAGE)
+                return False
+            if existing_items:
+                current_key = self._clip_copy_key()
+                if state.kind is not ClipKind.MIDI or any(
+                    item.clip_key != current_key for item in existing_items
+                ):
+                    self._report_status(STEP_EDIT_FAILED_MESSAGE)
+                    return False
+        if clear_items and state.kind is not ClipKind.MIDI:
+            self._report_status(STEP_EDIT_FAILED_MESSAGE)
+            return False
+        add_notes = []
+        for item in new_items:
+            add_notes.extend(item.draft.notes)
+        clear_notes = []
+        for item in clear_items:
+            clear_notes.extend(item.original.notes)
+        added = False
+        cleared = False
+        with self._undo_transaction():
+            if new_items and state.kind is ClipKind.EMPTY:
+                if not self._create_target_clip():
+                    return False
+                self._refresh_clip_state()
+            if clear_notes:
+                cleared = self._remove_notes_batch(clear_notes)
+                if not cleared:
+                    self._report_status(STEP_EDIT_FAILED_MESSAGE)
+                    return False
+            else:
+                cleared = True
+            if add_notes:
+                added = safe_bool(
+                    self._backend.add_clip_notes, tuple(add_notes)
+                )
+                if not added:
+                    if clear_notes:
+                        safe_bool(
+                            self._backend.add_clip_notes, tuple(clear_notes)
+                        )
+                    self._report_status(STEP_EDIT_FAILED_MESSAGE)
+                    return False
+            else:
+                added = True
+        if not cleared or not added:
+            self._refresh_clip_state()
+            self._report_status(STEP_EDIT_FAILED_MESSAGE)
+            return False
+        self._last_copy_undo = None
+        self._refresh_clip_state()
+        self._render_pads()
+        steps = ", ".join(
+            str(item.original.step_index + 1)
+            for item in sorted(
+                items, key=lambda item: item.original.step_index
+            )
+        )
+        if new_items and not clear_items:
+            verb = "added"
+        elif clear_items and not new_items:
+            verb = "cleared"
+        else:
+            verb = "toggled"
+        self._show_info(
+            "F1: Steps %s %s — REVERSE to restore" % (steps, verb)
+        )
+        return True
 
     def _create_target_clip(self) -> bool:
         if self._working_loop_initialized:
@@ -3069,6 +3267,9 @@ class SequencerController:
         if delta == 0:
             return
         if self._pad_mode is PadMode.STEPS:
+            if self._step_batch_active():
+                self._show_info(MULTI_STEP_EDIT_MESSAGE)
+                return
             if self._held_step_index is not None:
                 self._edit_held_step(delta)
                 return

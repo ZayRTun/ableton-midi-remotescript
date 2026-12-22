@@ -2,6 +2,7 @@ import unittest
 
 from F1Main.controller import (
     LOOP_WRITE_FAILED_MESSAGE,
+    MULTI_STEP_EDIT_MESSAGE,
     OCTAVE_UNAVAILABLE_MESSAGE,
     STEP_EDIT_FAILED_MESSAGE,
     PadMode,
@@ -958,13 +959,22 @@ class StepEventRobustnessTests(unittest.TestCase):
         self.assertEqual([n.pitch for n in clip.notes], [60])
         self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
 
-        # A second pad press while a step is held is ignored until release.
+        # Pressing a second pad before any edit enters batch toggle mode:
+        # step 1 clears and step 2 adds, committed together when both release.
         c.handle(PadPress(index=0))
         c.handle(PadPress(index=1))
         self.assertEqual(c.held_step_index, 0)
+        self.assertEqual(c.pad_colour(0), PadColour.CYAN)
+        self.assertEqual(c.pad_colour(1), PadColour.CYAN)
         c.handle(PadRelease(index=0))
+        # Still pending while pad 2 remains held; nothing committed yet.
+        self.assertEqual([n.pitch for n in clip.notes], [60])
+        self.assertEqual([round(n.start_time, 3) for n in clip.notes], [0.0])
         c.handle(PadRelease(index=1))
-        self.assertEqual(clip.notes, [])
+        self.assertEqual(
+            [(n.pitch, round(n.start_time, 3)) for n in clip.notes],
+            [(60, 0.25)],
+        )
         self.assertEqual(c.held_step_index, None)
 
     def test_drum_steps_keep_layered_hits_and_edit_active_hit_only(self):
@@ -1111,6 +1121,229 @@ class SelectOctaveTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="S3"))
         self.assertEqual(controller.status_message, OCTAVE_UNAVAILABLE_MESSAGE)
         self.assertIn(OCTAVE_UNAVAILABLE_MESSAGE, logs)
+
+
+class MultiStepToggleTests(unittest.TestCase):
+    def _setup(self, notes=None, drums=False, with_clip=True):
+        track = _make_track(drums=drums)
+        clip = None
+        if with_clip:
+            clip = _clip(track, notes=notes)
+        song = _make_song([track])
+        if clip is not None:
+            clip._song = song
+        song.select_track(track, 0)
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        _tap(controller, "BROWSE")
+        return song, track, clip, controller, surface, logs, backend
+
+    def test_batch_adds_multiple_empty_steps_in_one_undo_group(self):
+        song, track, clip, c, surface, logs, backend = self._setup()
+        song.clear_undo_log()
+
+        c.handle(PadPress(index=0))
+        c.handle(PadPress(index=2))
+        c.handle(PadPress(index=4))
+        self.assertEqual(c.held_step_index, 0)
+        self.assertEqual(c.pad_colour(0), PadColour.CYAN)
+        self.assertEqual(c.pad_colour(2), PadColour.CYAN)
+        self.assertEqual(c.pad_colour(4), PadColour.CYAN)
+        self.assertEqual(clip.notes, [])
+
+        c.handle(PadRelease(index=0))
+        self.assertEqual(clip.notes, [])
+        self.assertEqual(c.pad_colour(0), PadColour.OFF)
+        self.assertEqual(c.pad_colour(2), PadColour.CYAN)
+        self.assertEqual(c.pad_colour(4), PadColour.CYAN)
+
+        c.handle(PadRelease(index=2))
+        self.assertEqual(clip.notes, [])
+        c.handle(PadRelease(index=4))
+
+        self.assertEqual(
+            [(n.pitch, round(n.start_time, 3)) for n in clip.notes],
+            [(60, 0.0), (60, 0.5), (60, 1.0)],
+        )
+        self.assertEqual(len(song.undo_groups), 1)
+        self.assertEqual(
+            [kind for kind, _payload in song.undo_groups[0].mutations],
+            ["add_notes"],
+        )
+        self.assertEqual(
+            surface.status_messages[-1],
+            "F1: Steps 1, 3, 5 added — REVERSE to restore",
+        )
+        self.assertEqual(c.held_step_index, None)
+        self.assertEqual(c.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(c.pad_colour(2), PadColour.BRIGHT_GREEN)
+        self.assertEqual(c.pad_colour(4), PadColour.BRIGHT_GREEN)
+
+    def test_batch_clears_occupied_steps_in_one_undo_group(self):
+        notes = [
+            {"pitch": 60, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+            {"pitch": 60, "start_time": 0.5, "duration": 0.25, "velocity": 100},
+        ]
+        song, track, clip, c, surface, logs, backend = self._setup(notes=notes)
+        song.clear_undo_log()
+        c.handle(PadPress(index=0))
+        c.handle(PadPress(index=2))
+        c.handle(PadRelease(index=0))
+        self.assertEqual(len(clip.notes), 2)
+        c.handle(PadRelease(index=2))
+        self.assertEqual(clip.notes, [])
+        self.assertEqual(len(song.undo_groups), 1)
+        self.assertEqual(
+            surface.status_messages[-1],
+            "F1: Steps 1, 3 cleared — REVERSE to restore",
+        )
+
+    def test_batch_mixed_add_and_clear_in_one_undo_group(self):
+        notes = [
+            {"pitch": 60, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+        ]
+        song, track, clip, c, surface, logs, backend = self._setup(notes=notes)
+        song.clear_undo_log()
+        c.handle(PadPress(index=0))  # clear step 1
+        c.handle(PadPress(index=4))  # add step 5
+        c.handle(PadRelease(index=0))
+        c.handle(PadRelease(index=4))
+        self.assertEqual(
+            [(n.pitch, round(n.start_time, 3)) for n in clip.notes],
+            [(60, 1.0)],
+        )
+        self.assertEqual(len(song.undo_groups), 1)
+        self.assertEqual(
+            surface.status_messages[-1],
+            "F1: Steps 1, 5 toggled — REVERSE to restore",
+        )
+
+    def test_batch_mixed_failure_restores_cleared_notes(self):
+        notes = [
+            {"pitch": 60, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+        ]
+        song, track, clip, c, surface, logs, backend = self._setup(notes=notes)
+        original_add = backend.add_clip_notes
+
+        def fail_batch(notes):
+            notes = list(notes)
+            if any(abs(float(n.start_time) - 1.0) < 1e-6 for n in notes):
+                return False
+            return original_add(notes)
+
+        backend.add_clip_notes = fail_batch
+        c.handle(PadPress(index=0))
+        c.handle(PadPress(index=4))
+        c.handle(PadRelease(index=0))
+        c.handle(PadRelease(index=4))
+        self.assertEqual(
+            [(n.pitch, round(n.start_time, 3)) for n in clip.notes],
+            [(60, 0.0)],
+        )
+        self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
+
+    def test_batch_empty_clip_creates_clip_once_and_adds_notes(self):
+        song, track, _clip_obj, c, surface, logs, backend = self._setup(
+            with_clip=False
+        )
+        slot = track.clip_slots[0]
+        self.assertFalse(slot.has_clip)
+        song.clear_undo_log()
+        c.handle(PadPress(index=0))
+        c.handle(PadPress(index=2))
+        c.handle(PadRelease(index=0))
+        c.handle(PadRelease(index=2))
+        self.assertTrue(slot.has_clip)
+        self.assertEqual(slot.clip.length, 4.0)
+        self.assertEqual(
+            [(n.pitch, round(n.start_time, 3)) for n in slot.clip.notes],
+            [(60, 0.0), (60, 0.5)],
+        )
+        self.assertEqual(len(song.undo_groups), 1)
+        self.assertEqual(
+            [kind for kind, _payload in song.undo_groups[0].mutations],
+            ["create_clip", "add_notes"],
+        )
+        self.assertEqual(
+            surface.status_messages[-1],
+            "F1: Steps 1, 3 added — REVERSE to restore",
+        )
+
+    def test_batch_drum_clears_and_adds_only_active_voice(self):
+        notes = [
+            {"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100},
+            {"pitch": 38, "start_time": 0.0, "duration": 0.25, "velocity": 90},
+        ]
+        song, track, clip, c, surface, logs, backend = self._setup(
+            notes=notes, drums=True
+        )
+        c.handle(PadPress(index=0))  # clear active hit 36 at step 1
+        c.handle(PadPress(index=4))  # add active hit 36 at step 5
+        c.handle(PadRelease(index=0))
+        c.handle(PadRelease(index=4))
+        self.assertEqual(
+            sorted((n.pitch, round(n.start_time, 3)) for n in clip.notes),
+            [(36, 1.0), (38, 0.0)],
+        )
+
+    def test_batch_blocks_edit_controls_and_single_edit_ignores_second_pad(self):
+        song, track, clip, c, surface, logs, backend = self._setup()
+        armed_before = c.armed_step_parameter
+        c.handle(PadPress(index=0))
+        c.handle(PadPress(index=2))
+        c.handle(EncoderDelta(delta=1))
+        self.assertEqual(surface.status_messages[-1], MULTI_STEP_EDIT_MESSAGE)
+        self.assertEqual(clip.notes, [])
+        c.handle(ButtonPress(name="SIZE"))
+        self.assertEqual(c.armed_step_parameter, armed_before)
+        self.assertEqual(surface.status_messages[-1], MULTI_STEP_EDIT_MESSAGE)
+        step_page_before = c.step_page
+        tap_s1 = ButtonPress(name="S1")
+        c.handle(tap_s1)
+        c.handle(ButtonRelease(name="S1"))
+        self.assertEqual(c.step_page, step_page_before)
+        self.assertEqual(surface.status_messages[-1], MULTI_STEP_EDIT_MESSAGE)
+        c.handle(PadRelease(index=0))
+        c.handle(PadRelease(index=2))
+        self.assertEqual(
+            [(n.pitch, round(n.start_time, 3)) for n in clip.notes],
+            [(60, 0.0), (60, 0.5)],
+        )
+
+        # Single pad + encoder edit locks out a second pad until release.
+        track2 = _make_track()
+        clip2 = _clip(
+            track2,
+            notes=[
+                {
+                    "pitch": 60,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 100,
+                }
+            ],
+        )
+        song2 = _make_song([track2])
+        song2.select_track(track2, 0)
+        c2, surface2, logs2, backend2 = build_controller(
+            song=song2, bridge=FakeNoteBridge()
+        )
+        _tap(c2, "BROWSE")
+        _arm_parameter(c2, StepParameter.VELOCITY)
+        c2.handle(PadPress(index=0))
+        c2.handle(EncoderDelta(delta=1))
+        self.assertEqual(
+            [n.velocity for n in c2.held_step_notes], [101]
+        )
+        c2.handle(PadPress(index=2))
+        c2.handle(PadRelease(index=2))
+        c2.handle(PadRelease(index=0))
+        self.assertEqual(
+            [(n.pitch, round(n.start_time, 3), n.velocity) for n in clip2.notes],
+            [(60, 0.0, 101)],
+        )
 
 
 if __name__ == "__main__":

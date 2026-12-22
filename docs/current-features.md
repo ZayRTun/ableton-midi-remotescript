@@ -264,7 +264,18 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
     `F1Main: failed to edit the selected clip` (context/mode changes simply
     discard the draft). Pitch-follow active selection changes only after a
     successful commit.
-  - A second pad press while one step is held is ignored until release.
+  - **Multi-step toggle**: pressing additional step pads before any encoder,
+    SIZE, or S-preset interaction enters batch toggle mode. All held pads are
+    cyan; encoder/SIZE/S1-S4 are ignored with status
+    `F1: Multi-step toggle — release step pads before editing`. Releasing pads
+    leaves the batch pending until all held pads release, then toggles each
+    affected step for the active voice/selection in one undo group: empty
+    steps add the active event, occupied steps clear it, mixed add/clear is
+    supported. Empty clip creation happens once inside the same undo group;
+    add failure restores cleared notes. Batch status is
+    `F1: Steps 1, 3 added/cleared/toggled — REVERSE to restore`.
+  - Once a single held step has been edited (encoder/preset/SIZE), a second
+    pad press is ignored until release, preserving single-step edit safety.
   - Empty steps and absent active drum hits are also drafted in memory: the
     clip is created (if needed) and final notes are added only on release, so
     the whole press-edit-release gesture is one undo action.
@@ -789,7 +800,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (624 tests).
+  (631 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

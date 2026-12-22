@@ -339,6 +339,19 @@
 - [ ] **ST11 — Steps encoder + held step is edit, not selection cycle**:
   Hold a step pad and turn the encoder: confirm it edits the held step's
   armed parameter (section 7) and does **not** change the active selection.
+- [ ] **ST11b — Multi-step toggle**: In Steps, press and hold two or more
+      step pads together (e.g. steps 1 and 3) before touching encoder/SIZE/S:
+      all held pads cyan. Pressing encoder/SIZE/S1 shows
+      `F1: Multi-step toggle — release step pads before editing` and does not
+      edit or cycle. Release one pad first: batch remains pending with other
+      pads cyan and clip unchanged; release the last pad: all selected empty
+      steps add the active voice/note/chord and occupied steps clear it in one
+      undo group, status `F1: Steps 1, 3 added/cleared/toggled — REVERSE to
+      restore`. Mixed add+clear works; empty clip creates once in the same undo
+      group; add failure restores cleared notes. Hold one step + edit with
+      encoder first, then press a second pad: second pad is ignored until
+      release and only the first step commits.
+
 - [ ] **ST12 — Steps mode is silent regardless of bridge**: With the bridge
   present or disabled/missing, toggling steps ON/OFF creates/removes
   clip/notes and updates pad colour with no sound and no bridge note log. If
