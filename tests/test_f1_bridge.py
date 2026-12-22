@@ -120,6 +120,28 @@ class F1BridgeShellTests(unittest.TestCase):
             [(0x90, 62, 90), (0x80, 62, 0)],
         )
 
+    def test_disconnect_releases_active_notes_before_closing(self):
+        self.bridge_module.HelperMidiOutput = FakeHelperMidiOutput
+        bridge = self.create_instance(self.c_instance)
+        output = FakeHelperMidiOutput.instances[0]
+
+        bridge.send_note_on(60, velocity=100, channel=0)
+        bridge.send_note_on(62, velocity=100, channel=1)
+        bridge.send_note(64, velocity=100, channel=0, duration=0.25)
+        bridge.disconnect()
+
+        self.assertEqual(
+            output.messages,
+            [
+                (0x90, 60, 100),
+                (0x91, 62, 100),
+                (0x90, 64, 100),
+                (0x80, 60, 0),
+                (0x80, 64, 0),
+                (0x81, 62, 0),
+            ],
+        )
+
     def test_coremidi_init_failure_logs_and_falls_back(self):
         class FailingHelperMidiOutput:
             def __init__(self, helper_path, destination_substring):

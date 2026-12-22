@@ -24,6 +24,7 @@ class F1Bridge(ControlSurface):
     def __init__(self, c_instance, midi_output=None):
         super(F1Bridge, self).__init__(c_instance)
         self._midi_output = midi_output
+        self._active_notes = set()
         if self._midi_output is None:
             self._midi_output = self._create_helper_output()
         if self._midi_output is not None:
@@ -63,6 +64,7 @@ class F1Bridge(ControlSurface):
         self._send_midi(message)
 
     def disconnect(self):
+        self.release_all_notes()
         output = self._midi_output
         self._midi_output = None
         if output is not None:
@@ -81,14 +83,22 @@ class F1Bridge(ControlSurface):
         note = max(0, min(127, int(note)))
         velocity = max(1, min(127, int(velocity)))
         channel = int(channel) & 0x0F
+        self._active_notes.add((channel, note))
         self._emit_midi((0x90 | channel, note, velocity))
         self.log_message("F1Bridge note on note=%d vel=%d ch=%d" % (note, velocity, channel))
 
     def send_note_off(self, note, channel=0):
         note = max(0, min(127, int(note)))
         channel = int(channel) & 0x0F
+        self._active_notes.discard((channel, note))
         self._emit_midi((0x80 | channel, note, 0))
         self.log_message("F1Bridge note off note=%d ch=%d" % (note, channel))
+
+    def release_all_notes(self):
+        notes = sorted(self._active_notes)
+        self._active_notes.clear()
+        for channel, note in notes:
+            self._emit_midi((0x80 | channel, note, 0))
 
     def send_note(self, note, velocity=100, channel=0, duration=0.25):
         note = max(0, min(127, int(note)))

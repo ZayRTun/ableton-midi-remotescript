@@ -101,6 +101,7 @@ class ShiftPage:
         toggle_recording=None,
         on_track_context_changed=None,
         create_session_clip=None,
+        panic=None,
         session_highlight=None,
         clock=None,
     ):
@@ -116,6 +117,7 @@ class ShiftPage:
         self._toggle_recording_callback = toggle_recording
         self._on_track_context_changed = on_track_context_changed
         self._create_session_clip_callback = create_session_clip
+        self._panic_callback = panic
         self._session_highlight_callback = session_highlight
 
         self._pad_layer = ShiftPadLayer.CLIP_GRID
@@ -178,6 +180,13 @@ class ShiftPage:
     @property
     def window_state(self):
         return self._window_state
+
+    @property
+    def has_pressed_controls(self) -> bool:
+        return bool(self._pressed_buttons or self._s_encoder_used)
+
+    def clear_pressed_state(self) -> None:
+        self._clear_pressed_state()
 
     def pad_colour(self, index: int):
         if not 0 <= index < SHIFT_PAD_COUNT:
@@ -610,6 +619,14 @@ class ShiftPage:
     # -- Buttons and LEDs ----------------------------------------------
     def _handle_button_press(self, name: str) -> None:
         if name not in SHIFT_BUTTON_NAMES or name in self._pressed_buttons:
+            return
+        if name == "ENCODER_PUSH" and "TYPE" in self._pressed_buttons:
+            # TYPE + ENCODER_PUSH panic gesture on the session page.
+            self._pressed_buttons.add(name)
+            self._clear_pressed_state()
+            callback = self._panic_callback
+            if callable(callback):
+                safe_call(callback)
             return
         self._pressed_buttons.add(name)
         if name == "BROWSE":

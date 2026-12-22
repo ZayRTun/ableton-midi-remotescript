@@ -6,10 +6,13 @@ from F1Main.controller import (
     AUDIO_CLIP_MESSAGE,
     CLIP_CREATE_FAILED_MESSAGE,
     EMPTY_DRUM_PAD_MESSAGE,
+    INPUT_STALE_TIMEOUT_SECONDS,
     MISSING_BRIDGE_MESSAGE,
     NO_DRUM_VOICES_MESSAGE,
     NO_TARGET_CLIP_MESSAGE,
     NON_MIDI_CLIP_MESSAGE,
+    PANIC_MESSAGE,
+    STALE_INPUT_MESSAGE,
     STEP_AUDITION_DURATION,
     STEP_EDIT_FAILED_MESSAGE,
     MelodicPickerMode,
@@ -34,7 +37,7 @@ from tests.fakes.live import (
     make_drum_rack,
 )
 from tests.fakes.surface import FakeNoteBridge
-from tests.fixtures import build_controller, drum_song, melodic_song
+from tests.fixtures import FakeClock, build_controller, drum_song, melodic_song
 
 
 def _press_each_pad(controller, bridge, surface):
@@ -48,6 +51,52 @@ def _press_each_pad(controller, bridge, surface):
         controller.handle(PadRelease(index=index))
     return notes, degrees
 
+
+class InputWatchdogAndPanicTests(unittest.TestCase):
+    def test_stale_held_pad_is_released_by_watchdog(self):
+        song, track = melodic_song()
+        bridge = FakeNoteBridge()
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge, clock=clock
+        )
+        controller.handle(PadPress(index=0))
+        self.assertEqual(bridge.events[0][0], "on")
+
+        clock.advance(INPUT_STALE_TIMEOUT_SECONDS + 0.1)
+        controller.tick()
+
+        self.assertEqual(bridge.events[-1][0], "off")
+        self.assertIn(STALE_INPUT_MESSAGE, logs)
+        self.assertIn(STALE_INPUT_MESSAGE, surface.status_messages)
+        # A later release is harmless.
+        controller.handle(PadRelease(index=0))
+
+    def test_type_plus_encoder_push_releases_inputs_without_type_action(self):
+        song, track = melodic_song()
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        controller.handle(PadPress(index=0))
+        controller.handle(ButtonPress(name="TYPE"))
+        controller.handle(ButtonPress(name="ENCODER_PUSH"))
+
+        self.assertEqual(bridge.events[-1][0], "off")
+        self.assertIn(PANIC_MESSAGE, logs)
+        self.assertIn(PANIC_MESSAGE, surface.status_messages)
+        controller.handle(ButtonRelease(name="TYPE"))
+        self.assertEqual(controller.picker_mode, MelodicPickerMode.NOTES)
+
+    def test_watchdog_does_not_fire_for_idle_controller(self):
+        song, track = melodic_song()
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song=song, clock=clock
+        )
+        clock.advance(INPUT_STALE_TIMEOUT_SECONDS * 2)
+        controller.tick()
+        self.assertNotIn(STALE_INPUT_MESSAGE, logs)
 
 class StepsModeTests(unittest.TestCase):
     def test_empty_slot_first_on_step_creates_one_bar_clip_without_audition(self):

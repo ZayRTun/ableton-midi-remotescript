@@ -127,6 +127,9 @@ MODIFIER_UNAVAILABLE_MESSAGE = (
     "F1Main: S1/S2 require Melodic Chords Select mode"
 )
 STEP_PARAMETER_NO_TARGET_MESSAGE = "F1Main: no held step notes to edit"
+STALE_INPUT_MESSAGE = "F1Main: released stale input state"
+PANIC_MESSAGE = "F1: Panic — released held controls"
+INPUT_STALE_TIMEOUT_SECONDS = 8.0
 OCTAVE_UNAVAILABLE_MESSAGE = "F1Main: octave requires Melodic Select mode"
 LOOP_WRITE_FAILED_MESSAGE = "F1Main: failed to set clip loop length"
 COPY_NOTHING_MESSAGE = "F1: Nothing to copy — no extended pages"
@@ -294,6 +297,7 @@ class SequencerController:
         self._last_copy_undo = None
         self._info_message = None
         self._suppress_pending_loop_inheritance = False
+        self._last_input_time = self._now()
         self._shift_page = ShiftPage(
             backend=self._backend,
             device_controls=self._device_controls,
@@ -306,6 +310,7 @@ class SequencerController:
             toggle_recording=self._toggle_shift_recording,
             on_track_context_changed=self._on_shift_track_context_changed,
             create_session_clip=self._on_shift_create_session_clip,
+            panic=self.panic_release_inputs,
             session_highlight=session_highlight,
             clock=self._clock,
         )
@@ -467,22 +472,69 @@ class SequencerController:
         if bridge is None:
             self._report_missing_bridge(log=True)
 
-    def release_all(self) -> None:
+    def _has_pressed_input_state(self) -> bool:
+        return bool(
+            self._held_pads
+            or self._held_step_index is not None
+            or self._capture_pressed
+            or self._type_pressed_at is not None
+            or self._s_pressed
+            or self._shift_page.has_pressed_controls
+        )
+
+    def _release_held_inputs(
+        self, message: str | None = None, render: bool = True
+    ) -> None:
         held = self._held_pads
         self._held_pads = {}
         self._reset_held_step_state()
+        self._s_pressed.clear()
+        self._s_suppressed.clear()
+        self._s_chord_consumed = False
+        self._capture_pressed = False
+        self._capture_bank_used = False
+        self._type_pressed_at = None
+        self._type_hold_triggered = False
+        if getattr(self, "_shift_page", None) is not None:
+            self._shift_page.clear_pressed_state()
+        if self._bridge is not None:
+            for notes in held.values():
+                for note in notes:
+                    self._bridge.send_note_off(note, channel=0)
+            release_all_notes = getattr(
+                self._bridge, "release_all_notes", None
+            )
+            if callable(release_all_notes):
+                safe_call(release_all_notes)
+        self._last_input_time = self._now()
+        if render and self._active_page == PAGE_BASIC:
+            self._render_pads()
+            self._render_button_leds()
+            self._refresh_display()
+        if message is not None:
+            self._report_status(message)
+
+    def release_all(self) -> None:
+        self._release_held_inputs(render=False)
         if getattr(self, "_shift_page", None) is not None:
             self._shift_page.release_all()
-        if self._bridge is None:
+
+    def panic_release_inputs(self) -> None:
+        """Release all held inputs/notes immediately (live-show panic)."""
+        self._release_held_inputs(PANIC_MESSAGE)
+
+    def _check_input_watchdog(self) -> None:
+        if not self._has_pressed_input_state():
             return
-        for notes in held.values():
-            for note in notes:
-                self._bridge.send_note_off(note, channel=0)
+        if self._now() - self._last_input_time < INPUT_STALE_TIMEOUT_SECONDS:
+            return
+        self._release_held_inputs(STALE_INPUT_MESSAGE)
 
     def handle(self, event) -> None:
         if isinstance(event, Refresh):
             self._refresh_state()
             return
+        self._last_input_time = self._now()
         page = getattr(event, "page", PAGE_BASIC)
         if page == PAGE_SHIFT:
             self._activate_page(PAGE_SHIFT)
@@ -584,6 +636,7 @@ class SequencerController:
 
     def tick(self) -> None:
         """Refresh playback feedback and display expiry without resetting selection."""
+        self._check_input_watchdog()
         self._update_type_hold()
         observed_mode = safe_call(self._backend.selected_track_mode)
         if (
@@ -1807,6 +1860,11 @@ class SequencerController:
         self._on_pad_release(index)
 
     def _dispatch_button_press(self, name: str) -> None:
+        if name == "ENCODER_PUSH" and self._type_pressed_at is not None:
+            # TYPE + ENCODER_PUSH is a live-show panic gesture: release all
+            # held inputs/notes and suppress the TYPE tap/hold action.
+            self.panic_release_inputs()
+            return
         if (
             self._pad_mode is PadMode.STEPS
             and not self._overlay_active
@@ -1924,7 +1982,7 @@ class SequencerController:
     def _enter_overlay(self) -> None:
         if self._overlay_active or not self._in_melodic_select():
             return
-        self.release_all()
+        self._release_held_inputs()
         self._overlay_mode = OverlayMode.SCALE_KEY
         self._sync_overlay_bank()
         self._render_pads()

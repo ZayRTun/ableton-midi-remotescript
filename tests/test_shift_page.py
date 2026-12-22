@@ -29,6 +29,7 @@ from F1Main.palette import (
     SOLO_OFF,
     SOLO_ON,
 )
+from F1Main.controller import PANIC_MESSAGE
 from F1Main.shift_page import (
     BANK_LAYER_MESSAGE,
     TRACK_VOLUME_FADER_MAX_CC,
@@ -1283,6 +1284,23 @@ class ShiftMixerTests(unittest.TestCase):
         controller.handle(shift_button("S2"))
         controller.handle(shift_button_release("S2"))
         self.assertIn("no clip playing", surface.status_messages[-1])
+
+    def test_shift_type_plus_encoder_push_triggers_panic_not_stop_all(self):
+        song, tracks, _returns = make_shift_song(4, 4, 2)
+        slot = add_clip(tracks[0], 0)
+        slot.fire()
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+
+        controller.handle(shift_button("TYPE"))
+        self.assertTrue(controller.shift_page.has_pressed_controls)
+        controller.handle(shift_button("ENCODER_PUSH"))
+
+        self.assertFalse(controller.shift_page.has_pressed_controls)
+        self.assertIn(PANIC_MESSAGE, logs)
+        self.assertIn(PANIC_MESSAGE, surface.status_messages)
+        self.assertTrue(slot.is_playing)
+        self.assertEqual(tracks[0].stop_all_calls, 0)
 
     def test_s_button_blinks_while_stop_is_pending(self):
         song, tracks, _returns = make_shift_song(4, 4, 2)
