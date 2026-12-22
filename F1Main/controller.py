@@ -2443,11 +2443,11 @@ class SequencerController:
         except ValueError:
             return
         parameter = self._armed_step_parameter
-        global_index = self._global_step_index(self._held_step_index)
         target = self._held_step_target
-        if target is None or target.step_index != global_index:
+        if target is None:
             self._report_status(STEP_PARAMETER_NO_TARGET_MESSAGE)
             return
+        global_index = target.step_index
         edit = apply_held_step_preset(
             parameter,
             target,
@@ -2876,10 +2876,11 @@ class SequencerController:
             return
         self._report_status(NO_TRACK_MODE_MESSAGE)
 
-    def _held_target_for_step(self, index: int) -> HeldStepTarget | None:
+    def _held_target_at_global_index(
+        self, global_index: int
+    ) -> HeldStepTarget | None:
         if self._clip_state.kind is not ClipKind.MIDI:
             return None
-        global_index = self._global_step_index(index)
         notes = self._step_event_notes(self._clip_state.notes, global_index)
         if self._track_mode is TrackMode.DRUM:
             selection = self._active_selection
@@ -2893,6 +2894,11 @@ class SequencerController:
             step_index=global_index,
             notes=notes,
             root_pitch=self._step_event_root_pitch(notes),
+        )
+
+    def _held_target_for_step(self, index: int) -> HeldStepTarget | None:
+        return self._held_target_at_global_index(
+            self._global_step_index(index)
         )
 
     def _step_event_root_pitch(self, event_notes) -> int | None:
@@ -3028,12 +3034,7 @@ class SequencerController:
     def _edit_held_step(self, delta: int) -> None:
         self._held_step_interacted = True
         target = self._held_step_target
-        expected_index = (
-            self._global_step_index(self._held_step_index)
-            if self._held_step_index is not None
-            else None
-        )
-        if target is None or target.step_index != expected_index:
+        if target is None:
             self._report_status(STEP_PARAMETER_NO_TARGET_MESSAGE)
             return
         parameter = self._armed_step_parameter
@@ -3181,8 +3182,7 @@ class SequencerController:
             ):
                 self._report_status(STEP_EDIT_FAILED_MESSAGE)
                 return False
-            local_index = draft.step_index % STEPS_PER_PAGE
-            if self._held_target_for_step(local_index) is not None:
+            if self._held_target_at_global_index(draft.step_index) is not None:
                 self._report_status(STEP_EDIT_FAILED_MESSAGE)
                 return False
         notes = tuple(draft.notes)
@@ -3383,9 +3383,15 @@ class SequencerController:
                     (step - 1) // STEPS_PER_PAGE,
                 ),
             )
-            if self._auto_follow and self._pad_mode is PadMode.STEPS:
+            if (
+                self._auto_follow
+                and self._pad_mode is PadMode.STEPS
+                and self._held_step_index is None
+            ):
                 # Follow only when the playhead enters a new page. A manual
                 # page tap overrides the view until the next page boundary.
+                # Holding a step locks the page so the draft's global step
+                # index and visible pad stay stable until release.
                 if play_page != self._auto_follow_playing_page:
                     self._step_page = play_page
                 self._auto_follow_playing_page = play_page

@@ -87,6 +87,55 @@ def _step_pad(controller, index, hold=False):
         controller.handle(PadRelease(index=index))
 
 
+class StepAutoFollowHoldTests(unittest.TestCase):
+    def test_auto_follow_page_change_is_locked_while_step_held(self):
+        track = _make_track(slots=1)
+        clip = _clip(
+            track,
+            0,
+            length=8.0,
+            notes=[
+                {"pitch": 60, "start_time": 0.0, "duration": 0.25, "velocity": 100}
+            ],
+        )
+        song = _make_song([track])
+        clip._song = song
+        song.select_track(track, 0)
+        controller, surface, logs, backend = build_controller(song=song)
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(ButtonRelease(name="BROWSE"))
+        for name in ("S1", "S2", "S3", "S4"):
+            controller.handle(ButtonPress(name=name))
+        for name in ("S1", "S2", "S3", "S4"):
+            controller.handle(ButtonRelease(name=name))
+        self.assertTrue(controller.auto_follow)
+        self.assertEqual(controller.sequence_steps, 32)
+
+        controller.handle(PadPress(index=0))
+        self.assertEqual(controller.step_page, 1)
+        self.assertEqual(len(controller.held_step_notes), 1)
+
+        slot = track.clip_slots[0]
+        slot.is_playing = True
+        track.playing_slot_index = 0
+        song.start_playing()
+        clip.playing_position = 5.0  # step 21 -> page 2
+        controller.tick()
+
+        self.assertEqual(controller.playhead_step, 21)
+        self.assertEqual(controller.step_page, 1)
+        before = controller.held_step_notes
+        controller.handle(EncoderDelta(delta=1))
+        self.assertNotEqual(controller.held_step_notes, before)
+        self.assertNotEqual(
+            controller.status_message,
+            "F1Main: no held step notes to edit",
+        )
+
+        controller.handle(PadRelease(index=0))
+        controller.tick()
+        self.assertEqual(controller.step_page, 2)
+
 class SequenceLengthTests(unittest.TestCase):
     def _setup(self, length=4.0, pending=False):
         track = _make_track()
