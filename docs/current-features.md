@@ -255,14 +255,15 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 
 Defaults depend on track mode:
 
-- Drum track: **Velocity**; cycle Velocity -> Gate -> Ratchet -> Nudge.
+- Drum track: **Velocity**; cycle Velocity -> Gate -> Ratchet -> Ratchet
+  Decay -> Nudge.
 - Melodic Notes/Chords track: **Pitch**; cycle Velocity -> Gate -> Pitch ->
-  Ratchet -> Nudge.
+  Ratchet -> Ratchet Decay -> Nudge.
 - Defaults reset when track type/mode changes (including startup); moving
   between tracks of the same type preserves the current armed parameter.
-- `SIZE` shows parameter code 1-5 (stable identities: 1 Velocity, 2 Gate,
-  3 Pitch, 4 Nudge, 5 Ratchet) and status
-  `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Ratchet/Nudge`.
+- `SIZE` shows parameter code 1-6 (stable identities: 1 Velocity, 2 Gate,
+  3 Pitch, 4 Nudge, 5 Ratchet, 6 Ratchet Decay) and status
+  `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Ratchet/Ratchet Decay/Nudge`.
 
 Held-step encoder and presets:
 
@@ -272,6 +273,7 @@ Held-step encoder and presets:
 | Gate | see Gate below | 1 step | 2 steps | 4 steps | Slide (Melodic Notes); 16 steps (Chords/Drum) |
 | Pitch (Melodic only) | +/-1 scale degree, clamp MIDI 0-127 | -2 oct | -1 oct | +1 oct | +2 oct |
 | Ratchet | +/-1, clamp 1-4 | 1x | 2x | 3x | 4x |
+| Ratchet Decay | +/-1%, clamp 0-99% (0 while Ratchet=1) | 0% (off) | 33% | 66% | 99% |
 | Nudge | +/-1%, clamp 0-99% | 0% | 33% | 66% | 99% |
 
 - Pitch transposes the step event diatonically, stays in scale, and updates the
@@ -309,6 +311,16 @@ Held-step encoder and presets:
     release; failure rolls back and keeps original notes. Page copy, signature
     checks, note updates, and undo validation preserve all ratchet copies and
     other Live note fields.
+- **Ratchet Decay**: optional linear velocity decay across ratchet hits;
+  default `0` (flat). Display/status `F1: Ratchet decay off` for 0 or
+  `F1: Ratchet decay N%`; encoder `±1%`; presets 0/33/66/99. Base Velocity sets
+  the first hit; hit `i` of N is `round(base × (1 - (D/100) × i/(N-1)))` with
+  floor 1 (except base 0). For 4 hits, base 100: D=50 -> `100, 83, 67, 50`;
+  D=99 -> `100, 67, 34, 1`. Readback infers linear decay only when all pitch
+  groups are non-increasing and match the same linear ramp within tolerance;
+  otherwise it reads 0. Editing Velocity re-applies the current decay to the
+  new base; changing Ratchet count preserves decay; single-hit steps clamp
+  decay to 0. Held-step draft/undo/page-copy rules match other parameters.
 - Note: Live 12 Lite does not expose or honour note Probability/Chance, so the
   F1 exposes Ratchet instead; backend note edits still preserve any existing
   Live note probability field on untouched notes.
@@ -425,7 +437,7 @@ Held-step encoder and presets:
   option number 1-N.
 - Informational status uses `F1: ...`; errors use `F1Main: ...`.
 - `SIZE` status:
-  `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Ratchet/Nudge`.
+  `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Ratchet/Ratchet Decay/Nudge`.
 - Scale/selection status: `F1: Clip/Pending scale — ...` and
   `F1: <selection> — ...`.
 - Page status: `F1: Page N/4 — steps X-Y` with inactive/auto-follow suffixes.
@@ -751,7 +763,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (621 tests).
+  (626 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

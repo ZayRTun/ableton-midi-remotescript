@@ -1066,6 +1066,7 @@ class StepParameterStatusTests(unittest.TestCase):
         c.handle(ButtonPress(name="BROWSE"))
         for expected_label in (
             "Ratchet",
+            "Ratchet Decay",
             "Nudge",
             "Velocity",
             "Gate/Length",

@@ -76,14 +76,16 @@ DRUM_ARMED_PRESSES = {
     "velocity": 0,
     "gate": 1,
     "ratchet": 2,
-    "nudge": 3,
+    "ratchet_decay": 3,
+    "nudge": 4,
 }
 MELODIC_ARMED_PRESSES = {
-    "velocity": 3,
-    "gate": 4,
+    "velocity": 4,
+    "gate": 5,
     "pitch": 0,
     "ratchet": 1,
-    "nudge": 2,
+    "ratchet_decay": 2,
+    "nudge": 3,
 }
 
 
@@ -102,17 +104,17 @@ def prepare_picker(controller, chords):
 
 
 class SizeParameterCycleTests(unittest.TestCase):
-    def test_melodic_notes_size_cycles_with_ratchet_code(self):
+    def test_melodic_notes_size_cycles_with_ratchet_and_decay_codes(self):
         song, track = melodic_song()
         controller, surface, logs, backend = build_controller(song=song)
 
         codes = []
-        for _ in range(5):
+        for _ in range(6):
             controller.handle(ButtonPress(name="SIZE"))
             codes.append(controller.display_value)
 
-        self.assertEqual(codes, [5, 4, 1, 2, 3])
-        self.assertEqual(surface.displays, [5, 4, 1, 2, 3])
+        self.assertEqual(codes, [5, 6, 4, 1, 2, 3])
+        self.assertEqual(surface.displays, [5, 6, 4, 1, 2, 3])
 
     def test_melodic_chords_size_cycles_same_order(self):
         song, track = melodic_song()
@@ -121,23 +123,23 @@ class SizeParameterCycleTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="TYPE"))
 
         codes = []
-        for _ in range(5):
+        for _ in range(6):
             controller.handle(ButtonPress(name="SIZE"))
             codes.append(controller.display_value)
 
-        self.assertEqual(codes, [5, 4, 1, 2, 3])
+        self.assertEqual(codes, [5, 6, 4, 1, 2, 3])
 
-    def test_drum_size_cycles_with_ratchet_skipping_pitch(self):
+    def test_drum_size_cycles_with_ratchet_and_decay_skipping_pitch(self):
         song, track = drum_song()
         controller, surface, logs, backend = build_controller(song=song)
 
         codes = []
-        for _ in range(4):
+        for _ in range(5):
             controller.handle(ButtonPress(name="SIZE"))
             codes.append(controller.display_value)
 
-        self.assertEqual(codes, [2, 5, 4, 1])
-        self.assertEqual(surface.displays, [2, 5, 4, 1])
+        self.assertEqual(codes, [2, 5, 6, 4, 1])
+        self.assertEqual(surface.displays, [2, 5, 6, 4, 1])
 
     def test_changing_armed_parameter_never_rewrites_existing_steps(self):
         for mode in ("drum", "melodic_notes", "chords"):
@@ -1056,7 +1058,7 @@ class NudgeParameterTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=-1))
         self.assertEqual(controller.display_value, 0)
         self.assertEqual(live_notes_at_step(controller, track, 1)[0].start_time, 0.25)
-        self.assertEqual(surface.displays, [5, 4, 99, 99, 0, 0])
+        self.assertEqual(surface.displays, [5, 6, 4, 99, 99, 0, 0])
         self.assertEqual(
             [(n.pitch, n.start_time, n.velocity) for n in live_notes_at_step(controller, track, 0)],
             [(60, 0.0, 55)],
@@ -1532,6 +1534,215 @@ class RatchetParameterTests(unittest.TestCase):
                 [note(60, index * 0.05) for index in range(5)], 0
             ),
             1,
+        )
+
+
+class RatchetDecayParameterTests(unittest.TestCase):
+    def _ratcheted_song(self, velocities=(100, 100, 100, 100)):
+        song, track = melodic_song(root_note=0)
+        starts = (0.0, 0.0625, 0.125, 0.1875)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": start,
+                    "duration": 0.0625,
+                    "velocity": velocity,
+                }
+                for start, velocity in zip(starts, velocities)
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        return song, track, controller, surface, logs, backend
+
+    def test_ratchet_decay_encoder_ramps_velocities_on_release(self):
+        song, track, controller, surface, logs, backend = (
+            self._ratcheted_song()
+        )
+        press_size(controller, MELODIC_ARMED_PRESSES["ratchet_decay"])
+
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=50))
+        self.assertEqual(controller.display_value, 50)
+        self.assertEqual(
+            surface.status_messages[-1], "F1: Ratchet decay 50%"
+        )
+        self.assertEqual(
+            [note.velocity for note in controller.held_step_notes],
+            [100, 83, 67, 50],
+        )
+        # Live notes remain untouched until release.
+        self.assertEqual(
+            [note.velocity for note in notes_at_step(track, 0)],
+            [100, 100, 100, 100],
+        )
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(
+            [note.velocity for note in notes_at_step(track, 0)],
+            [100, 83, 67, 50],
+        )
+
+    def test_ratchet_decay_presets_and_off_status(self):
+        song, track, controller, surface, logs, backend = (
+            self._ratcheted_song()
+        )
+        press_size(controller, MELODIC_ARMED_PRESSES["ratchet_decay"])
+        controller.handle(PadPress(index=0))
+        for button, expected, velocities in (
+            ("S2", 33, [100, 89, 78, 67]),
+            ("S3", 66, [100, 78, 56, 34]),
+            ("S4", 99, [100, 67, 34, 1]),
+            ("S1", 0, [100, 100, 100, 100]),
+        ):
+            controller.handle(ButtonPress(name=button))
+            controller.handle(ButtonRelease(name=button))
+            self.assertEqual(controller.display_value, expected)
+            if expected == 0:
+                self.assertEqual(
+                    surface.status_messages[-1], "F1: Ratchet decay off"
+                )
+            else:
+                self.assertEqual(
+                    surface.status_messages[-1],
+                    "F1: Ratchet decay %d%%" % expected,
+                )
+            self.assertEqual(
+                [note.velocity for note in controller.held_step_notes],
+                velocities,
+            )
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(
+            [note.velocity for note in notes_at_step(track, 0)],
+            [100, 100, 100, 100],
+        )
+
+    def test_ratchet_decay_readback_velocity_edit_and_count_change(self):
+        song, track, controller, surface, logs, backend = (
+            self._ratcheted_song(velocities=(100, 83, 67, 50))
+        )
+        press_size(controller, MELODIC_ARMED_PRESSES["ratchet_decay"])
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.display_value, 51)
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(
+            [note.velocity for note in notes_at_step(track, 0)],
+            [100, 83, 66, 49],
+        )
+
+        # Velocity sets the first-hit base while preserving decay shape.
+        while controller.armed_step_parameter is not StepParameter.VELOCITY:
+            controller.handle(ButtonPress(name="SIZE"))
+        controller.handle(PadPress(index=0))
+        controller.handle(ButtonPress(name="S1"))
+        controller.handle(ButtonRelease(name="S1"))
+        self.assertEqual(controller.display_value, 32)
+        self.assertEqual(
+            [note.velocity for note in controller.held_step_notes],
+            [32, 27, 21, 16],
+        )
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(
+            [note.velocity for note in notes_at_step(track, 0)],
+            [32, 27, 21, 16],
+        )
+
+        # Changing ratchet count preserves the current decay (51) across the
+        # new number of hits.
+        while controller.armed_step_parameter is not StepParameter.RATCHET:
+            controller.handle(ButtonPress(name="SIZE"))
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=-2))
+        self.assertEqual(controller.display_value, 2)
+        self.assertEqual(
+            [note.velocity for note in controller.held_step_notes],
+            [32, 16],
+        )
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(
+            [note.velocity for note in notes_at_step(track, 0)],
+            [32, 16],
+        )
+
+    def test_ratchet_decay_clamps_zero_for_single_hit(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 100,
+                }
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["ratchet_decay"])
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=50))
+        self.assertEqual(controller.display_value, 0)
+        self.assertEqual(
+            surface.status_messages[-1], "F1: Ratchet decay off"
+        )
+        controller.handle(ButtonPress(name="S4"))
+        controller.handle(ButtonRelease(name="S4"))
+        self.assertEqual(controller.display_value, 0)
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(notes_at_step(track, 0)[0].velocity, 100)
+
+    def test_ratchet_decay_drum_only_changes_active_hit(self):
+        song, track = drum_song(populated=(36, 38))
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 36,
+                    "start_time": 0.0,
+                    "duration": 0.125,
+                    "velocity": 100,
+                },
+                {
+                    "pitch": 36,
+                    "start_time": 0.125,
+                    "duration": 0.125,
+                    "velocity": 100,
+                },
+                {
+                    "pitch": 38,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 90,
+                },
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, DRUM_ARMED_PRESSES["ratchet_decay"])
+        controller.handle(PadPress(index=0))
+        controller.handle(ButtonPress(name="S4"))
+        controller.handle(ButtonRelease(name="S4"))
+        self.assertEqual(
+            [note.velocity for note in controller.held_step_notes],
+            [100, 1],
+        )
+        controller.handle(PadRelease(index=0))
+        committed = sorted(notes_at_step(track, 0), key=lambda n: (n.pitch, n.start_time))
+        self.assertEqual(
+            [(n.pitch, n.start_time, n.velocity) for n in committed],
+            [(36, 0.0, 100), (36, 0.125, 1), (38, 0.0, 90)],
         )
 
 
