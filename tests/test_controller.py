@@ -2305,9 +2305,10 @@ class EncoderNavigationTests(unittest.TestCase):
                     controller.handle(ButtonPress(name="TYPE"))
                     controller.handle(ButtonRelease(name="TYPE"))
                 # Melodic tracks default SIZE to Pitch; arm Velocity for this
-                # velocity/no-cycling assertion (Pitch -> Nudge -> Velocity).
-                controller.handle(ButtonPress(name="SIZE"))
-                controller.handle(ButtonPress(name="SIZE"))
+                # velocity/no-cycling assertion (Pitch -> Probability -> Ratchet
+                # -> Nudge -> Velocity).
+                for _ in range(4):
+                    controller.handle(ButtonPress(name="SIZE"))
                 self.assertEqual(
                     controller.armed_step_parameter.value, "velocity"
                 )

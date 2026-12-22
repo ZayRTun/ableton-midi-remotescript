@@ -543,6 +543,97 @@ class FakeLomBackendTests(unittest.TestCase):
             [(38, 0.0, 0.25, 100), (36, 0.5, 0.25, 100)],
         )
 
+    def test_add_clip_notes_and_read_preserve_probability(self):
+        track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        backend = FakeLomBackend(song)
+        self.assertTrue(backend.create_clip(4.0))
+        self.assertTrue(
+            backend.add_clip_notes(
+                [
+                    ClipNote(
+                        pitch=60,
+                        start_time=0.0,
+                        duration=0.25,
+                        velocity=100,
+                        probability=0.4,
+                    )
+                ]
+            )
+        )
+        clip = track.clip_slots[0].clip
+        self.assertAlmostEqual(clip.notes[0].probability, 0.4)
+        notes = backend.selected_clip_state().notes
+        self.assertEqual(len(notes), 1)
+        self.assertAlmostEqual(notes[0].probability, 0.4)
+
+    def test_update_clip_notes_changes_probability_and_preserves_other_fields(self):
+        track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        clip = slot.clip
+        clip.add_new_notes(
+            {
+                "notes": [
+                    {
+                        "pitch": 60,
+                        "start_time": 0.0,
+                        "duration": 0.25,
+                        "velocity": 100,
+                        "probability": 0.4,
+                        "velocity_deviation": 0.2,
+                        "release_velocity": 30.0,
+                    }
+                ]
+            }
+        )
+        backend = FakeLomBackend(song)
+        target = backend.selected_clip_state().notes[0]
+
+        # Editing velocity leaves probability and other fields untouched.
+        self.assertTrue(
+            backend.update_clip_notes(
+                [
+                    ClipNoteUpdate(
+                        note_id=target.note_id,
+                        original_pitch=60,
+                        original_start_time=0.0,
+                        velocity=80,
+                    )
+                ],
+                1e-3,
+            )
+        )
+        note = clip.notes[0]
+        self.assertEqual(note.velocity, 80)
+        self.assertAlmostEqual(note.probability, 0.4)
+        self.assertAlmostEqual(note.velocity_deviation, 0.2)
+        self.assertAlmostEqual(note.release_velocity, 30.0)
+
+        # Editing probability updates only that field's value and keeps identity.
+        self.assertTrue(
+            backend.update_clip_notes(
+                [
+                    ClipNoteUpdate(
+                        note_id=target.note_id,
+                        original_pitch=60,
+                        original_start_time=0.0,
+                        probability=0.55,
+                    )
+                ],
+                1e-3,
+            )
+        )
+        note = clip.notes[0]
+        self.assertEqual(note.id, target.note_id)
+        self.assertEqual(note.velocity, 80)
+        self.assertAlmostEqual(note.probability, 0.55)
+        self.assertAlmostEqual(note.velocity_deviation, 0.2)
+        self.assertAlmostEqual(note.release_velocity, 30.0)
+
     def test_update_clip_notes_matches_by_pitch_and_start_without_note_id(self):
         track = FakeTrack(name="Drums", devices=[make_drum_rack((36,))])
         song = FakeSong(tracks=[track])
@@ -641,7 +732,15 @@ class FakeLomBackendTests(unittest.TestCase):
         self.assertTrue(backend.create_clip(4.0))
         self.assertTrue(
             backend.add_clip_notes(
-                [ClipNote(pitch=36, start_time=0.0, duration=0.25, velocity=100)]
+                [
+                    ClipNote(
+                        pitch=36,
+                        start_time=0.0,
+                        duration=0.25,
+                        velocity=100,
+                        probability=0.4,
+                    )
+                ]
             )
         )
         clip = track.clip_slots[0].clip
@@ -675,6 +774,7 @@ class FakeLomBackendTests(unittest.TestCase):
             ),
             (36, 0.0, 0.5, 80),
         )
+        self.assertAlmostEqual(clip.notes[0].probability, 0.4)
 
     def test_update_clip_notes_accepts_dict_notes_and_sends_note_id_dicts(self):
         track = FakeTrack(name="Synth", devices=[FakeDevice(name="Drift")])
@@ -845,12 +945,21 @@ class LiveAdapterNoteApiTests(unittest.TestCase):
         clip.add_new_notes = lambda payload: calls.append(payload)
 
         class ExampleSpecification:
-            def __init__(self, pitch, start_time, duration, velocity, mute):
+            def __init__(
+                self,
+                pitch,
+                start_time,
+                duration,
+                velocity,
+                mute,
+                probability=1.0,
+            ):
                 self.pitch = pitch
                 self.start_time = start_time
                 self.duration = duration
                 self.velocity = velocity
                 self.mute = mute
+                self.probability = probability
 
         fake_live = types.SimpleNamespace(
             Clip=types.SimpleNamespace(
@@ -860,7 +969,15 @@ class LiveAdapterNoteApiTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"Live": fake_live}):
             self.assertTrue(
                 backend.add_clip_notes(
-                    [ClipNote(pitch=36, start_time=0.5, duration=0.25, velocity=100)]
+                    [
+                        ClipNote(
+                            pitch=36,
+                            start_time=0.5,
+                            duration=0.25,
+                            velocity=100,
+                            probability=0.5,
+                        )
+                    ]
                 )
             )
 
@@ -876,8 +993,9 @@ class LiveAdapterNoteApiTests(unittest.TestCase):
                 payload[0].duration,
                 payload[0].velocity,
                 payload[0].mute,
+                payload[0].probability,
             ),
-            (36, 0.5, 0.25, 100, False),
+            (36, 0.5, 0.25, 100, False, 0.5),
         )
 
     def test_update_clip_notes_mutates_note_objects_for_apply_note_modifications(self):
@@ -910,7 +1028,7 @@ class LiveAdapterNoteApiTests(unittest.TestCase):
         slot = track.clip_slots[0]
         slot.create_clip(4.0)
         clip = slot.clip
-        note = ExampleNote(7, 60, 0.0, 0.25, 100)
+        note = ExampleNote(7, 60, 0.0, 0.25, 100, probability=0.4)
         applied = []
         clip.get_notes_extended = lambda **kwargs: [note]
         clip.apply_note_modifications = lambda notes: applied.extend(notes)
@@ -927,6 +1045,7 @@ class LiveAdapterNoteApiTests(unittest.TestCase):
                         start_time=0.125,
                         duration=0.5,
                         velocity=50,
+                        probability=0.7,
                     )
                 ],
                 1e-3,
@@ -939,6 +1058,7 @@ class LiveAdapterNoteApiTests(unittest.TestCase):
             (note.pitch, note.start_time, note.duration, note.velocity),
             (62, 0.125, 0.5, 50),
         )
+        self.assertAlmostEqual(note.probability, 0.7)
 
 
 class LiveScaleCatalogAdapterTests(unittest.TestCase):

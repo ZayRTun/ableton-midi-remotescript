@@ -1,15 +1,17 @@
 """Armed step parameter definitions and value math for Steps-mode edits.
 
 SIZE cycles these parameters. Melodic modes use Velocity -> Gate/Length ->
-Pitch -> Nudge; Drum mode skips Pitch. Each held step is a step event: its
-notes (one note, a chord, or a drum hit) are edited together. Each parameter
-has a default used when a fresh step is placed, and a display value shown
-while the held step is edited (Velocity 0-127, Gate sub-steps 25/50/75
-percent of one step then 1-16 steps, Pitch resulting scale degree 1-N, Nudge
-0-99 percent late). Gate display codes below one step are percent-of-step
-values 25 (1/64 note), 50 (1/32 note), 75 (3/4 of 1/16 note); whole steps
-show 1-16. Pitch transposes the step event diatonically from the event's
-root pitch.
+Pitch -> Probability -> Ratchet -> Nudge; Drum mode skips Pitch. Each held
+step is a step event: its notes (one note, a chord, or a drum hit) are edited
+together. Each parameter has a default used when a fresh step is placed, and
+a display value shown while the held step is edited (Velocity 0-127, Gate
+sub-steps 25/50/75 percent of one step then 1-16 steps, Pitch resulting scale
+degree 1-N, Probability 0-100 percent, Ratchet 1-4 repeats, Nudge 0-99
+percent late). Gate display codes below one step are percent-of-step values 25
+(1/64 note), 50 (1/32 note), 75 (3/4 of 1/16 note); whole steps show 1-16.
+Pitch transposes the step event diatonically from the event's root pitch.
+Ratchet repeats every event pitch inside the step and keeps Gate/Nudge
+round-trippable; Probability maps 0-100% to Live note probability 0.0-1.0.
 """
 
 from dataclasses import dataclass, replace
@@ -47,35 +49,55 @@ GATE_SLIDE_TOLERANCE = 1e-3
 NUDGE_MIN = 0
 NUDGE_MAX = 99
 NUDGE_DEFAULT = 0
+PROBABILITY_MIN = 0
+PROBABILITY_MAX = 100
+PROBABILITY_DEFAULT = 100
+PROBABILITY_ENCODER_STEP = 5
+PROBABILITY_PRESETS = (25, 50, 75, 100)
+RATCHET_MIN = 1
+RATCHET_MAX = 4
+RATCHET_DEFAULT = 1
+RATCHET_TOLERANCE = 1e-4
 VELOCITY_PRESETS = (32, 64, 96, 127)
 GATE_PRESETS = (1, 2, 4, GATE_SLIDE_VALUE)
 GATE_PRESETS_WITHOUT_SLIDE = (1, 2, 4, 16)
 PITCH_PRESETS_OCTAVES = (-2, -1, 1, 2)
 NUDGE_PRESETS = (0, 33, 66, 99)
+RATCHET_PRESETS = (1, 2, 3, 4)
 
 
 class StepParameter(Enum):
     VELOCITY = "velocity"
     GATE = "gate"
     PITCH = "pitch"
+    PROBABILITY = "probability"
+    RATCHET = "ratchet"
     NUDGE = "nudge"
 
 
+# Keep existing parameter-code identities stable (1 Velocity, 2 Gate, 3 Pitch,
+# 4 Nudge) and assign new codes 5/6 to Probability/Ratchet.
 STEP_PARAMETER_CODES = {
     StepParameter.VELOCITY: 1,
     StepParameter.GATE: 2,
     StepParameter.PITCH: 3,
     StepParameter.NUDGE: 4,
+    StepParameter.PROBABILITY: 5,
+    StepParameter.RATCHET: 6,
 }
 MELODIC_PARAMETER_ORDER = (
     StepParameter.VELOCITY,
     StepParameter.GATE,
     StepParameter.PITCH,
+    StepParameter.PROBABILITY,
+    StepParameter.RATCHET,
     StepParameter.NUDGE,
 )
 DRUM_PARAMETER_ORDER = (
     StepParameter.VELOCITY,
     StepParameter.GATE,
+    StepParameter.PROBABILITY,
+    StepParameter.RATCHET,
     StepParameter.NUDGE,
 )
 
@@ -182,6 +204,71 @@ def clamp_nudge(nudge: int) -> int:
     return max(NUDGE_MIN, min(NUDGE_MAX, int(nudge)))
 
 
+def clamp_probability(value: int) -> int:
+    return max(PROBABILITY_MIN, min(PROBABILITY_MAX, int(value)))
+
+
+def probability_from_percent(value: int) -> float:
+    return clamp_probability(value) / 100.0
+
+
+def probability_percent(probability: float) -> int:
+    try:
+        normalized = max(0.0, min(1.0, float(probability)))
+    except (TypeError, ValueError):
+        normalized = 1.0
+    return clamp_probability(int(round(normalized * 100.0)))
+
+
+def clamp_ratchet(value: int) -> int:
+    return max(RATCHET_MIN, min(RATCHET_MAX, int(value)))
+
+
+def ratchet_count_from_notes(notes, step_index: int) -> int:
+    """Infer F1-style ratchet count from repeated notes inside one step.
+
+    Returns 1 unless every pitch in the step repeats the same number (2..4)
+    at evenly spaced ratchet starts inside the step. Ambiguous/manual notes
+    therefore read as Ratchet 1.
+    """
+    notes = tuple(notes)
+    if len(notes) <= 1:
+        return 1
+    groups = {}
+    for note in notes:
+        groups.setdefault(int(note.pitch), []).append(note)
+    counts = {len(group) for group in groups.values()}
+    if len(counts) != 1:
+        return 1
+    count = next(iter(counts))
+    if not RATCHET_MIN < count <= RATCHET_MAX:
+        return 1
+    interval = STEP_BEATS / count
+    step_start = int(step_index) * STEP_BEATS
+    first_starts = [
+        min(float(note.start_time) for note in group)
+        for group in groups.values()
+    ]
+    first_start = first_starts[0]
+    if any(
+        abs(start - first_start) > RATCHET_TOLERANCE
+        for start in first_starts
+    ):
+        return 1
+    offset = first_start - step_start
+    if offset < -RATCHET_TOLERANCE or offset >= interval + RATCHET_TOLERANCE:
+        return 1
+    for group in groups.values():
+        ordered = sorted(group, key=lambda note: float(note.start_time))
+        if ordered[-1].start_time >= step_start + STEP_BEATS - RATCHET_TOLERANCE:
+            return 1
+        for index, note in enumerate(ordered):
+            expected = first_start + index * interval
+            if abs(float(note.start_time) - expected) > RATCHET_TOLERANCE:
+                return 1
+    return count
+
+
 def nudge_from_start(start_time: float, step_start: float) -> int:
     offset = (float(start_time) - float(step_start)) / STEP_BEATS
     return clamp_nudge(int(round(offset * 100.0)))
@@ -255,24 +342,109 @@ def _write_velocity(
     return tuple(replace(note, velocity=value) for note in target.notes)
 
 
+def _read_probability(target: HeldStepTarget) -> int:
+    return probability_percent(target.notes[0].probability)
+
+
+def _write_probability(
+    target: HeldStepTarget, value: int
+) -> tuple[ClipNote, ...]:
+    probability = probability_from_percent(value)
+    return tuple(
+        replace(note, probability=probability) for note in target.notes
+    )
+
+
+def _read_ratchet(target: HeldStepTarget) -> int:
+    return ratchet_count_from_notes(target.notes, target.step_index)
+
+
+def _base_notes_by_pitch(notes) -> tuple[ClipNote, ...]:
+    groups = {}
+    for note in notes:
+        groups.setdefault(int(note.pitch), []).append(note)
+    bases = []
+    for pitch in sorted(groups):
+        ordered = sorted(
+            groups[pitch], key=lambda note: float(note.start_time)
+        )
+        bases.append(ordered[0])
+    return tuple(bases)
+
+
+def _write_ratchet(
+    target: HeldStepTarget, new_count: int
+) -> tuple[ClipNote, ...]:
+    new_count = clamp_ratchet(new_count)
+    notes = tuple(target.notes)
+    old_count = ratchet_count_from_notes(notes, target.step_index)
+    if new_count == old_count:
+        return notes
+    if not notes:
+        return ()
+    step_start = target.step_index * STEP_BEATS
+    old_interval = STEP_BEATS / old_count
+    old_first = min(float(note.start_time) for note in notes)
+    nudge = clamp_nudge(
+        int(round(((old_first - step_start) / old_interval) * 100.0))
+    )
+    base_gate = _read_gate(target)
+    new_interval = STEP_BEATS / new_count
+    first_start = step_start + new_interval * (nudge / 100.0)
+    duration = gate_duration(base_gate)
+    if new_count > 1:
+        duration = min(duration / new_count, new_interval)
+    bases = _base_notes_by_pitch(notes)
+    repeated = []
+    for base in bases:
+        for index in range(new_count):
+            repeated.append(
+                replace(
+                    base,
+                    start_time=first_start + index * new_interval,
+                    duration=duration,
+                )
+            )
+    repeated.sort(key=lambda note: (note.pitch, note.start_time))
+    return tuple(repeated)
+
+
 def _read_gate(target: HeldStepTarget) -> int:
-    return gate_steps_from_duration(target.notes[0].duration)
+    count = ratchet_count_from_notes(target.notes, target.step_index)
+    duration = float(target.notes[0].duration) * count
+    return gate_steps_from_duration(duration)
 
 
 def _write_gate(target: HeldStepTarget, steps: int) -> tuple[ClipNote, ...]:
+    count = ratchet_count_from_notes(target.notes, target.step_index)
     duration = gate_duration(steps)
+    if count > 1:
+        interval = STEP_BEATS / count
+        duration = min(duration / count, interval)
     return tuple(replace(note, duration=duration) for note in target.notes)
 
 
 def _read_nudge(target: HeldStepTarget) -> int:
     step_start = target.step_index * STEP_BEATS
-    return nudge_from_start(target.notes[0].start_time, step_start)
+    count = ratchet_count_from_notes(target.notes, target.step_index)
+    interval = STEP_BEATS / count
+    first_start = min(float(note.start_time) for note in target.notes)
+    return clamp_nudge(
+        int(round(((first_start - step_start) / interval) * 100.0))
+    )
 
 
 def _write_nudge(target: HeldStepTarget, nudge: int) -> tuple[ClipNote, ...]:
     step_start = target.step_index * STEP_BEATS
-    start_time = nudge_start_time(step_start, nudge)
-    return tuple(replace(note, start_time=start_time) for note in target.notes)
+    count = ratchet_count_from_notes(target.notes, target.step_index)
+    interval = STEP_BEATS / count
+    first_start = min(float(note.start_time) for note in target.notes)
+    new_first = step_start + interval * (clamp_nudge(nudge) / 100.0)
+    delta = new_first - first_start
+    return tuple(
+        replace(note, start_time=float(note.start_time) + delta)
+        for note in target.notes
+    )
 
 
 @dataclass(frozen=True)
@@ -282,6 +454,7 @@ class _NumericEditSpec:
     read: Callable[[HeldStepTarget], int]
     clamp: Callable[[int], int]
     write: Callable[[HeldStepTarget, int], tuple[ClipNote, ...]]
+    delta_scale: int = 1
 
 
 NUMERIC_STEP_EDITORS = {
@@ -290,6 +463,15 @@ NUMERIC_STEP_EDITORS = {
     ),
     StepParameter.GATE: _NumericEditSpec(
         _read_gate, clamp_gate_steps, _write_gate
+    ),
+    StepParameter.PROBABILITY: _NumericEditSpec(
+        _read_probability,
+        clamp_probability,
+        _write_probability,
+        delta_scale=PROBABILITY_ENCODER_STEP,
+    ),
+    StepParameter.RATCHET: _NumericEditSpec(
+        _read_ratchet, clamp_ratchet, _write_ratchet
     ),
     StepParameter.NUDGE: _NumericEditSpec(
         _read_nudge, clamp_nudge, _write_nudge
@@ -301,7 +483,7 @@ def _edit_numeric(
     target: HeldStepTarget, delta: int, spec: _NumericEditSpec
 ) -> HeldStepEdit:
     current = spec.read(target)
-    value = spec.clamp(current + delta)
+    value = spec.clamp(current + int(delta) * spec.delta_scale)
     notes = spec.write(target, value)
     return HeldStepEdit(
         notes=notes,
@@ -365,6 +547,8 @@ def apply_held_step_preset(
     else:
         presets = {
             StepParameter.VELOCITY: VELOCITY_PRESETS,
+            StepParameter.PROBABILITY: PROBABILITY_PRESETS,
+            StepParameter.RATCHET: RATCHET_PRESETS,
             StepParameter.NUDGE: NUDGE_PRESETS,
         }.get(parameter)
     if presets is None:

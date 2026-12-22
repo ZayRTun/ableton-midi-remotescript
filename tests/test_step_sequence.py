@@ -74,7 +74,7 @@ def _tap(controller, name):
 
 
 def _arm_parameter(controller, parameter):
-    for _ in range(4):
+    for _ in range(8):
         if controller.armed_step_parameter is parameter:
             return
         controller.handle(ButtonPress(name="SIZE"))
@@ -1064,7 +1064,14 @@ class StepParameterStatusTests(unittest.TestCase):
         clock = FakeClock()
         c, surface, logs, backend = build_controller(song=song, clock=clock)
         c.handle(ButtonPress(name="BROWSE"))
-        for expected_label in ("Nudge", "Velocity", "Gate/Length", "Pitch"):
+        for expected_label in (
+            "Probability",
+            "Ratchet",
+            "Nudge",
+            "Velocity",
+            "Gate/Length",
+            "Pitch",
+        ):
             c.handle(ButtonPress(name="SIZE"))
             self.assertIn(expected_label, surface.status_messages[-1])
 

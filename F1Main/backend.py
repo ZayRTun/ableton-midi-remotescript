@@ -104,6 +104,7 @@ class ClipNote:
     start_time: float
     duration: float
     velocity: int = 100
+    probability: float = 1.0
     note_id: int | None = None
 
 
@@ -123,6 +124,7 @@ class ClipNoteUpdate:
     start_time: float | None = None
     duration: float | None = None
     velocity: int | None = None
+    probability: float | None = None
 
 
 @dataclass(frozen=True)
@@ -715,6 +717,17 @@ def _note_id(note):
         return None
 
 
+def _note_probability(raw) -> float:
+    value = _note_attribute(raw, "probability", 1.0)
+    try:
+        probability = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    if probability != probability:
+        return 1.0
+    return max(0.0, min(1.0, probability))
+
+
 def _note_target_values(raw, update: ClipNoteUpdate):
     pitch = (
         update.pitch
@@ -736,7 +749,18 @@ def _note_target_values(raw, update: ClipNoteUpdate):
         if update.velocity is not None
         else _note_attribute(raw, "velocity", 100)
     )
-    return int(pitch), float(start_time), float(duration), int(velocity)
+    probability = (
+        update.probability
+        if update.probability is not None
+        else _note_probability(raw)
+    )
+    return (
+        int(pitch),
+        float(start_time),
+        float(duration),
+        int(velocity),
+        max(0.0, min(1.0, float(probability))),
+    )
 
 
 def _match_raw_note(
@@ -765,7 +789,13 @@ def _match_raw_note(
 
 
 def _modified_raw_note(raw, update: ClipNoteUpdate):
-    pitch, start_time, duration, velocity = _note_target_values(raw, update)
+    (
+        pitch,
+        start_time,
+        duration,
+        velocity,
+        probability,
+    ) = _note_target_values(raw, update)
     if isinstance(raw, dict):
         modified = dict(raw)
         modified["note_id"] = _note_id(raw)
@@ -773,6 +803,7 @@ def _modified_raw_note(raw, update: ClipNoteUpdate):
         modified["start_time"] = start_time
         modified["duration"] = duration
         modified["velocity"] = velocity
+        modified["probability"] = probability
         return modified
     # Live 12 get_notes_extended returns Live.Clip.MidiNote objects. Modify the
     # detached objects in place and pass them back to apply_note_modifications.
@@ -781,6 +812,7 @@ def _modified_raw_note(raw, update: ClipNoteUpdate):
         raw.start_time = float(start_time)
         raw.duration = float(duration)
         raw.velocity = float(velocity)
+        raw.probability = float(probability)
         return raw
     except Exception:
         return {
@@ -790,7 +822,7 @@ def _modified_raw_note(raw, update: ClipNoteUpdate):
             "duration": duration,
             "velocity": velocity,
             "mute": bool(_note_attribute(raw, "mute", False)),
-            "probability": float(_note_attribute(raw, "probability", 1.0)),
+            "probability": probability,
             "velocity_deviation": float(
                 _note_attribute(raw, "velocity_deviation", 0.0)
             ),
@@ -1254,6 +1286,7 @@ class LomLiveBackend:
                     start_time=float(start_time),
                     duration=float(duration),
                     velocity=int(velocity),
+                    probability=_note_probability(raw),
                     note_id=_note_id(raw),
                 )
             )
@@ -1715,6 +1748,9 @@ class LomLiveBackend:
                         duration=float(note.duration),
                         velocity=int(note.velocity),
                         mute=False,
+                        probability=max(
+                            0.0, min(1.0, float(note.probability))
+                        ),
                     )
                     for note in notes
                 )
@@ -1729,7 +1765,9 @@ class LomLiveBackend:
                 "duration": float(note.duration),
                 "velocity": int(note.velocity),
                 "mute": False,
-                "probability": 1.0,
+                "probability": max(
+                    0.0, min(1.0, float(note.probability))
+                ),
                 "velocity_deviation": 0.0,
                 "release_velocity": 64.0,
             }
@@ -1851,6 +1889,7 @@ class LomLiveBackend:
                 start_time=float(_note_attribute(raw, "start_time", 0.0)),
                 duration=float(_note_attribute(raw, "duration", 0.0)),
                 velocity=int(_note_attribute(raw, "velocity", 100)),
+                probability=_note_probability(raw),
             )
             for raw, _ in matched
         ]
@@ -1874,15 +1913,20 @@ class LomLiveBackend:
             return False
         new_notes = []
         for raw, update in matched:
-            pitch, start_time, duration, velocity = _note_target_values(
-                raw, update
-            )
+            (
+                pitch,
+                start_time,
+                duration,
+                velocity,
+                probability,
+            ) = _note_target_values(raw, update)
             new_notes.append(
                 ClipNote(
                     pitch=pitch,
                     start_time=start_time,
                     duration=duration,
                     velocity=velocity,
+                    probability=probability,
                 )
             )
         if self.add_clip_notes(new_notes):

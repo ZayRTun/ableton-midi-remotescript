@@ -8,7 +8,10 @@ from F1Main.controller import (
 )
 from F1Main.events import ButtonPress, ButtonRelease, EncoderDelta, PadPress, PadRelease, Refresh
 from F1Main.feedback import PadColour
-from F1Main.step_editing import StepParameter
+from F1Main.step_editing import (
+    StepParameter,
+    ratchet_count_from_notes,
+)
 from F1Main.midi_translation import translate_cc
 from tests.fakes.live import (
     FakeDevice,
@@ -69,8 +72,21 @@ def live_notes_at_step(controller, track, step_index):
     return notes_at_step(track, step_index)
 
 
-DRUM_ARMED_PRESSES = {"velocity": 0, "gate": 1, "nudge": 2}
-MELODIC_ARMED_PRESSES = {"velocity": 2, "gate": 3, "pitch": 0, "nudge": 1}
+DRUM_ARMED_PRESSES = {
+    "velocity": 0,
+    "gate": 1,
+    "probability": 2,
+    "ratchet": 3,
+    "nudge": 4,
+}
+MELODIC_ARMED_PRESSES = {
+    "velocity": 4,
+    "gate": 5,
+    "pitch": 0,
+    "probability": 1,
+    "ratchet": 2,
+    "nudge": 3,
+}
 
 
 def setup_mode(mode):
@@ -88,17 +104,17 @@ def prepare_picker(controller, chords):
 
 
 class SizeParameterCycleTests(unittest.TestCase):
-    def test_melodic_notes_size_cycles_velocity_gate_pitch_nudge_with_codes(self):
+    def test_melodic_notes_size_cycles_with_probability_and_ratchet_codes(self):
         song, track = melodic_song()
         controller, surface, logs, backend = build_controller(song=song)
 
         codes = []
-        for _ in range(4):
+        for _ in range(6):
             controller.handle(ButtonPress(name="SIZE"))
             codes.append(controller.display_value)
 
-        self.assertEqual(codes, [4, 1, 2, 3])
-        self.assertEqual(surface.displays, [4, 1, 2, 3])
+        self.assertEqual(codes, [5, 6, 4, 1, 2, 3])
+        self.assertEqual(surface.displays, [5, 6, 4, 1, 2, 3])
 
     def test_melodic_chords_size_cycles_same_order(self):
         song, track = melodic_song()
@@ -107,23 +123,23 @@ class SizeParameterCycleTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="TYPE"))
 
         codes = []
-        for _ in range(4):
+        for _ in range(6):
             controller.handle(ButtonPress(name="SIZE"))
             codes.append(controller.display_value)
 
-        self.assertEqual(codes, [4, 1, 2, 3])
+        self.assertEqual(codes, [5, 6, 4, 1, 2, 3])
 
-    def test_drum_size_cycles_velocity_gate_nudge_skipping_pitch(self):
+    def test_drum_size_cycles_with_probability_and_ratchet_skipping_pitch(self):
         song, track = drum_song()
         controller, surface, logs, backend = build_controller(song=song)
 
         codes = []
-        for _ in range(3):
+        for _ in range(5):
             controller.handle(ButtonPress(name="SIZE"))
             codes.append(controller.display_value)
 
-        self.assertEqual(codes, [2, 4, 1])
-        self.assertEqual(surface.displays, [2, 4, 1])
+        self.assertEqual(codes, [2, 5, 6, 4, 1])
+        self.assertEqual(surface.displays, [2, 5, 6, 4, 1])
 
     def test_changing_armed_parameter_never_rewrites_existing_steps(self):
         for mode in ("drum", "melodic_notes", "chords"):
@@ -245,7 +261,9 @@ class StepEditingDefaultsTests(unittest.TestCase):
             controller.armed_step_parameter, StepParameter.PITCH
         )
         press_size(controller, 1)
-        self.assertEqual(controller.armed_step_parameter, StepParameter.NUDGE)
+        self.assertEqual(
+            controller.armed_step_parameter, StepParameter.PROBABILITY
+        )
 
         song.select_track(drum_track)
         controller.handle(Refresh())
@@ -1040,7 +1058,7 @@ class NudgeParameterTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=-1))
         self.assertEqual(controller.display_value, 0)
         self.assertEqual(live_notes_at_step(controller, track, 1)[0].start_time, 0.25)
-        self.assertEqual(surface.displays, [4, 99, 99, 0, 0])
+        self.assertEqual(surface.displays, [5, 6, 4, 99, 99, 0, 0])
         self.assertEqual(
             [(n.pitch, n.start_time, n.velocity) for n in live_notes_at_step(controller, track, 0)],
             [(60, 0.0, 55)],
@@ -1245,6 +1263,381 @@ class StepEditingSafetyTests(unittest.TestCase):
         )
         self.assertIn(STEP_EDIT_FAILED_MESSAGE, logs)
         self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
+
+
+class ProbabilityParameterTests(unittest.TestCase):
+    def test_probability_encoder_edits_held_step_preserves_other_fields(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 88,
+                    "probability": 1.0,
+                },
+                {
+                    "pitch": 64,
+                    "start_time": 0.5,
+                    "duration": 0.5,
+                    "velocity": 77,
+                    "probability": 0.6,
+                },
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["probability"])
+
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.display_value, 95)
+        self.assertAlmostEqual(
+            controller.held_step_notes[0].probability, 0.95
+        )
+        self.assertEqual(
+            surface.status_messages[-1], "F1: Probability 95%"
+        )
+        self.assertAlmostEqual(notes_at_step(track, 0)[0].probability, 1.0)
+
+        controller.handle(PadRelease(index=0))
+        note = notes_at_step(track, 0)[0]
+        self.assertAlmostEqual(note.probability, 0.95)
+        self.assertEqual(note.velocity, 88)
+        self.assertEqual(note.duration, 0.25)
+        self.assertEqual(note.start_time, 0.0)
+        other = notes_at_step(track, 2)[0]
+        self.assertAlmostEqual(other.probability, 0.6)
+        self.assertEqual(other.velocity, 77)
+        self.assertEqual(other.duration, 0.5)
+
+    def test_probability_presets_and_clamps(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 100,
+                    "probability": 0.5,
+                }
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["probability"])
+
+        controller.handle(PadPress(index=0))
+        for button, expected in (
+            ("S1", 25),
+            ("S2", 50),
+            ("S3", 75),
+            ("S4", 100),
+        ):
+            controller.handle(ButtonPress(name=button))
+            controller.handle(ButtonRelease(name=button))
+            self.assertEqual(controller.display_value, expected)
+            self.assertIn(
+                "Probability %d%%" % expected,
+                surface.status_messages[-1],
+            )
+            self.assertAlmostEqual(
+                controller.held_step_notes[0].probability,
+                expected / 100.0,
+            )
+
+        controller.handle(EncoderDelta(delta=-100))
+        self.assertEqual(controller.display_value, 0)
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.display_value, 0)
+        controller.handle(EncoderDelta(delta=100))
+        self.assertEqual(controller.display_value, 100)
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.display_value, 100)
+        controller.handle(PadRelease(index=0))
+        self.assertAlmostEqual(notes_at_step(track, 0)[0].probability, 1.0)
+
+
+class RatchetParameterTests(unittest.TestCase):
+    def test_ratchet_encoder_expands_chord_on_release_in_one_undo_group(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 90,
+                },
+                {
+                    "pitch": 64,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 80,
+                },
+                {
+                    "pitch": 67,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 70,
+                },
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["ratchet"])
+        song.clear_undo_log()
+
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.display_value, 2)
+        self.assertEqual(surface.status_messages[-1], "F1: Ratchet 2x")
+        held = list(controller.held_step_notes)
+        self.assertEqual(len(held), 6)
+        for pitch, velocity in ((60, 90), (64, 80), (67, 70)):
+            hits = sorted(
+                (note for note in held if note.pitch == pitch),
+                key=lambda note: note.start_time,
+            )
+            self.assertEqual(
+                [round(note.start_time, 6) for note in hits],
+                [0.0, 0.125],
+            )
+            self.assertTrue(all(note.duration == 0.125 for note in hits))
+            self.assertTrue(all(note.velocity == velocity for note in hits))
+        # Live clip is untouched until release.
+        self.assertEqual(len(notes_at_step(track, 0)), 3)
+
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(len(song.undo_groups), 1)
+        self.assertEqual(
+            [kind for kind, _payload in song.undo_groups[0].mutations],
+            ["remove_notes", "add_notes"],
+        )
+        committed = notes_at_step(track, 0)
+        self.assertEqual(len(committed), 6)
+        self.assertEqual(
+            sorted((note.pitch, round(note.start_time, 6)) for note in committed),
+            [(60, 0.0), (60, 0.125), (64, 0.0), (64, 0.125), (67, 0.0), (67, 0.125)],
+        )
+
+    def test_ratchet_presets_and_off_status(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 100,
+                }
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["ratchet"])
+
+        controller.handle(PadPress(index=0))
+        for button, expected in (("S2", 2), ("S3", 3), ("S4", 4)):
+            controller.handle(ButtonPress(name=button))
+            controller.handle(ButtonRelease(name=button))
+            self.assertEqual(controller.display_value, expected)
+            self.assertEqual(
+                surface.status_messages[-1], "F1: Ratchet %dx" % expected
+            )
+            self.assertEqual(
+                len(controller.held_step_notes), expected
+            )
+        controller.handle(ButtonPress(name="S1"))
+        controller.handle(ButtonRelease(name="S1"))
+        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(surface.status_messages[-1], "F1: Ratchet off")
+        self.assertEqual(len(controller.held_step_notes), 1)
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(len(notes_at_step(track, 0)), 1)
+
+    def test_ratchet_gate_and_nudge_round_trip_inside_step(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": 0.025,
+                    "duration": 0.125,
+                    "velocity": 100,
+                }
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["ratchet"])
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=1))
+        held = list(controller.held_step_notes)
+        self.assertEqual(
+            [round(note.start_time, 6) for note in held],
+            [0.0125, 0.1375],
+        )
+        self.assertTrue(all(note.duration == 0.0625 for note in held))
+        controller.handle(PadRelease(index=0))
+
+        # Gate readback multiplies back by ratchet count (50% remains 50%).
+        while controller.armed_step_parameter is not StepParameter.GATE:
+            controller.handle(ButtonPress(name="SIZE"))
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.display_value, 75)
+        controller.handle(PadRelease(index=0))
+        held = notes_at_step(track, 0)
+        self.assertEqual(len(held), 2)
+        self.assertTrue(all(abs(note.duration - 0.09375) < 1e-9 for note in held))
+
+        # Nudge readback remains 10% of the first ratchet slot.
+        while controller.armed_step_parameter is not StepParameter.NUDGE:
+            controller.handle(ButtonPress(name="SIZE"))
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.display_value, 11)
+        controller.handle(PadRelease(index=0))
+
+    def test_ratchet_drum_repeats_only_active_hit(self):
+        song, track = drum_song(populated=(36, 38))
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 36,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 100,
+                },
+                {
+                    "pitch": 38,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 90,
+                },
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, DRUM_ARMED_PRESSES["ratchet"])
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(
+            sorted(note.pitch for note in controller.held_step_notes),
+            [36, 36],
+        )
+        controller.handle(PadRelease(index=0))
+        committed = notes_at_step(track, 0)
+        self.assertEqual(
+            sorted(n.pitch for n in committed), [36, 36, 38]
+        )
+        other = next(n for n in committed if n.pitch == 38)
+        self.assertEqual(other.start_time, 0.0)
+        self.assertEqual(other.velocity, 90)
+
+    def test_ratchet_commit_failure_keeps_original_notes(self):
+        song, track = melodic_song(root_note=0)
+        seed_notes(
+            track,
+            [
+                {
+                    "pitch": 60,
+                    "start_time": 0.0,
+                    "duration": 0.25,
+                    "velocity": 100,
+                }
+            ],
+        )
+        bridge = FakeNoteBridge()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=bridge
+        )
+        enter_steps(controller)
+        press_size(controller, MELODIC_ARMED_PRESSES["ratchet"])
+        original_add = backend.add_clip_notes
+
+        def fail_draft(notes):
+            notes = list(notes)
+            if len(notes) == 2:
+                return False
+            return original_add(notes)
+
+        controller.handle(PadPress(index=0))
+        controller.handle(EncoderDelta(delta=1))
+        backend.add_clip_notes = fail_draft
+        controller.handle(PadRelease(index=0))
+        self.assertIn(STEP_EDIT_FAILED_MESSAGE, surface.status_messages)
+        committed = notes_at_step(track, 0)
+        self.assertEqual(len(committed), 1)
+        self.assertEqual(committed[0].pitch, 60)
+        self.assertEqual(committed[0].start_time, 0.0)
+
+    def test_ratchet_count_heuristic_rejects_ambiguous_manual_notes(self):
+        from F1Main.backend import ClipNote
+
+        def note(pitch, start):
+            return ClipNote(pitch=pitch, start_time=start, duration=0.125)
+
+        self.assertEqual(
+            ratchet_count_from_notes([note(60, 0.0), note(60, 0.125)], 0),
+            2,
+        )
+        self.assertEqual(
+            ratchet_count_from_notes(
+                [
+                    note(60, 0.0),
+                    note(60, 0.125),
+                    note(64, 0.0),
+                    note(64, 0.125),
+                ],
+                0,
+            ),
+            2,
+        )
+        # Uneven spacing or mismatched per-pitch counts read as Ratchet 1.
+        self.assertEqual(
+            ratchet_count_from_notes([note(60, 0.0), note(60, 0.1)], 0),
+            1,
+        )
+        self.assertEqual(
+            ratchet_count_from_notes(
+                [note(60, 0.0), note(60, 0.125), note(64, 0.0)], 0
+            ),
+            1,
+        )
+        self.assertEqual(
+            ratchet_count_from_notes(
+                [note(60, index * 0.05) for index in range(5)], 0
+            ),
+            1,
+        )
 
 
 if __name__ == "__main__":

@@ -122,6 +122,47 @@ class PageCopyTests(unittest.TestCase):
         )
         self.assertEqual(copied, expected)
 
+    def test_copy_preserves_probability_and_ratchet_copies(self):
+        notes = [
+            {
+                "pitch": 60,
+                "start_time": 0.0,
+                "duration": 0.125,
+                "velocity": 100,
+                "probability": 0.5,
+            },
+            {
+                "pitch": 60,
+                "start_time": 0.125,
+                "duration": 0.125,
+                "velocity": 100,
+                "probability": 0.5,
+            },
+        ]
+        song, track, clip, c, surface, logs, backend = self._setup(notes=notes)
+        self._extend(c, 1)
+        self._copy(c)
+
+        copied = sorted(
+            (
+                n.pitch,
+                round(n.start_time, 6),
+                round(n.duration, 6),
+                n.velocity,
+                round(n.probability, 6),
+            )
+            for n in clip.notes
+        )
+        self.assertEqual(
+            copied,
+            [
+                (60, 0.0, 0.125, 100, 0.5),
+                (60, 0.125, 0.125, 100, 0.5),
+                (60, 4.0, 0.125, 100, 0.5),
+                (60, 4.125, 0.125, 100, 0.5),
+            ],
+        )
+
     def test_tiling_16_to_48_and_32_to_64(self):
         # 16 -> 48: P1 repeated into P2 and P3.
         note = {"pitch": 60, "start_time": 0.0, "duration": 0.25, "velocity": 100}

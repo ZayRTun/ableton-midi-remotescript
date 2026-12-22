@@ -160,6 +160,8 @@ STEP_PARAMETER_LABELS = {
     StepParameter.VELOCITY: "Velocity",
     StepParameter.GATE: "Gate/Length",
     StepParameter.PITCH: "Pitch",
+    StepParameter.PROBABILITY: "Probability",
+    StepParameter.RATCHET: "Ratchet",
     StepParameter.NUDGE: "Nudge",
 }
 
@@ -1292,6 +1294,7 @@ class SequencerController:
                     round(float(note.start_time), 6),
                     round(float(note.duration), 6),
                     int(note.velocity),
+                    round(float(note.probability), 6),
                 )
                 for note in notes
             )
@@ -1395,6 +1398,7 @@ class SequencerController:
                         start_time=float(note.start_time) + offset,
                         duration=float(note.duration),
                         velocity=int(note.velocity),
+                        probability=float(note.probability),
                     )
                 )
         restore_notes = tuple(
@@ -1403,6 +1407,7 @@ class SequencerController:
                 start_time=float(note.start_time),
                 duration=float(note.duration),
                 velocity=int(note.velocity),
+                probability=float(note.probability),
             )
             for note in target_notes
         )
@@ -2531,8 +2536,35 @@ class SequencerController:
             % (global_index + 1, suffix, label)
         )
 
+    def _step_new_parameter_status(self, parameter, value) -> str | None:
+        if parameter is StepParameter.PROBABILITY:
+            return "F1: Probability %d%%" % int(value)
+        if parameter is StepParameter.RATCHET:
+            if int(value) <= 1:
+                return "F1: Ratchet off"
+            return "F1: Ratchet %dx" % int(value)
+        return None
+
+    def _show_step_new_parameter_info(
+        self, parameter, value, global_index: int
+    ) -> bool:
+        message = self._step_new_parameter_status(parameter, value)
+        if message is None:
+            return False
+        suffix = (
+            " (inactive)"
+            if global_index >= self._sequence_steps
+            else ""
+        )
+        self._show_info(message + suffix)
+        return True
+
     def _show_step_preset_info(self, parameter, edit, global_index: int) -> None:
         value = edit.value if edit.value is not None else "?"
+        if self._show_step_new_parameter_info(
+            parameter, value, global_index
+        ):
+            return
         if parameter is StepParameter.VELOCITY:
             label = "Velocity %s" % value
         elif parameter is StepParameter.GATE:
@@ -3137,7 +3169,7 @@ class SequencerController:
 
     @staticmethod
     def _note_pitches(notes) -> tuple:
-        return tuple(sorted(int(note.pitch) for note in notes))
+        return tuple(sorted({int(note.pitch) for note in notes}))
 
     def _maybe_follow_pitch_change(
         self, old_notes, new_notes, root_pitch: int | None
@@ -3179,6 +3211,9 @@ class SequencerController:
                 self._show_gate_slide_info(
                     parameter, edit.value, target.step_index
                 )
+                self._show_step_new_parameter_info(
+                    parameter, edit.value, target.step_index
+                )
             elif parameter is StepParameter.PITCH:
                 self._show_info(
                     "F1: Step %d pitch unavailable outside scale"
@@ -3189,6 +3224,9 @@ class SequencerController:
             if edit.value is not None:
                 self._show_display(edit.value)
                 self._show_gate_slide_info(
+                    parameter, edit.value, target.step_index
+                )
+                self._show_step_new_parameter_info(
                     parameter, edit.value, target.step_index
                 )
         elif edit.previous_value is not None:
@@ -3210,6 +3248,7 @@ class SequencerController:
                     > STEP_MATCH_TOLERANCE
                     or abs(live.duration - note.duration) > 1e-6
                     or live.velocity != note.velocity
+                    or abs(live.probability - note.probability) > 1e-6
                 ):
                     return False
             else:
@@ -3253,25 +3292,40 @@ class SequencerController:
         ):
             self._report_status(STEP_EDIT_FAILED_MESSAGE)
             return False
-        updates = [
-            ClipNoteUpdate(
-                note_id=note.note_id,
-                original_pitch=note.pitch,
-                original_start_time=note.start_time,
-                pitch=new_note.pitch,
-                start_time=new_note.start_time,
-                duration=new_note.duration,
-                velocity=new_note.velocity,
-            )
-            for note, new_note in zip(original.notes, draft.notes)
-        ]
         updated = False
-        with self._undo_transaction():
-            updated = safe_bool(
-                self._backend.update_clip_notes,
-                updates,
-                STEP_MATCH_TOLERANCE,
-            )
+        if len(original.notes) == len(draft.notes):
+            updates = [
+                ClipNoteUpdate(
+                    note_id=note.note_id,
+                    original_pitch=note.pitch,
+                    original_start_time=note.start_time,
+                    pitch=new_note.pitch,
+                    start_time=new_note.start_time,
+                    duration=new_note.duration,
+                    velocity=new_note.velocity,
+                    probability=new_note.probability,
+                )
+                for note, new_note in zip(original.notes, draft.notes)
+            ]
+            with self._undo_transaction():
+                updated = safe_bool(
+                    self._backend.update_clip_notes,
+                    updates,
+                    STEP_MATCH_TOLERANCE,
+                )
+        else:
+            with self._undo_transaction():
+                removed = self._remove_notes_batch(original.notes)
+                added = False
+                if removed:
+                    added = safe_bool(
+                        self._backend.add_clip_notes, draft.notes
+                    )
+                    if not added and original.notes:
+                        safe_bool(
+                            self._backend.add_clip_notes, original.notes
+                        )
+                updated = removed and added
         if not updated:
             self._refresh_clip_state()
             self._report_status(STEP_EDIT_FAILED_MESSAGE)
