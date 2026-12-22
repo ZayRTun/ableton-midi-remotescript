@@ -1351,7 +1351,7 @@ class RatchetParameterTests(unittest.TestCase):
         press_size(controller, MELODIC_ARMED_PRESSES["ratchet"])
 
         controller.handle(PadPress(index=0))
-        for button, expected in (("S2", 2), ("S3", 4), ("S4", 8)):
+        for button, expected in (("S2", 2), ("S3", 3), ("S4", 4)):
             controller.handle(ButtonPress(name=button))
             controller.handle(ButtonRelease(name=button))
             self.assertEqual(controller.display_value, expected)
@@ -1494,57 +1494,6 @@ class RatchetParameterTests(unittest.TestCase):
         self.assertEqual(committed[0].pitch, 60)
         self.assertEqual(committed[0].start_time, 0.0)
 
-    def test_ratchet_range_8_and_nudge_stays_inside_step_window(self):
-        song, track = melodic_song(root_note=0)
-        seed_notes(
-            track,
-            [
-                {
-                    "pitch": 60,
-                    "start_time": 0.0,
-                    "duration": 0.25,
-                    "velocity": 100,
-                }
-            ],
-        )
-        bridge = FakeNoteBridge()
-        controller, surface, logs, backend = build_controller(
-            song=song, bridge=bridge
-        )
-        enter_steps(controller)
-        press_size(controller, MELODIC_ARMED_PRESSES["ratchet"])
-        controller.handle(PadPress(index=0))
-        controller.handle(EncoderDelta(delta=7))
-        self.assertEqual(controller.display_value, 8)
-        self.assertEqual(len(controller.held_step_notes), 8)
-        self.assertTrue(
-            all(
-                note.start_time < 0.25 - 1e-3
-                for note in controller.held_step_notes
-            )
-        )
-        controller.handle(PadRelease(index=0))
-        committed = notes_at_step(track, 0)
-        self.assertEqual(len(committed), 8)
-
-        # Nudge is clamped to keep all 8 hits inside the step ownership window.
-        while controller.armed_step_parameter is not StepParameter.NUDGE:
-            controller.handle(ButtonPress(name="SIZE"))
-        controller.handle(PadPress(index=0))
-        controller.handle(EncoderDelta(delta=200))
-        self.assertEqual(controller.display_value, 96)
-        self.assertTrue(
-            all(note.start_time < 0.25 - 1e-3 for note in controller.held_step_notes)
-        )
-        controller.handle(PadRelease(index=0))
-        committed = notes_at_step(track, 0)
-        self.assertEqual(len(committed), 8)
-        self.assertLess(max(note.start_time for note in committed), 0.249)
-        self.assertEqual(
-            ratchet_count_from_notes(committed, 0),
-            8,
-        )
-
     def test_ratchet_count_heuristic_rejects_ambiguous_manual_notes(self):
         from F1Main.backend import ClipNote
 
@@ -1580,7 +1529,7 @@ class RatchetParameterTests(unittest.TestCase):
         )
         self.assertEqual(
             ratchet_count_from_notes(
-                [note(60, index * 0.025) for index in range(9)], 0
+                [note(60, index * 0.05) for index in range(5)], 0
             ),
             1,
         )

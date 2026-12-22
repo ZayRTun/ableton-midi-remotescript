@@ -49,16 +49,15 @@ NUDGE_MIN = 0
 NUDGE_MAX = 99
 NUDGE_DEFAULT = 0
 RATCHET_MIN = 1
-RATCHET_MAX = 8
+RATCHET_MAX = 4
 RATCHET_DEFAULT = 1
 RATCHET_TOLERANCE = 1e-4
-RATCHET_NUDGE_MARGIN = 1e-3
 VELOCITY_PRESETS = (32, 64, 96, 127)
 GATE_PRESETS = (1, 2, 4, GATE_SLIDE_VALUE)
 GATE_PRESETS_WITHOUT_SLIDE = (1, 2, 4, 16)
 PITCH_PRESETS_OCTAVES = (-2, -1, 1, 2)
 NUDGE_PRESETS = (0, 33, 66, 99)
-RATCHET_PRESETS = (1, 2, 4, 8)
+RATCHET_PRESETS = (1, 2, 3, 4)
 
 
 class StepParameter(Enum):
@@ -197,17 +196,6 @@ def clamp_nudge(nudge: int) -> int:
 
 def clamp_ratchet(value: int) -> int:
     return max(RATCHET_MIN, min(RATCHET_MAX, int(value)))
-
-
-def maximum_ratchet_nudge(count: int) -> int:
-    """Maximum Nudge percent keeping every ratchet hit inside the step window."""
-    count = clamp_ratchet(count)
-    interval = STEP_BEATS / count
-    max_offset = interval - RATCHET_NUDGE_MARGIN
-    if max_offset <= 0.0:
-        return 0
-    ratio = max_offset / interval
-    return max(0, min(NUDGE_MAX, int(ratio * 100.0)))
 
 
 def ratchet_count_from_notes(notes, step_index: int) -> int:
@@ -361,7 +349,6 @@ def _write_ratchet(
     nudge = clamp_nudge(
         int(round(((old_first - step_start) / old_interval) * 100.0))
     )
-    nudge = min(nudge, maximum_ratchet_nudge(new_count))
     base_gate = _read_gate(target)
     new_interval = STEP_BEATS / new_count
     first_start = step_start + new_interval * (nudge / 100.0)
@@ -403,15 +390,9 @@ def _read_nudge(target: HeldStepTarget) -> int:
     count = ratchet_count_from_notes(target.notes, target.step_index)
     interval = STEP_BEATS / count
     first_start = min(float(note.start_time) for note in target.notes)
-    value = int(round(((first_start - step_start) / interval) * 100.0))
-    return min(
-        clamp_nudge(value), maximum_ratchet_nudge(count)
+    return clamp_nudge(
+        int(round(((first_start - step_start) / interval) * 100.0))
     )
-
-
-def _max_nudge_for_target(target: HeldStepTarget) -> int:
-    count = ratchet_count_from_notes(target.notes, target.step_index)
-    return maximum_ratchet_nudge(count)
 
 
 def _write_nudge(target: HeldStepTarget, nudge: int) -> tuple[ClipNote, ...]:
@@ -419,8 +400,7 @@ def _write_nudge(target: HeldStepTarget, nudge: int) -> tuple[ClipNote, ...]:
     count = ratchet_count_from_notes(target.notes, target.step_index)
     interval = STEP_BEATS / count
     first_start = min(float(note.start_time) for note in target.notes)
-    nudge = min(clamp_nudge(nudge), maximum_ratchet_nudge(count))
-    new_first = step_start + interval * (nudge / 100.0)
+    new_first = step_start + interval * (clamp_nudge(nudge) / 100.0)
     delta = new_first - first_start
     return tuple(
         replace(note, start_time=float(note.start_time) + delta)
@@ -436,7 +416,6 @@ class _NumericEditSpec:
     clamp: Callable[[int], int]
     write: Callable[[HeldStepTarget, int], tuple[ClipNote, ...]]
     delta_scale: int = 1
-    max_for_target: Callable[[HeldStepTarget], int] | None = None
 
 
 NUMERIC_STEP_EDITORS = {
@@ -450,30 +429,16 @@ NUMERIC_STEP_EDITORS = {
         _read_ratchet, clamp_ratchet, _write_ratchet
     ),
     StepParameter.NUDGE: _NumericEditSpec(
-        _read_nudge,
-        clamp_nudge,
-        _write_nudge,
-        max_for_target=_max_nudge_for_target,
+        _read_nudge, clamp_nudge, _write_nudge
     ),
 }
-
-
-def _clamp_spec_value(
-    spec: _NumericEditSpec, target: HeldStepTarget, value: int
-) -> int:
-    clamped = spec.clamp(value)
-    if spec.max_for_target is not None:
-        clamped = min(clamped, spec.max_for_target(target))
-    return clamped
 
 
 def _edit_numeric(
     target: HeldStepTarget, delta: int, spec: _NumericEditSpec
 ) -> HeldStepEdit:
     current = spec.read(target)
-    value = _clamp_spec_value(
-        spec, target, current + int(delta) * spec.delta_scale
-    )
+    value = spec.clamp(current + int(delta) * spec.delta_scale)
     notes = spec.write(target, value)
     return HeldStepEdit(
         notes=notes,
@@ -547,7 +512,7 @@ def apply_held_step_preset(
     if parameter is StepParameter.GATE and is_gate_slide_value(raw_value):
         value = GATE_SLIDE_VALUE
     else:
-        value = _clamp_spec_value(spec, target, raw_value)
+        value = spec.clamp(raw_value)
     notes = spec.write(target, value)
     return HeldStepEdit(
         notes=notes,

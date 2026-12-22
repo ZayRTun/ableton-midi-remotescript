@@ -1052,23 +1052,22 @@ authoritative details are in [current-features.md](current-features.md).
 - [ ] Switching between Drum and Melodic track types resets the default;
       switching between same-type tracks preserves current armed parameter.
 - [ ] Presets match the table in current-features.md (Velocity 32/64/96/127,
-      Gate 1/2/4/Slide or 16, Pitch -2/-1/+1/+2 octaves, Ratchet 1/2/4/8,
+      Gate 1/2/4/Slide or 16, Pitch -2/-1/+1/+2 octaves, Ratchet 1/2/3/4,
       Nudge 0/33/66/99).
 - [ ] SIZE cycles include Ratchet (code 5) between Gate/Pitch and Nudge in
       both Drum and Melodic modes; status labels match.
 
 ### Ratchet
 
-- [ ] Hold a step with SIZE=Ratchet: encoder/presets 1-8; display count;
-      status `F1: Ratchet off` for 1 and `F1: Ratchet Nx`; S1-S4 give 1/2/4/8.
-      While held, Live clip notes remain unchanged; on release one undo group
-      replaces the event notes (or `REVERSE` restores it). Drum repeats only
-      the active hit; Chords repeats all chord tones together.
+- [ ] Hold a step with SIZE=Ratchet: encoder/presets 1-4; display count;
+      status `F1: Ratchet off` for 1 and `F1: Ratchet 2x/3x/4x`. While held,
+      Live clip notes remain unchanged; on release one undo group replaces the
+      event notes (or `REVERSE` restores it). Drum repeats only the active
+      hit; Chords repeats all chord tones together.
 - [ ] Ratchet 2 on a note at step 1 produces two hits inside the 1/16 step;
       Nudge shifts both within the first ratchet slot and reads back the same
       percentage; Gate divided by count reads back the same Gate (Gate/Slide
-      above 1 step caps to 1 step while ratcheted). For 8 hits, max Nudge
-      reads back 96% and every hit stays inside the step window.
+      above 1 step caps to 1 step while ratcheted).
 - [ ] Ambiguous/manual multiple same-pitch notes not matching evenly spaced
       ratchet starts read as Ratchet 1. Page copy and duplicate preserve
       every ratchet copy and other note fields; ratchet commit failure keeps
