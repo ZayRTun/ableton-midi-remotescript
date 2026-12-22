@@ -104,6 +104,19 @@ class InputWatchdogAndPanicTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="TYPE"))
         self.assertEqual(controller.picker_mode, MelodicPickerMode.NOTES)
 
+    def test_missing_bridge_error_code_latches_on_display_after_attempt(self):
+        song, track = melodic_song()
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song=song, bridge=None, clock=clock
+        )
+        self.assertIsNone(controller.display_value)  # load error log only
+        controller.handle(PadPress(index=0))
+        self.assertEqual(controller.display_value, 1)  # transient selection
+        clock.advance(0.8)
+        controller.tick()
+        self.assertEqual(controller.display_value, 90)
+
     def test_watchdog_does_not_fire_for_idle_controller(self):
         song, track = melodic_song()
         clock = FakeClock()

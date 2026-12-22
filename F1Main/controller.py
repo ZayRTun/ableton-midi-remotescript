@@ -130,6 +130,16 @@ STEP_PARAMETER_NO_TARGET_MESSAGE = "F1Main: no held step notes to edit"
 STALE_INPUT_MESSAGE = "F1Main: released stale input state"
 PANIC_MESSAGE = "F1: Panic — released held controls"
 INPUT_STALE_TIMEOUT_SECONDS = 8.0
+
+# Display error/health codes reserved for F1Main status errors.
+ERROR_CODE_BRIDGE = 90
+ERROR_CODE_PARAMETER = 91
+ERROR_CODE_NO_TARGET = 92
+ERROR_CODE_CLIP_EDIT = 93
+ERROR_CODE_RECORD = 94
+ERROR_CODE_ACTION = 95
+ERROR_CODE_STALE_INPUT = 96
+ERROR_CODE_OTHER = 99
 OCTAVE_UNAVAILABLE_MESSAGE = "F1Main: octave requires Melodic Select mode"
 LOOP_WRITE_FAILED_MESSAGE = "F1Main: failed to set clip loop length"
 COPY_NOTHING_MESSAGE = "F1: Nothing to copy — no extended pages"
@@ -301,6 +311,7 @@ class SequencerController:
         self._handling_event = False
         self._in_refresh_state = False
         self._refresh_pending = False
+        self._input_started = False
         self._shift_page = ShiftPage(
             backend=self._backend,
             device_controls=self._device_controls,
@@ -554,6 +565,7 @@ class SequencerController:
             self._refresh_state()
             return
         self._last_input_time = self._now()
+        self._input_started = True
         self._handling_event = True
         try:
             self._handle_input_event(event)
@@ -3515,12 +3527,22 @@ class SequencerController:
             return
         self._display.show(value)
 
+    def _display_idle_value(self):
+        if self._overlay_active:
+            return self._current_root_pitch_class() + 1
+        if self._pad_mode is PadMode.STEPS:
+            return self._step_page + 1
+        selection = self._active_selection
+        if selection is not None and selection.display_code is not None:
+            return selection.display_code
+        return None
+
     def _refresh_display(self) -> None:
         if self._active_page != PAGE_BASIC:
             return
         # Playback steps are shown on the pads; the 7-segment display only
-        # shows transient values, so do not feed the transport step to it.
-        self._display.refresh(None)
+        # shows transient values and context after they expire.
+        self._display.refresh(None, self._display_idle_value())
 
     def _report_missing_bridge(self, log: bool) -> None:
         self._report_status(MISSING_BRIDGE_MESSAGE, log=log)
@@ -3529,8 +3551,48 @@ class SequencerController:
         self._info_message = message
         self._surface.show_status(message)
 
+    def _error_display_code_for(self, message: str):
+        if not isinstance(message, str) or not message.startswith("F1Main:"):
+            return None
+        if message == MISSING_BRIDGE_MESSAGE:
+            return ERROR_CODE_BRIDGE
+        if message in (PANIC_MESSAGE, STALE_INPUT_MESSAGE):
+            return ERROR_CODE_STALE_INPUT
+        if message in (
+            PARAMETER_WRITE_FAILED_MESSAGE,
+            ROOT_WRITE_FAILED_MESSAGE,
+            SCALE_WRITE_FAILED_MESSAGE,
+            LOOP_WRITE_FAILED_MESSAGE,
+        ):
+            return ERROR_CODE_PARAMETER
+        if message in (
+            CLIP_CREATE_FAILED_MESSAGE,
+            STEP_EDIT_FAILED_MESSAGE,
+            COPY_FAILED_MESSAGE,
+            COPY_RECORDING_MESSAGE,
+        ):
+            return ERROR_CODE_CLIP_EDIT
+        if message == RECORD_FAILED_MESSAGE:
+            return ERROR_CODE_RECORD
+        if message in (
+            TRANSPORT_FAILED_MESSAGE,
+            UNDO_FAILED_MESSAGE,
+        ):
+            return ERROR_CODE_ACTION
+        if "failed" in message.casefold():
+            return ERROR_CODE_OTHER
+        return None
+
     def _report_status(self, message: str, log: bool = True) -> None:
         self._status_message = message
         if log:
             self._log_message(message)
         self._surface.show_status(message)
+        code = self._error_display_code_for(message)
+        if code is not None and self._input_started:
+            display = (
+                self._shift_display
+                if self._active_page == PAGE_SHIFT
+                else self._display
+            )
+            display.set_error(code)

@@ -1458,6 +1458,27 @@ class ShiftMixerTests(unittest.TestCase):
             volume.value, TRACK_VOLUME_FADER_MAX_NORM
         )
 
+    def test_shift_display_shows_send_slot_context_after_transient_and_error_code(self):
+        song, tracks, _returns = make_shift_song(4, 4, 2)
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song, clock=clock
+        )
+        activate_shift(controller)
+        controller.handle(shift_button("S1"))
+        controller.handle(shift_encoder(1))
+        controller.handle(shift_button_release("S1"))
+        self.assertEqual(controller.shift_display_value, 64)
+
+        clock.advance(0.8)
+        controller.tick()
+        self.assertEqual(controller.shift_display_value, 1)  # Send A context
+
+        controller.handle(shift_fader(0, 64))  # seed takeover position
+        backend.set_track_volume_normalized = lambda *args: False
+        controller.handle(shift_fader(0, 80))
+        self.assertEqual(controller.shift_display_value, 99)
+
     def test_mixer_write_failures_report_status(self):
         song, tracks, _returns = make_shift_song(4, 4, 2)
         controller, surface, logs, backend = build_controller(song)

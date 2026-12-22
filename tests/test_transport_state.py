@@ -666,8 +666,9 @@ class StateResetTests(unittest.TestCase):
         song.select_track(other)
         controller.handle(Refresh())
 
-        # Playing no longer drives the display; the last transient remains.
-        self.assertEqual(controller.display_value, 2)
+        # Playing no longer drives the display; after the transient clears the
+        # display settles on the new context (melodic default degree 1).
+        self.assertEqual(controller.display_value, 1)
 
     def test_melodic_track_change_in_chords_submode_selects_degree_one(self):
         first_device = make_device("SynthA", 16)

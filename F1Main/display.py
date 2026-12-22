@@ -18,17 +18,35 @@ class DisplayState:
         self._transient_display_value = None
         self._transient_expires_at = None
         self._last_transient_value = None
+        self._has_shown_value = False
+        self._error_code = None
 
     @property
     def value(self):
         return self._display_value
 
+    @property
+    def error_code(self):
+        return self._error_code
+
     def show(self, value) -> None:
+        self._error_code = None
+        self._has_shown_value = True
         self._transient_display_value = value
         self._transient_expires_at = self._now() + DISPLAY_TRANSIENT_SECONDS
         self._last_transient_value = value
         self._display_value = value
         self._surface.show_display(value, page=self._page)
+
+    def set_error(self, code) -> None:
+        self._error_code = code
+        if self._transient_display_value is None and code is not None:
+            if code != self._display_value:
+                self._display_value = code
+                self._surface.show_display(code, page=self._page)
+
+    def clear_error(self) -> None:
+        self._error_code = None
 
     def force_refresh(self) -> None:
         if self._display_value is not None:
@@ -39,9 +57,9 @@ class DisplayState:
         self._transient_expires_at = None
         self._last_transient_value = None
 
-    def refresh(self, transport_step) -> None:
+    def refresh(self, transport_step, idle_value=None) -> None:
         self._expire_transient()
-        value = self._idle_or_transient_value(transport_step)
+        value = self._idle_or_transient_value(transport_step, idle_value)
         if value != self._display_value:
             self._display_value = value
             self._surface.show_display(value, page=self._page)
@@ -56,11 +74,15 @@ class DisplayState:
             self._transient_display_value = None
             self._transient_expires_at = None
 
-    def _idle_or_transient_value(self, transport_step):
+    def _idle_or_transient_value(self, transport_step, idle_value=None):
         if self._transient_display_value is not None:
             return self._transient_display_value
         if transport_step is not None:
             return transport_step
+        if self._error_code is not None:
+            return self._error_code
+        if self._has_shown_value and idle_value is not None:
+            return idle_value
         if self._last_transient_value is not None:
             return self._last_transient_value
         return self._display_value

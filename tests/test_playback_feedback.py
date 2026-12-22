@@ -393,8 +393,9 @@ class DisplayPriorityTests(unittest.TestCase):
 
         clock.advance(0.01)
         controller.tick()
-        self.assertEqual(controller.display_value, 16)
-        self.assertEqual(surface.displays[-1], 16)
+        # After the transient expires, Steps mode shows its page context.
+        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(surface.displays[-1], 1)
     def test_transient_expiry_while_stopped_keeps_last_transient(self):
         song, track, slot = _drum_clip_song(populated=(36, 38, 51))
         clock = FakeClock()
@@ -406,6 +407,7 @@ class DisplayPriorityTests(unittest.TestCase):
         clock.advance(DISPLAY_TRANSIENT_SECONDS)
         controller.tick()
 
+        # Context is the active selection code, which matches the last value.
         self.assertEqual(controller.display_value, 3)
         self.assertEqual(surface.displays, displays_before)
 

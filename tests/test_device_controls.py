@@ -562,7 +562,7 @@ class DeviceParameterDisplayTests(unittest.TestCase):
         before = controller.display_value
         backend.set_device_parameter = lambda *args: False
         send_control(controller, 0, 100)
-        self.assertEqual(controller.display_value, before)
+        self.assertEqual(controller.display_value, 91)
         self.assertIn(
             "F1Main: failed to set device parameter", surface.status_messages
         )

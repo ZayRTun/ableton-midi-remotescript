@@ -229,6 +229,19 @@ class ShiftPage:
         self._ensure_send_index()
         self._update_session_highlight()
 
+    def _display_idle_value(self):
+        if self._control_layer is ShiftControlLayer.DEVICE:
+            bank = getattr(self._device_controls, "bank_number", 0)
+            try:
+                bank = int(bank)
+            except (TypeError, ValueError):
+                bank = 0
+            return bank if bank > 0 else None
+        if self._send_count() > 0:
+            self._ensure_send_index()
+            return self._send_index + 1
+        return None
+
     def refresh(self, render: bool = True) -> None:
         self._refresh_snapshot()
         self._ensure_send_index()
@@ -236,7 +249,7 @@ class ShiftPage:
             self._update_session_highlight()
             if render:
                 self._render_feedback()
-                self._display.refresh(None)
+                self._display.refresh(None, self._display_idle_value())
 
     def tick(self) -> None:
         if not self._active:
@@ -245,7 +258,7 @@ class ShiftPage:
         self._ensure_send_index()
         self._update_session_highlight()
         self._render_feedback()
-        self._display.refresh(None)
+        self._display.refresh(None, self._display_idle_value())
 
     def tick_hidden(self) -> None:
         """Pre-render session-page feedback while the step page is active.
@@ -260,7 +273,7 @@ class ShiftPage:
         self._ensure_send_index()
         self._update_session_highlight()
         self._render_feedback()
-        self._display.refresh(None)
+        self._display.refresh(None, self._display_idle_value())
 
     def handle(self, event) -> None:
         if isinstance(event, PadPress):
