@@ -822,6 +822,23 @@ class ShiftTrackControlsTests(unittest.TestCase):
         self.assertAlmostEqual(device2.parameters[0].value, 1.0)
         self.assertAlmostEqual(device1.parameters[0].value, 0.25)
 
+    def test_selecting_track_updates_basic_clip_target_and_live_highlight(self):
+        song, tracks, _returns = make_shift_song(2, 4, 2)
+        track1_slot = add_clip(tracks[0], 1, name="Track 1 scene 2")
+        track2_slot = add_clip(tracks[1], 1, name="Track 2 scene 2")
+        song.select_track(tracks[0], 1)
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+        tap_shift_button(controller, "BROWSE")  # Track/Device layer
+
+        controller.handle(shift_pad(1))  # select track 2 (row 0, column 1)
+
+        self.assertIs(song.view.selected_track, tracks[1])
+        self.assertIs(song.view.highlighted_clip_slot, track2_slot)
+        self.assertIs(backend.selected_clip_slot(), track2_slot)
+        self.assertIsNot(track1_slot, track2_slot)
+        self.assertEqual(controller.clip_kind.name, "MIDI")
+
     def test_missing_lane_and_write_failures_report_status(self):
         song, tracks, _returns = make_shift_song(2, 4, 2)
         controller, surface, logs, backend = build_controller(song)

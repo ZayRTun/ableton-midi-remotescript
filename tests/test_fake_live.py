@@ -160,10 +160,12 @@ class FakeLomBackendTests(unittest.TestCase):
         self.assertIs(backend.selected_clip_slot(), slot)
 
         # An explicit track selection (track header) takes precedence while
-        # the old highlighted slot is still on the other track.
+        # the old highlighted slot is still on the other track. The resolved
+        # clip slot follows the selected track at the same scene index.
         backend.prefer_selected_track()
         self.assertIs(backend.selected_track(), drum_track)
         self.assertEqual(backend.selected_track_mode(), TrackMode.DRUM)
+        self.assertIs(backend.selected_clip_slot(), drum_track.clip_slots[0])
 
     def test_clip_slot_track_resolves_callable_canonical_parent(self):
         track = FakeTrack(

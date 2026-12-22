@@ -1124,9 +1124,56 @@ class LomLiveBackend:
             return False
         return True
 
+    def _slot_scene_index(self, slot):
+        track = self._clip_slot_track(slot)
+        if track is None:
+            return None
+        try:
+            slots = list(getattr(track, "clip_slots", ()) or ())
+        except Exception:
+            return None
+        for index, candidate in enumerate(slots):
+            if _same_live_object(candidate, slot):
+                return index
+        return None
+
     def _selected_clip_slot(self):
-        view = getattr(self._song, "view", None)
-        return getattr(view, "highlighted_clip_slot", None) if view is not None else None
+        view = _safe_attribute(self._song, "view", None)
+        if view is None:
+            return None
+        highlighted = _safe_attribute(view, "highlighted_clip_slot", None)
+        if not self._prefer_selected_track:
+            return highlighted
+        selected = self._valid_track_candidate(
+            _safe_attribute(view, "selected_track", None)
+        )
+        if selected is None:
+            return highlighted
+        if highlighted is None:
+            return None
+        highlighted_track = self._clip_slot_track(highlighted)
+        if highlighted_track is None or _same_live_object(
+            highlighted_track, selected
+        ):
+            return highlighted
+        try:
+            slots = list(getattr(selected, "clip_slots", ()) or ())
+        except Exception:
+            slots = []
+        if not slots:
+            return None
+        scene_index = self._slot_scene_index(highlighted)
+        if scene_index is not None and 0 <= scene_index < len(slots):
+            return slots[scene_index]
+        playing_index = _safe_attribute(selected, "playing_slot_index", None)
+        if not isinstance(playing_index, bool):
+            try:
+                index = int(playing_index)
+            except (TypeError, ValueError):
+                index = -1
+            if 0 <= index < len(slots):
+                return slots[index]
+        return slots[0]
 
     def _selected_clip(self):
         slot = self._selected_clip_slot()
@@ -2232,6 +2279,14 @@ class LomLiveBackend:
         except Exception:
             return False
         self.prefer_selected_track()
+        resolved = self._selected_clip_slot()
+        if resolved is not None and not _same_live_object(
+            _safe_attribute(view, "highlighted_clip_slot", None), resolved
+        ):
+            try:
+                view.highlighted_clip_slot = resolved
+            except Exception:
+                pass
         return _same_live_object(
             self._valid_track_candidate(
                 _safe_attribute(view, "selected_track", None)
