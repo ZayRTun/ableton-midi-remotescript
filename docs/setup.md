@@ -248,7 +248,7 @@ faders are absolute CCs; the encoder turn is relative/endless.
 | CAPTURE | 14 | Button, Momentary | Toggles Select-mode record; LED bright while recording. |
 | REVERSE | 15 | Button, Momentary | Calls `Song.undo()`. |
 | TYPE | 16 | Button, Momentary | Melodic Select: tap (release before 0.5 s) toggles Notes ↔ Chords; hold 0.5 s opens the Scale/Key overlay; short tap in the overlay exits. LED off in Notes, bright in Chords, dim in the overlay. |
-| SIZE | 17 | Button, Momentary | Cycles armed step parameter (Velocity/Gate/Pitch/Probability/Ratchet/Nudge); display flashes code. |
+| SIZE | 17 | Button, Momentary | Cycles armed step parameter (Velocity/Gate/Pitch/Ratchet/Nudge); display flashes code. |
 | BROWSE | 18 | Button, Momentary | Toggles Select ↔ Steps; LED bright in Steps. |
 | Pads 1–16 | 20–35 | Pad, Momentary | 4×4 grid; LED On = For MIDI In, Color Mode = Indexed. Physical rows top→bottom: 32–35, 28–31, 24–27, 20–23. Select order is bottom-left → top-right (pad 1 = CC 20, pad 16 = CC 35); Steps order is top-left → bottom-right (step 1 = CC 32, step 16 = CC 23). In the Scale/Key overlay pads 1–12 select roots C–B and pads 13–16 are off/inert. |
 | Bottom row S1–S4 (STOP 1–4) | 37–40 | Button, Momentary | S1 = chord formula cycle (scale-bound 1–8, Chromatic 1–15; LED bright for seventh/extended formulas); S2 = inversion cycle (root/1st/2nd, display 0/1/2); S3 = bank −; S4 = bank +. In the Scale/Key overlay S3/S4 switch scale banks cyclically, skipping empty banks and selecting the first scale in the target bank. |
@@ -845,17 +845,17 @@ overlay. This is independent of the armed step parameter.
 Steps modes and never rewrites existing steps. Default armed parameter is
 Velocity. In Melodic modes (Notes and Chords):
 
-`Velocity → Gate/Length → Pitch → Probability → Ratchet → Nudge`
-(codes `1 → 2 → 3 → 5 → 6 → 4`)
+`Velocity → Gate/Length → Pitch → Ratchet → Nudge`
+(codes `1 → 2 → 3 → 5 → 4`)
 
 Drum mode skips Pitch:
 
-`Velocity → Gate/Length → Probability → Ratchet → Nudge`
-(codes `1 → 2 → 5 → 6 → 4`)
+`Velocity → Gate/Length → Ratchet → Nudge`
+(codes `1 → 2 → 5 → 4`)
 
-Each SIZE press flashes the stable parameter code on the display (`1`–`6`:
-1 Velocity, 2 Gate, 3 Pitch, 4 Nudge, 5 Probability, 6 Ratchet). Entering Drum
-mode while Pitch is armed falls back to Velocity.
+Each SIZE press flashes the stable parameter code on the display (`1`–`5`:
+1 Velocity, 2 Gate, 3 Pitch, 4 Nudge, 5 Ratchet). Entering Drum mode while
+Pitch is armed falls back to Velocity.
 
 #### Editing a held step
 
@@ -889,13 +889,14 @@ held.
 | Velocity | 0–127, default 100 | All target notes get the raw MIDI velocity (`±1` per tick, clamped). Display raw value 0–127 (100–127 appear as `00`–`27` + dot on F1 hardware). |
 | Gate/Length | 1–16 steps, default 1 | Duration = steps × 0.25 beat (`±1` step per tick, clamped). Display steps `1`–`16`. Current steps derived by rounding `duration / 0.25` and clamping to 1–16. |
 | Pitch | scale degrees; default offset 0 | **Melodic only**; skipped/unavailable in Drum. Moves the held step's note or all chord tones by one scale degree per tick, staying in the selected clip's scale (or the F1 pending scale when no clip exists). For chords every tone and the chord root are transposed diatonically; the scale-degree mapping is strictly increasing, so tones stay distinct and ascending (including formula/inversion voicings). Movement **clamps at the MIDI 0–127 boundary**: an out-of-range move stops at the furthest common scale-degree shift that keeps every moved tone (and root) inside MIDI 0–127, so notes stay in scale with no out-of-range MIDI notes. Display resulting scale degree of the note/chord root `1`–`7` (or `1`–`N`). |
-| Probability | 0–100%, default 100 | All target notes get Live note probability `value / 100` (`±5%` per tick, clamped). Display `0`–`99` literal, `100` as `00` + dot; status `F1: Probability N%`; presets 25/50/75/100. Other note fields and probability on untouched notes are preserved. |
 | Ratchet | 1–4, default 1 | Repeats every pitch in the held event N times at evenly spaced starts inside the 1/16 step, with Nudge shifting the pattern within the first slot and duration `gate_duration / N` capped at one ratchet interval. Display 1–4; status `F1: Ratchet off` for 1 or `F1: Ratchet Nx`; presets 1/2/3/4. Drum repeats only the active hit; Chords repeats all voices per hit. Changing count replaces the held event notes in one undo group; Gate readback multiplies back by N so ratchet caps effective Gate at 1 step. |
 | Nudge | 0–99 (% of one step), default 0 | `start_time = step_start + (nudge / 100) × 0.25` beat; 0 = on grid, 99 = delayed 99% of a step (`±1` per tick, clamped). With Ratchet N>1, Nudge is a percentage of the first ratchet slot (`STEP_BEATS / N`) so all hits stay in the step. Display `0`–`99`. The nudged note remains in its step's ownership window (`99%` is below the `0.25 − 0.001` cell end), so its pad stays ON and pressing it again toggles it OFF normally. |
 
 New step notes always start with Velocity 100, Gate 1 step (0.25 beat),
-Probability 100%, Ratchet 1, Nudge 0 (on grid), and Pitch offset 0 (the
-selection's own pitch(es)).
+Ratchet 1, Nudge 0 (on grid), and Pitch offset 0 (the selection's own
+pitch(es)). Note: Live 12 Lite does not expose or honour note Probability /
+Chance, so Probability is not an F1 SIZE parameter; other existing Live note
+fields are still preserved by backend note edits.
 
 ### 8.9 Record/overdub and record quantization
 

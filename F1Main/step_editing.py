@@ -1,17 +1,16 @@
 """Armed step parameter definitions and value math for Steps-mode edits.
 
 SIZE cycles these parameters. Melodic modes use Velocity -> Gate/Length ->
-Pitch -> Probability -> Ratchet -> Nudge; Drum mode skips Pitch. Each held
-step is a step event: its notes (one note, a chord, or a drum hit) are edited
-together. Each parameter has a default used when a fresh step is placed, and
-a display value shown while the held step is edited (Velocity 0-127, Gate
-sub-steps 25/50/75 percent of one step then 1-16 steps, Pitch resulting scale
-degree 1-N, Probability 0-100 percent, Ratchet 1-4 repeats, Nudge 0-99
-percent late). Gate display codes below one step are percent-of-step values 25
-(1/64 note), 50 (1/32 note), 75 (3/4 of 1/16 note); whole steps show 1-16.
-Pitch transposes the step event diatonically from the event's root pitch.
-Ratchet repeats every event pitch inside the step and keeps Gate/Nudge
-round-trippable; Probability maps 0-100% to Live note probability 0.0-1.0.
+Pitch -> Ratchet -> Nudge; Drum mode skips Pitch. Each held step is a step
+event: its notes (one note, a chord, or a drum hit) are edited together. Each
+parameter has a default used when a fresh step is placed, and a display value
+shown while the held step is edited (Velocity 0-127, Gate sub-steps 25/50/75
+percent of one step then 1-16 steps, Pitch resulting scale degree 1-N, Ratchet
+1-4 repeats, Nudge 0-99 percent late). Gate display codes below one step are
+percent-of-step values 25 (1/64 note), 50 (1/32 note), 75 (3/4 of 1/16 note);
+whole steps show 1-16. Pitch transposes the step event diatonically from the
+event's root pitch. Ratchet repeats every event pitch inside the step and
+keeps Gate/Nudge round-trippable.
 """
 
 from dataclasses import dataclass, replace
@@ -49,11 +48,6 @@ GATE_SLIDE_TOLERANCE = 1e-3
 NUDGE_MIN = 0
 NUDGE_MAX = 99
 NUDGE_DEFAULT = 0
-PROBABILITY_MIN = 0
-PROBABILITY_MAX = 100
-PROBABILITY_DEFAULT = 100
-PROBABILITY_ENCODER_STEP = 5
-PROBABILITY_PRESETS = (25, 50, 75, 100)
 RATCHET_MIN = 1
 RATCHET_MAX = 4
 RATCHET_DEFAULT = 1
@@ -70,33 +64,29 @@ class StepParameter(Enum):
     VELOCITY = "velocity"
     GATE = "gate"
     PITCH = "pitch"
-    PROBABILITY = "probability"
     RATCHET = "ratchet"
     NUDGE = "nudge"
 
 
 # Keep existing parameter-code identities stable (1 Velocity, 2 Gate, 3 Pitch,
-# 4 Nudge) and assign new codes 5/6 to Probability/Ratchet.
+# 4 Nudge) and assign code 5 to Ratchet.
 STEP_PARAMETER_CODES = {
     StepParameter.VELOCITY: 1,
     StepParameter.GATE: 2,
     StepParameter.PITCH: 3,
     StepParameter.NUDGE: 4,
-    StepParameter.PROBABILITY: 5,
-    StepParameter.RATCHET: 6,
+    StepParameter.RATCHET: 5,
 }
 MELODIC_PARAMETER_ORDER = (
     StepParameter.VELOCITY,
     StepParameter.GATE,
     StepParameter.PITCH,
-    StepParameter.PROBABILITY,
     StepParameter.RATCHET,
     StepParameter.NUDGE,
 )
 DRUM_PARAMETER_ORDER = (
     StepParameter.VELOCITY,
     StepParameter.GATE,
-    StepParameter.PROBABILITY,
     StepParameter.RATCHET,
     StepParameter.NUDGE,
 )
@@ -202,22 +192,6 @@ def next_gate_value(current: int, delta: int, allow_slide: bool = False) -> int:
 
 def clamp_nudge(nudge: int) -> int:
     return max(NUDGE_MIN, min(NUDGE_MAX, int(nudge)))
-
-
-def clamp_probability(value: int) -> int:
-    return max(PROBABILITY_MIN, min(PROBABILITY_MAX, int(value)))
-
-
-def probability_from_percent(value: int) -> float:
-    return clamp_probability(value) / 100.0
-
-
-def probability_percent(probability: float) -> int:
-    try:
-        normalized = max(0.0, min(1.0, float(probability)))
-    except (TypeError, ValueError):
-        normalized = 1.0
-    return clamp_probability(int(round(normalized * 100.0)))
 
 
 def clamp_ratchet(value: int) -> int:
@@ -342,19 +316,6 @@ def _write_velocity(
     return tuple(replace(note, velocity=value) for note in target.notes)
 
 
-def _read_probability(target: HeldStepTarget) -> int:
-    return probability_percent(target.notes[0].probability)
-
-
-def _write_probability(
-    target: HeldStepTarget, value: int
-) -> tuple[ClipNote, ...]:
-    probability = probability_from_percent(value)
-    return tuple(
-        replace(note, probability=probability) for note in target.notes
-    )
-
-
 def _read_ratchet(target: HeldStepTarget) -> int:
     return ratchet_count_from_notes(target.notes, target.step_index)
 
@@ -464,12 +425,6 @@ NUMERIC_STEP_EDITORS = {
     StepParameter.GATE: _NumericEditSpec(
         _read_gate, clamp_gate_steps, _write_gate
     ),
-    StepParameter.PROBABILITY: _NumericEditSpec(
-        _read_probability,
-        clamp_probability,
-        _write_probability,
-        delta_scale=PROBABILITY_ENCODER_STEP,
-    ),
     StepParameter.RATCHET: _NumericEditSpec(
         _read_ratchet, clamp_ratchet, _write_ratchet
     ),
@@ -547,7 +502,6 @@ def apply_held_step_preset(
     else:
         presets = {
             StepParameter.VELOCITY: VELOCITY_PRESETS,
-            StepParameter.PROBABILITY: PROBABILITY_PRESETS,
             StepParameter.RATCHET: RATCHET_PRESETS,
             StepParameter.NUDGE: NUDGE_PRESETS,
         }.get(parameter)

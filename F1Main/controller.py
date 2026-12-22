@@ -160,7 +160,6 @@ STEP_PARAMETER_LABELS = {
     StepParameter.VELOCITY: "Velocity",
     StepParameter.GATE: "Gate/Length",
     StepParameter.PITCH: "Pitch",
-    StepParameter.PROBABILITY: "Probability",
     StepParameter.RATCHET: "Ratchet",
     StepParameter.NUDGE: "Nudge",
 }
@@ -2537,8 +2536,6 @@ class SequencerController:
         )
 
     def _step_new_parameter_status(self, parameter, value) -> str | None:
-        if parameter is StepParameter.PROBABILITY:
-            return "F1: Probability %d%%" % int(value)
         if parameter is StepParameter.RATCHET:
             if int(value) <= 1:
                 return "F1: Ratchet off"

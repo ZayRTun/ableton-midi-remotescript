@@ -255,15 +255,14 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 
 Defaults depend on track mode:
 
-- Drum track: **Velocity**; cycle Velocity -> Gate -> Probability -> Ratchet
-  -> Nudge.
+- Drum track: **Velocity**; cycle Velocity -> Gate -> Ratchet -> Nudge.
 - Melodic Notes/Chords track: **Pitch**; cycle Velocity -> Gate -> Pitch ->
-  Probability -> Ratchet -> Nudge.
+  Ratchet -> Nudge.
 - Defaults reset when track type/mode changes (including startup); moving
   between tracks of the same type preserves the current armed parameter.
-- `SIZE` shows parameter code 1-6 (stable identities: 1 Velocity, 2 Gate,
-  3 Pitch, 4 Nudge, 5 Probability, 6 Ratchet) and status
-  `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Probability/Ratchet/Nudge`.
+- `SIZE` shows parameter code 1-5 (stable identities: 1 Velocity, 2 Gate,
+  3 Pitch, 4 Nudge, 5 Ratchet) and status
+  `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Ratchet/Nudge`.
 
 Held-step encoder and presets:
 
@@ -272,7 +271,6 @@ Held-step encoder and presets:
 | Velocity | +/-1, clamp 0-127 | 32 | 64 | 96 | 127 |
 | Gate | see Gate below | 1 step | 2 steps | 4 steps | Slide (Melodic Notes); 16 steps (Chords/Drum) |
 | Pitch (Melodic only) | +/-1 scale degree, clamp MIDI 0-127 | -2 oct | -1 oct | +1 oct | +2 oct |
-| Probability | +/-5%, clamp 0-100% | 25% | 50% | 75% | 100% |
 | Ratchet | +/-1, clamp 1-4 | 1x | 2x | 3x | 4x |
 | Nudge | +/-1%, clamp 0-99% | 0% | 33% | 66% | 99% |
 
@@ -286,15 +284,8 @@ Held-step encoder and presets:
   voicing, then falls back to the lowest note.
 - `Nudge` offsets all notes in the step event within the step up to 99%.
 
-### Probability and Ratchet
+### Ratchet
 
-- **Probability**: per-step note chance `0-100%` mapped to Live's note
-  `probability` `0.0-1.0`; default 100%, encoder `±5%`, presets 25/50/75/100.
-  Applies to every note in the held event (chord tone, note, or active drum
-  hit). Display follows the 2-digit rule (`0`-`99` literal, 100 as `00` + dot);
-  status `F1: Probability N%`. Untouched notes never rewrite probability, and
-  velocity/gate/pitch/nudge edits preserve existing probability and other Live
-  note fields (`velocity_deviation`, `release_velocity`, `mute`).
 - **Ratchet**: repeat count `1-4`; default 1 (normal), encoder `±1`, presets
   1/2/3/4. Display shows count; status `F1: Ratchet off` for 1 or
   `F1: Ratchet Nx`.
@@ -309,15 +300,18 @@ Held-step encoder and presets:
     1 step (Slide/2-step gates read back as 1 step while ratcheted).
   - N=1 keeps ordinary Gate/Nudge behaviour unchanged.
   - Scope: Melodic Notes repeats all notes; Chords repeats all chord voices
-    together per hit; Drum repeats only the active drum hit. Velocity,
-    Probability, Pitch, and Nudge edits apply to all copies.
+    together per hit; Drum repeats only the active drum hit. Velocity, Pitch
+    and Nudge edits apply to all copies.
   - Readback infers ratchet only when every pitch in the step has the same
     repeat count (2-4) at matching evenly spaced starts inside the step;
     otherwise existing/manual notes read as Ratchet 1.
   - Changing ratchet count replaces the held event notes in one undo group on
     release; failure rolls back and keeps original notes. Page copy, signature
-    checks, note updates, and undo validation preserve Probability and all
-    ratchet copies.
+    checks, note updates, and undo validation preserve all ratchet copies and
+    other Live note fields.
+- Note: Live 12 Lite does not expose or honour note Probability/Chance, so the
+  F1 exposes Ratchet instead; backend note edits still preserve any existing
+  Live note probability field on untouched notes.
 
 ### Gate length and sub-steps
 
@@ -424,15 +418,14 @@ Held-step encoder and presets:
   transport/undo failure; `96` panic/stale-input release; `99` other failed
   status.
 - Codes: root 1-12; global scale index 1-N; chord formula 1-8 or 1-15;
-  inversion 0-2; SIZE parameter code 1-6; loop length 16/32/48/64; record
+  inversion 0-2; SIZE parameter code 1-5; loop length 16/32/48/64; record
   quantization codes; Velocity 0-127; Gate 25/50/75 or 1-16 or Slide 127;
-  Pitch degree 1-N; Probability 0-99 or 100 as `00`+dot; Ratchet 1-4;
-  Nudge 0-99; page 1-4; device parameter bank 1-N;
-  continuous device parameter value 0-127; quantized device parameter option
-  number 1-N.
+  Pitch degree 1-N; Ratchet 1-4; Nudge 0-99; page 1-4; device parameter bank
+  1-N; continuous device parameter value 0-127; quantized device parameter
+  option number 1-N.
 - Informational status uses `F1: ...`; errors use `F1Main: ...`.
 - `SIZE` status:
-  `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Probability/Ratchet/Nudge`.
+  `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Ratchet/Nudge`.
 - Scale/selection status: `F1: Clip/Pending scale — ...` and
   `F1: <selection> — ...`.
 - Page status: `F1: Page N/4 — steps X-Y` with inactive/auto-follow suffixes.
@@ -758,7 +751,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (623 tests).
+  (621 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

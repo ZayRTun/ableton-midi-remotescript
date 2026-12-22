@@ -1065,7 +1065,6 @@ class StepParameterStatusTests(unittest.TestCase):
         c, surface, logs, backend = build_controller(song=song, clock=clock)
         c.handle(ButtonPress(name="BROWSE"))
         for expected_label in (
-            "Probability",
             "Ratchet",
             "Nudge",
             "Velocity",
