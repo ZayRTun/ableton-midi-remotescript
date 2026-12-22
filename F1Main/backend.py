@@ -1970,6 +1970,7 @@ class LomLiveBackend:
     def _track_has_active_clip(self, track):
         if track is None:
             return False
+        index_attrs_available = 0
         for name in ("playing_slot_index", "fired_slot_index"):
             raw = _safe_attribute(track, name, None)
             if isinstance(raw, bool):
@@ -1978,10 +1979,16 @@ class LomLiveBackend:
                 value = int(raw)
             except (TypeError, ValueError):
                 continue
+            index_attrs_available += 1
             if name == "playing_slot_index" and value >= 0:
                 return True
             if name == "fired_slot_index" and (value >= 0 or value == -2):
                 return True
+        if index_attrs_available:
+            # Live exposes authoritative track-level slot indices. Avoid
+            # scanning every scene slot on large sets for inactive tracks.
+            return False
+        # Defensive fallback for environments without track-level indices.
         try:
             slots = list(getattr(track, "clip_slots", ()) or ())
         except Exception:

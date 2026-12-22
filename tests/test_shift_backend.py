@@ -223,6 +223,28 @@ class ShiftBackendSessionTests(unittest.TestCase):
 
 
 class ShiftBackendTrackTests(unittest.TestCase):
+    def test_track_active_clip_uses_indices_without_scanning_every_slot(self):
+        song, tracks, _returns = make_song(track_count=2, scene_count=4)
+        track = tracks[0]
+        track.playing_slot_index = -1
+        track.fired_slot_index = -1
+
+        class NoScanTrack:
+            playing_slot_index = -1
+            fired_slot_index = -1
+
+            @property
+            def clip_slots(self):
+                raise AssertionError("should not scan clip slots")
+
+        backend = FakeLomBackend(song)
+        self.assertFalse(backend._track_has_active_clip(NoScanTrack()))
+        NoScanTrack.playing_slot_index = 2
+        self.assertTrue(backend._track_has_active_clip(NoScanTrack()))
+        NoScanTrack.playing_slot_index = -1
+        NoScanTrack.fired_slot_index = -2
+        self.assertTrue(backend._track_has_active_clip(NoScanTrack()))
+
     def test_track_flags_and_select_track(self):
         song, tracks, _returns = make_song(track_count=4, scene_count=2)
         backend = FakeLomBackend(song)

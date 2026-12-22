@@ -1099,7 +1099,6 @@ class ShiftPage:
         return "Track %d" % (track_index + 1)
 
     def _adjust_lane_pan(self, lane: int, delta: int) -> None:
-        self._refresh_snapshot()
         track_state = self._lane_track_state(lane)
         if track_state is None:
             self._show_info(NO_LANE_TRACK_MESSAGE)
@@ -1202,7 +1201,6 @@ class ShiftPage:
             cc = max(0, min(MIDI_CC_MAX, int(raw_value)))
         except (TypeError, ValueError):
             return
-        self._refresh_snapshot()
         track_state = self._lane_track_state(index)
         if track_state is None:
             return
@@ -1253,7 +1251,6 @@ class ShiftPage:
             self._show_info(NO_SENDS_MESSAGE)
             return
         self._ensure_send_index()
-        self._refresh_snapshot()
         track_state = self._lane_track_state(index)
         if track_state is None:
             return

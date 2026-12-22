@@ -1392,6 +1392,28 @@ class ShiftMixerTests(unittest.TestCase):
         self.assertIn(STOP_ALL_FAILED_MESSAGE, logs)
         self.assertIn(STOP_ALL_FAILED_MESSAGE, surface.status_messages)
 
+    def test_mixer_cc_stream_reuses_snapshot_without_full_refresh(self):
+        song, tracks, _returns = make_shift_song(4, 4, 2)
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+        calls = []
+        original = backend.session_window_state
+
+        def counting_window_state(*args, **kwargs):
+            calls.append(args)
+            return original(*args, **kwargs)
+
+        backend.session_window_state = counting_window_state
+        for value in (0, 32, 64, 96, 127, 100, 80):
+            controller.handle(shift_fader(0, value))
+            controller.handle(shift_knob(1, value))
+            controller.handle(shift_button("S1"))
+            controller.handle(shift_encoder(1))
+            controller.handle(shift_button_release("S1"))
+
+        # The snapshot is not rebuilt for the high-rate mixer CC stream.
+        self.assertEqual(len(calls), 0)
+
     def test_mixer_follows_track_window_and_resets_scaling(self):
         song, tracks, _returns = make_shift_song(8, 4, 2)
         controller, surface, logs, backend = build_controller(song)
