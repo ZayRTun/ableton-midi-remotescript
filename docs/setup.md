@@ -408,8 +408,10 @@ Display behaviour:
    timer.
 2. **Idle**: the display does **not** count running steps while playback runs
    (the pads show the moving playhead instead). Steps page selection flashes
-   and idles on the selected page `1`-`4`; S1-S4 LEDs solely show the page
-   where the playhead is running (bright on that page, all off when stopped).
+   and idles on the selected page `1`-`4`; S1-S4 LEDs show the page where the
+   playhead is running (bright on that page, all off when stopped) and provide
+   temporary bright press feedback while an S button is held (page select or
+   S+encoder loop length).
    After a transient has appeared
    and expires, the display settles on context: Basic Select = active
    selection code; Steps = current page 1-4; overlay = active root 1-12;

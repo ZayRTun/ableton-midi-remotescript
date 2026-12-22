@@ -1006,6 +1006,10 @@ authoritative details are in [current-features.md](current-features.md).
 - [ ] BROWSE enters Steps mode; with no clip playing all S1-S4 LEDs are off.
       When the selected clip plays, only the S button for the playhead's page
       is bright; the selected page is not separately lit by an S LED.
+- [ ] Press/hold S1-S4: the pressed S button lights while held and turns off
+      (or returns to the running-page state) on release. Hold S1 + encoder for
+      loop length: S1 stays lit while held even as the encoder turns, then off
+      on release.
 - [ ] Tap S1-S4 selects pages 1-4; display shows the selected page number
       1-4 and page selection persists across BROWSE, track changes, and clip
       selection. A manual page tap turns auto-follow OFF.

@@ -1838,11 +1838,12 @@ class SequencerController:
                     (self._playhead_step - 1) // STEPS_PER_PAGE,
                 )
             for page, name in enumerate(STEPS_S_BUTTONS):
-                # S LEDs show only the page the playhead is running on.
-                # The selected page is shown on the display and pad grid.
+                # S LEDs show the page the playhead is running on, plus
+                # temporary bright feedback while a button is held. The
+                # selected page is shown on the display and pad grid.
                 self._button_leds[name] = (
                     LedState.BRIGHT
-                    if page == playing_page
+                    if name in self._s_pressed or page == playing_page
                     else LedState.OFF
                 )
         else:
@@ -2379,6 +2380,7 @@ class SequencerController:
         if self._s_chord_consumed:
             self._s_pressed.add(name)
             self._s_suppressed.add(name)
+            self._render_button_leds()
             return
         if name in self._s_pressed:
             return
@@ -2386,6 +2388,7 @@ class SequencerController:
         if self._held_step_index is not None:
             self._s_suppressed.add(name)
             self._apply_steps_s_preset(name)
+            self._render_button_leds()
             return
         if len(self._s_pressed) > 1:
             self._s_suppressed.update(self._s_pressed)
@@ -2411,6 +2414,8 @@ class SequencerController:
                 "F1: Auto-follow %s"
                 % ("ON" if self._auto_follow else "OFF")
             )
+            return
+        self._render_button_leds()
 
     def _on_steps_s_release(self, name: str) -> None:
         if name not in self._s_pressed:
@@ -2427,6 +2432,7 @@ class SequencerController:
             self._s_chord_consumed = False
             self._s_suppressed.clear()
         if suppressed or not was_alone:
+            self._render_button_leds()
             return
         self._jump_step_page(STEPS_S_BUTTONS.index(name))
 

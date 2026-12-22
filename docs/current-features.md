@@ -177,10 +177,12 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   step 16 is CC 23 (`flip_pad_rows` maps from Select order).
 - `S1`-`S4` tap (on release) selects page 1-4 and shows the selected page
   number `1`-`4` on the display.
-  - S1-S4 LEDs show **only the page the playhead is currently running on**:
-    that button is bright, all others are off. With no playhead running all
-    S LEDs are off. The selected page is conveyed by the display and pad grid,
-    not by a permanently lit selected-page LED.
+  - S1-S4 LEDs show the page the playhead is running on (bright), plus
+    temporary bright feedback while an S button is held (page selection or
+    S+encoder loop-length gesture). Released buttons return to the running-page
+    state or off. With no playhead running, all S LEDs are off after release.
+    The selected page is conveyed by the display and pad grid, not by a
+    permanently lit selected-page LED.
   - The selected page persists across `BROWSE` and track/clip changes.
   - A manual page tap turns auto-follow OFF.
 - Hold `S1` + encoder turn changes loop length in pages: 16/32/48/64 steps.

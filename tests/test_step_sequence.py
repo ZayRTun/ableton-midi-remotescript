@@ -173,7 +173,8 @@ class SequenceLengthTests(unittest.TestCase):
         self.assertEqual(controller.sequence_steps, 32)
         self.assertEqual(clip.length, 8.0)
         self.assertEqual(controller.display_value, 32)
-        self.assertEqual(controller.button_led("S1"), LedState.OFF)
+        # Held S1 stays lit for loop-length adjustment feedback.
+        self.assertEqual(controller.button_led("S1"), LedState.BRIGHT)
         self.assertIn("Loop length 32 steps", logs[-1] if False else surface.status_messages[-1])
 
         controller.handle(EncoderDelta(delta=1))
@@ -193,6 +194,7 @@ class SequenceLengthTests(unittest.TestCase):
         # Releasing S1 after an encoder turn must not jump to page 1.
         self.assertEqual(controller.step_page, 1)
         self.assertEqual(controller.auto_follow, False)
+        self.assertEqual(controller.button_led("S1"), LedState.OFF)
 
     def test_page_stays_selected_while_changing_length(self):
         song, track, clip, controller, surface, logs, backend = self._setup(8.0)
@@ -288,13 +290,18 @@ class StepsPageNavigationTests(unittest.TestCase):
 
         c.handle(ButtonPress(name="S3"))
         self.assertEqual(c.step_page, 1)  # not on press
+        # Pressed S button lights temporarily until release.
+        self.assertEqual(c.button_led("S3"), LedState.BRIGHT)
         c.handle(ButtonRelease(name="S3"))
         self.assertEqual(c.step_page, 3)
         self.assertEqual(c.button_led("S3"), LedState.OFF)
         self.assertEqual(c.display_value, 3)
         self.assertIn("Page 3/4", self.surface.status_messages[-1])
 
-        _tap(c, "S1")
+        c.handle(ButtonPress(name="S1"))
+        self.assertEqual(c.step_page, 3)  # still selects on release
+        self.assertEqual(c.button_led("S1"), LedState.BRIGHT)
+        c.handle(ButtonRelease(name="S1"))
         self.assertEqual(c.step_page, 1)
         self.assertEqual(c.button_led("S1"), LedState.OFF)
         self.assertEqual(c.display_value, 1)
