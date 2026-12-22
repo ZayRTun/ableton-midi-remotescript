@@ -1231,6 +1231,29 @@ authoritative details are in [current-features.md](current-features.md).
 - [ ] Mixer write failures report `F1Main: failed to set mixer control` /
       `failed to set track pan`.
 
+### Runtime safeguards and display modes
+
+- [ ] Hold a malformed/stuck pad or button state with no input events for 8 s:
+      expected release of held notes/inputs and `F1Main: released stale input
+      state` status/log; no stuck audition note.
+- [ ] Hold `TYPE` then press `ENCODER_PUSH` (on Basic or Shift page): expected
+      `F1: Panic — released held controls`, held notes/inputs released, TYPE
+      action suppressed; on the session page clips are not stopped.
+- [ ] Disconnect/reload during a held Select pad or short audition: expected
+      Note Off is sent and no stuck note remains.
+- [ ] Verify display after a transient expires: Basic Select shows active
+      selection code, Steps shows current page 1-4, Mixer shows selected send
+      slot, Device Controls shows bank number; failed parameter write latches
+      `91` (and bridge loss after an action latches `90`), then clears on next
+      display action.
+- [ ] Verify session-created empty clip under a longer working loop stays
+      4 beats / 16 steps; auto-follow does not change step page while a step
+      pad is held; selecting another track moves both the highlight and Basic
+      clip target to that track's same scene slot.
+- [ ] Verify hidden session page pads/S LEDs update while on the step page;
+      playhead aligns to shifted loop start; recording released track arm
+      state when track was previously unarmed.
+
 ### Clip/Device detail view and global buttons
 
 - [ ] Shift-page REVERSE toggles Live bottom detail view: hidden with

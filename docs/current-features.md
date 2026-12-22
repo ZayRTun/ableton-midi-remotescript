@@ -30,7 +30,9 @@ document wins.
 - The selected track normally comes from `Song.view.selected_track`.
 - Creating/selecting a clip on another track can leave `selected_track` stale;
   therefore an explicit highlighted-clip-slot event switches F1 context to that
-  slot's track. Selecting a track header switches back to the selected track.
+  slot's track. Selecting a track header switches back to the selected track,
+  and the clip target resolves to the same scene slot on that track (Live's
+  highlighted clip slot is synchronized for F1 track selections).
 - At startup F1 starts from the selected track, not from a stale highlighted
   slot.
 - Track modes:
@@ -45,7 +47,9 @@ document wins.
   writes the global `Song.root_note`/`Song.scale_name`.
 - Empty/non-MIDI slots retain an F1 pending working root/scale; new empty MIDI
   clips inherit it before notes are added. Existing MIDI clips are adopted
-  without having their scale overwritten.
+  without having their scale overwritten. An explicit 1-bar clip created by
+  pressing an empty session Clip Grid pad never inherits a longer pending loop
+  length; it stays exactly 1 bar (4 beats, 16 steps).
 - Live 12.4 has no settable Chromatic scale. Selecting Chromatic runs an
   F1-local 12-tone mode tied to the selected clip identity; it exits on clip
   change, external clip scale change, or selecting another scale.
@@ -182,7 +186,9 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   - Pending loop length on an empty slot is inherited by newly created
     clips and `CAPTURE` recording.
 - All four S buttons together (no step held) toggle auto-follow; default is
-  OFF. Auto-follow follows the playing page only on a page transition.
+  OFF. Auto-follow follows the playing page only on a page transition and is
+  locked while a step pad is held, so the draft step and visible pad remain
+  stable until release.
 - The playhead is a global step 1-64, wrapping at the current loop length. The
   7-segment display never counts running steps.
 - **Clip Grid launch sets the Step/Select target**: Select/Steps normally
@@ -357,7 +363,19 @@ Held-step encoder and presets:
 
 - Two-digit numeric display; values 0-99 literal; values 100-127 shown as
   00-27 with the dot.
-- Transient display ~0.8 s; latest value wins and persists.
+- Transient display ~0.8 s; latest value wins. After expiry the display
+  settles to the active context instead of keeping stale values forever.
+- Contextual idle display after a transient has appeared: Basic Select shows
+  the active selection code; Steps shows the current step page 1-4; overlay
+  shows the active root code 1-12; Shift Mixer shows the selected send slot
+  1-N; Shift Device Controls shows the current bank number 1-N. When no
+  context value exists the last transient remains.
+- Error codes latch on the active display after the transient (or immediately
+  when no transient is active) and clear on the next display action:
+  `90` bridge unavailable; `91` parameter/root/scale/loop write failure;
+  `93` clip create/edit/copy failure; `94` recording failure; `95`
+  transport/undo failure; `96` panic/stale-input release; `99` other failed
+  status.
 - Codes: root 1-12; global scale index 1-N; chord formula 1-8 or 1-15;
   inversion 0-2; SIZE parameter 1-4; loop length 16/32/48/64; record
   quantization codes; Velocity 0-127; Gate 25/50/75 or 1-16 or Slide 127;
@@ -490,7 +508,8 @@ beside `TraktorKontrolF1.ncs`.
   switching to the step/select page already has the clip selected without an
   extra BROWSE/control press. Basic pad/button feedback is also pre-rendered on
   the disjoint Basic page CCs so the hidden step page shows the updated grid on
-  page switch (no Basic display feedback is sent during Shift activity).
+  page switch (no Basic display feedback is sent during Shift activity), and
+  hidden session-page feedback pre-renders while the step page is active.
   Failed launches or failed creations leave the existing highlighted slot
   intact.
 - Clip colors: map Live's clip color RGB (or `color_index` via Live's 70-color
@@ -615,10 +634,45 @@ Vertical lane columns, bottom -> top pads:
   removing tracks/scenes clamps offsets and hides the session highlight when no
   tracks/scenes remain. Unknown/empty/out-of-range controls are safe.
 
+## 7.11 Runtime safeguards and live-show hardening
+
+- **Callback boundaries**: Live callbacks, control events, transport events,
+  song-time ticks, and the playback poll are wrapped at the `F1Main` shell
+  boundary. Exceptions are logged (rate-limited per source) instead of
+  escaping into Live.
+- **Reentrancy**: `SequencerController` defers nested `Refresh` requests while
+  handling an input event or running `_refresh_state`, then processes the
+  pending refresh once the current operation finishes. This prevents Live
+  listeners fired by slot/track writes from mutating state mid-operation.
+- **Input watchdog**: if any held pad/step/button state remains with no input
+  event for 8 seconds (`INPUT_STALE_TIMEOUT_SECONDS`), all held inputs and
+  audition notes are released and `STALE_INPUT_MESSAGE` is reported.
+- **Panic gesture**: holding `TYPE` and pressing `ENCODER_PUSH` releases all
+  held notes/inputs immediately on either page, suppresses the TYPE action,
+  and reports `F1: Panic — released held controls`. On the session page it does
+  not stop all clips.
+- **Disconnect cleanup**: controller/bridge release sends Note Off for held
+  pads and active helper notes before closing the helper process.
+- **Bridge resilience**: helper startup has a 5 s timeout; a failed helper
+  send closes it and attempts one rate-limited restart (2 s minimum interval)
+  before falling back to the control-surface output. F1Bridge exposes
+  `is_available`, and F1Main rediscovers a reloaded bridge after disconnect.
+- **Recording arm restore**: CAPTURE remembers the track's previous arm state
+  and restores it on stop/failure when the track was previously unarmed;
+  pre-armed tracks stay armed. Recording context compares Live objects by
+  pointer identity.
+- **Playback loop origin**: playhead calculation subtracts `Clip.loop_start`
+  when looping and `Clip.start_marker` when non-looping, so shifted loop
+  regions align to step 1.
+- **Mixer performance**: high-rate track-volume, send-knob, and lane-pan CCs
+  reuse the current session snapshot rather than rebuilding the full 4x4
+  window each CC. Track active-clip detection uses `playing_slot_index` and
+  `fired_slot_index` before falling back to slot scanning.
+
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (575 tests).
+  (595 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

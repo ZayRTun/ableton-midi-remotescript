@@ -71,17 +71,6 @@ KNOB_CC_TO_INDEX = {cc: index for index, cc in enumerate(KNOB_CCS)}
 FADER_CC_TO_INDEX = {cc: index for index, cc in enumerate(FADER_CCS)}
 BUTTON_CC_TO_NAME = {cc: name for name, cc in BUTTON_CCS.items()}
 
-# Every CC the script registers with Live. The display CC is output-only but is
-# included so the whole control map is registered on the template channel.
-REGISTERED_CCS = (
-    PAD_CCS
-    + KNOB_CCS
-    + FADER_CCS
-    + tuple(BUTTON_CCS.values())
-    + (ENCODER_TURN_CC, DISPLAY_CC)
-)
-
-
 # ---------------------------------------------------------------------------
 # Controller Editor Shift page
 # ---------------------------------------------------------------------------

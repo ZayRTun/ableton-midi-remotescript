@@ -407,12 +407,19 @@ Display behaviour:
    action that flashes a value shows it; latest message wins and restarts the
    timer.
 2. **Idle**: the display does **not** count running steps while playback runs
-   (the pads show the moving playhead instead). After a transient expires the
-   display keeps its last value (blank until the first transient).
-3. Errors/no-ops **do not** use numeric display codes: they are logged with
-   `log_message` and shown in Live's status bar (`show_message`), and the
-   display keeps its current value. A failed overlay root or scale write
-   reports a status message and does not show the attempted code.
+   (the pads show the moving playhead instead). After a transient has appeared
+   and expires, the display settles on context: Basic Select = active
+   selection code; Steps = current page 1-4; overlay = active root 1-12;
+   Shift Mixer = selected send slot 1-N; Shift Device Controls = current bank
+   number 1-N. With no context value the last transient remains. Before the
+   first transient the display is blank.
+3. **Errors/health** use latched numeric codes when no transient is active
+   (and appear after a transient expires): `90` bridge unavailable, `91`
+   parameter/root/scale/loop write failure, `93` clip create/edit/copy
+   failure, `94` recording failure, `95` transport/undo failure, `96`
+   panic/stale-input release, `99` other failed status. A new display action
+   clears the latched code. No-op/availability statuses (for example TYPE
+   unavailable) remain status/log-only and do not change the display.
 
 Numeric codes sent by the script:
 
@@ -896,9 +903,11 @@ is bright while recording and off otherwise.
     safe no-op with status/log message (`RECORD_UNAVAILABLE_MESSAGE`).
 - **Record OFF**: `Song.session_record` is disabled, the previous Live
   `Song.midi_recording_quantization` is restored, and the clip/transport are
-  left as-is (no stop, no deletion); the track's armed state is left as-is.
-  If stopping/restoring fails, reports `RECORD_FAILED_MESSAGE`. The F1's own
-  chosen quantization choice persists across record on/off.
+  left as-is (no stop, no deletion). If the track was unarmed before CAPTURE,
+  its arm state is restored to off; a track that was already armed stays
+  armed. Failed begin/start paths restore arm, quantization, and session
+  record. If stopping/restoring fails, reports `RECORD_FAILED_MESSAGE`. The
+  F1's own chosen quantization choice persists across record on/off.
 - **Steps mode**: CAPTURE is ignored (`RECORD_STEPS_MODE_MESSAGE`). Entering
   Steps while recording turns Record off and restores quantization.
 - **Leaving Select / changing track / changing clip slot** while recording
@@ -1196,6 +1205,29 @@ section 7.7. Authoritative detailed behaviour is in
   `fired_slot_index == -2`); `ENCODER_PUSH` stops all clips.
 - `REVERSE` toggles Clip/Device detail view on Shift page (LED dim Clip, bright
   Device, off hidden); Basic page REVERSE remains undo.
+
+### 8.14 Runtime safeguards
+
+- If any held pad, step, button, or audition note remains with no input event
+  for 8 seconds (`INPUT_STALE_TIMEOUT_SECONDS`), the controller releases all
+  held inputs/notes and reports `F1Main: released stale input state`.
+- Hold `TYPE` and press `ENCODER_PUSH` for immediate panic release on either
+  page: all held inputs/audition notes are released, the TYPE tap/hold action
+  is suppressed, and status reports `F1: Panic — released held controls`. On
+  the session page it does not stop all clips.
+- Disconnect/reload sends Note Off for held pads and active F1Bridge notes
+  before closing the helper. The bridge helper has a 5 s startup timeout and a
+  failed helper send attempts a rate-limited restart (2 s minimum) before the
+  control-surface fallback; F1Main rediscovers a reloaded bridge after
+  disconnect.
+- Live callback exceptions are logged with rate limiting instead of escaping
+  into Live; nested refresh requests are deferred until the current event or
+  refresh finishes.
+- Playhead timing subtracts `Clip.loop_start` when looping and
+  `Clip.start_marker` when non-looping.
+- Session-created 1-bar clips never inherit longer pending loop lengths;
+  auto-follow page changes are locked while a step is held; selecting a track
+  resolves its clip target to the same scene slot and syncs Live's highlight.
 
 ## 9. Pending hardware verification items (Live 12.1.11)
 

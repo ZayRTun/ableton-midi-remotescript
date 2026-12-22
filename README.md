@@ -47,6 +47,11 @@ macOS.
   (`SIZE`+encoder) and parameter banks (`CAPTURE`+encoder), and Mixer faders
   for visible volumes plus send-slot knobs (`SIZE`+encoder selects Send A/B/...)
   with value scaling and full display/status feedback.
+- **Live-show safeguards**: callback exception boundaries and deferred
+  refreshes, 8 s stale-input watchdog, `TYPE` + `ENCODER_PUSH` panic release,
+  disconnect note cleanup, bridge helper startup timeout/restart and
+  rediscovery, recording arm restoration, contextual idle display and latched
+  error codes (`90`-`99`).
 - **Context device controls**: K1-K4/F1-F4 control 8 real parameters per bank
   of the selected/context device. Utility entries (`Device On`, `Device Active`)
   are filtered out. Melodic tracks fall back to the first device with real
