@@ -6,6 +6,7 @@ from tests.fakes.live import (
     FakeClip,
     FakeDevice,
     FakeLomBackend,
+    FakeScene,
     FakeSong,
     FakeTrack,
 )
@@ -24,7 +25,10 @@ def make_song(track_count=8, scene_count=16, return_count=2):
         )
         for index in range(return_count)
     ]
-    scenes = [object() for _ in range(scene_count)]
+    scenes = [
+        FakeScene("Scene %d" % (index + 1))
+        for index in range(scene_count)
+    ]
     song = FakeSong(tracks=tracks, scenes=scenes, return_tracks=returns)
     song.select_track(tracks[0])
     return song, tracks, returns
@@ -186,6 +190,172 @@ class ShiftBackendSessionTests(unittest.TestCase):
         tracks[1].has_midi_input = False
         self.assertFalse(backend.create_session_clip(1, 0))
         self.assertFalse(tracks[1].clip_slots[0].has_clip)
+
+    def test_launch_scene_fires_scene_across_all_tracks(self):
+        song, tracks, _returns = make_song(track_count=6, scene_count=4)
+        clips = []
+        for index, track in enumerate(tracks):
+            clip = FakeClip(4.0, name="Scene 2 Clip %d" % index)
+            track.clip_slots[1]._clip = clip
+            clips.append(clip)
+        backend = FakeLomBackend(song)
+
+        self.assertTrue(backend.launch_scene(1))
+        self.assertEqual(len(song.scenes[1].fire_calls), 1)
+        for track in tracks:
+            self.assertEqual(len(track.clip_slots[1].fire_calls), 1)
+            self.assertEqual(len(track.clip_slots[0].fire_calls), 0)
+        self.assertTrue(all(slot.is_playing for slot in (t.clip_slots[1] for t in tracks)))
+        self.assertEqual(backend.scene_name(1), "Scene 2")
+
+        # An empty scene still calls Live's native scene fire.
+        self.assertTrue(backend.launch_scene(3))
+        self.assertEqual(len(song.scenes[3].fire_calls), 1)
+
+        self.assertFalse(backend.launch_scene(-1))
+        self.assertFalse(backend.launch_scene(99))
+        self.assertEqual(backend.scene_name(99), "")
+
+    def test_launch_scene_failure_returns_false(self):
+        song, tracks, _returns = make_song(track_count=1, scene_count=1)
+
+        class BrokenScene:
+            name = "Broken"
+
+            def fire(self):
+                raise RuntimeError("scene fire failed")
+
+        song.scenes = [BrokenScene()]
+        backend = FakeLomBackend(song)
+
+        self.assertFalse(backend.launch_scene(0))
+
+    def test_next_empty_clip_slot_scans_forward_and_wraps_once(self):
+        song, tracks, _returns = make_song(track_count=2, scene_count=4)
+        track = tracks[0]
+        track.clip_slots[2]._clip = FakeClip(4.0)
+        track.clip_slots[3]._clip = FakeClip(4.0)
+        backend = FakeLomBackend(song)
+
+        self.assertEqual(backend.next_empty_clip_slot_index(0, 2), 0)
+
+        track.clip_slots[0]._clip = FakeClip(4.0)
+        self.assertEqual(backend.next_empty_clip_slot_index(0, 2), 1)
+
+        track.clip_slots[1]._clip = FakeClip(4.0)
+        self.assertIsNone(backend.next_empty_clip_slot_index(0, 2))
+
+        # An empty source does not choose itself when all other slots exist.
+        track.clip_slots[2]._clip = None
+        self.assertIsNone(backend.next_empty_clip_slot_index(0, 2))
+        self.assertIsNone(backend.next_empty_clip_slot_index(99, 0))
+        self.assertIsNone(backend.next_empty_clip_slot_index(0, 99))
+
+    def test_duplicate_session_clip_copies_in_one_undo_group(self):
+        song, tracks, _returns = make_song(track_count=2, scene_count=4)
+        source = tracks[0].clip_slots[0]
+        clip = FakeClip(
+            4.0,
+            name="Source",
+            color=0xFF3636,
+            color_index=4,
+            root_note=2,
+            scale_name="Minor",
+        )
+        clip.add_new_notes(
+            {
+                "notes": [
+                    {
+                        "pitch": 62,
+                        "start_time": 0.0,
+                        "duration": 0.5,
+                        "velocity": 110,
+                    }
+                ]
+            }
+        )
+        clip._loop_end = 8.0
+        source._clip = clip
+        tracks[0].clip_slots[1]._clip = FakeClip(4.0, name="Occupied")
+        backend = FakeLomBackend(song)
+
+        self.assertEqual(backend.next_empty_clip_slot_index(0, 0), 2)
+        self.assertTrue(backend.duplicate_session_clip(0, 0, 2))
+        target = tracks[0].clip_slots[2]
+        self.assertTrue(target.has_clip)
+        self.assertIsNot(target.clip, clip)
+        self.assertEqual(target.clip.name, "Source")
+        self.assertEqual(target.clip.color, 0xFF3636)
+        self.assertEqual(target.clip.color_index, 4)
+        self.assertEqual(target.clip.root_note, 2)
+        self.assertEqual(target.clip.scale_name, "Minor")
+        self.assertEqual(target.clip.loop_end, 8.0)
+        self.assertEqual(
+            [(note.pitch, note.start_time, note.duration, note.velocity)
+             for note in target.clip.notes],
+            [(62, 0.0, 0.5, 110)],
+        )
+        self.assertFalse(target.is_playing)
+        self.assertTrue(source.has_clip)
+        self.assertEqual(song.begin_undo_step_calls, 1)
+        self.assertEqual(song.end_undo_step_calls, 1)
+        self.assertEqual(
+            [mutation[0] for mutation in song.undo_groups[-1].mutations],
+            ["duplicate_clip"],
+        )
+
+        # Occupied/missing/same targets and recording sources are refused.
+        self.assertFalse(backend.duplicate_session_clip(0, 0, 1))
+        self.assertFalse(backend.duplicate_session_clip(0, 0, 0))
+        self.assertFalse(backend.duplicate_session_clip(0, 0, 99))
+        self.assertFalse(backend.duplicate_session_clip(99, 0, 2))
+        self.assertFalse(backend.duplicate_session_clip(0, 3, 2))
+        source.is_recording = True
+        self.assertFalse(backend.duplicate_session_clip(0, 0, 2))
+        source.is_recording = False
+        source.is_triggered = True
+        source.will_record_on_start = True
+        self.assertFalse(backend.duplicate_session_clip(0, 0, 2))
+
+        # Undo restores the target slot to empty.
+        song.undo()
+        self.assertFalse(target.has_clip)
+
+    def test_delete_session_clip_is_undoable_and_stops_playback(self):
+        song, tracks, _returns = make_song(track_count=2, scene_count=4)
+        slot = tracks[0].clip_slots[0]
+        slot._clip = FakeClip(4.0, name="Delete Me")
+        slot.fire()
+        self.assertTrue(slot.is_playing)
+        backend = FakeLomBackend(song)
+
+        self.assertTrue(backend.delete_session_clip(0, 0))
+        self.assertFalse(slot.has_clip)
+        self.assertFalse(slot.is_playing)
+        self.assertFalse(slot.is_triggered)
+        self.assertEqual(tracks[0].playing_slot_index, -1)
+        self.assertEqual(song.begin_undo_step_calls, 1)
+        self.assertEqual(song.end_undo_step_calls, 1)
+        self.assertEqual(
+            [mutation[0] for mutation in song.undo_groups[-1].mutations],
+            ["delete_clip"],
+        )
+
+        song.undo()
+        self.assertTrue(slot.has_clip)
+        self.assertEqual(slot.clip.name, "Delete Me")
+
+        # Empty, recording, queued-to-record, and missing slots are refused.
+        self.assertFalse(backend.delete_session_clip(0, 1))
+        self.assertFalse(backend.delete_session_clip(99, 0))
+        self.assertFalse(backend.delete_session_clip(0, 99))
+        slot.is_recording = True
+        self.assertFalse(backend.delete_session_clip(0, 0))
+        slot.is_recording = False
+        slot.is_triggered = True
+        slot.will_record_on_start = True
+        self.assertFalse(backend.delete_session_clip(0, 0))
+        self.assertTrue(slot.has_clip)
 
     def test_stop_track_clips_and_stop_all(self):
         song, tracks, _returns = make_song(track_count=4, scene_count=4)

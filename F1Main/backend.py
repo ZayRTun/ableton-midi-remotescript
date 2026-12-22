@@ -299,11 +299,25 @@ class LiveBackend(Protocol):
 
     def launch_session_clip(self, track_index: int, scene_index: int) -> bool: ...
 
+    def launch_scene(self, scene_index: int) -> bool: ...
+
+    def scene_name(self, scene_index: int) -> str: ...
+
     def focus_session_clip(self, track_index: int, scene_index: int) -> bool: ...
 
     def create_session_clip(
         self, track_index: int, scene_index: int, beats: float = BAR_BEATS
     ) -> bool: ...
+
+    def next_empty_clip_slot_index(
+        self, track_index: int, scene_index: int
+    ) -> int | None: ...
+
+    def duplicate_session_clip(
+        self, track_index: int, scene_index: int, target_scene_index: int
+    ) -> bool: ...
+
+    def delete_session_clip(self, track_index: int, scene_index: int) -> bool: ...
 
     def stop_track_clips(self, track_index: int) -> bool: ...
 
@@ -2191,6 +2205,38 @@ class LomLiveBackend:
                 return False
         return False
 
+    def _scene_for(self, scene_index: int):
+        try:
+            index = int(scene_index)
+        except (TypeError, ValueError):
+            return None
+        if index < 0:
+            return None
+        scenes = self._scenes()
+        if index >= len(scenes):
+            return None
+        return scenes[index]
+
+    def launch_scene(self, scene_index: int) -> bool:
+        scene = self._scene_for(scene_index)
+        if scene is None:
+            return False
+        fire = _safe_attribute(scene, "fire", None)
+        if not callable(fire):
+            return False
+        try:
+            fire()
+            return True
+        except Exception:
+            return False
+
+    def scene_name(self, scene_index: int) -> str:
+        scene = self._scene_for(scene_index)
+        if scene is None:
+            return ""
+        name = _safe_attribute(scene, "name", "")
+        return "" if name is None else str(name)
+
     def focus_session_clip(self, track_index: int, scene_index: int) -> bool:
         """Highlight an existing session clip slot, e.g. after pad launch."""
         track = self._regular_track(track_index)
@@ -2237,6 +2283,99 @@ class LomLiveBackend:
             if started:
                 self.end_undo_step()
         return created
+
+    @staticmethod
+    def _slot_recording_or_queued(slot) -> bool:
+        if slot is None:
+            return False
+        has_clip = _bool_attribute(slot, "has_clip", False)
+        clip = _safe_attribute(slot, "clip", None) if has_clip else None
+        if _source_bool(slot, clip, "is_recording"):
+            return True
+        return _source_bool(slot, clip, "will_record_on_start")
+
+    def next_empty_clip_slot_index(
+        self, track_index: int, scene_index: int
+    ) -> int | None:
+        track = self._regular_track(track_index)
+        if track is None:
+            return None
+        try:
+            slots = list(getattr(track, "clip_slots", ()) or ())
+        except Exception:
+            return None
+        if not slots:
+            return None
+        try:
+            source_index = int(scene_index)
+        except (TypeError, ValueError):
+            return None
+        if not 0 <= source_index < len(slots):
+            return None
+        count = len(slots)
+        for offset in range(1, count + 1):
+            index = (source_index + offset) % count
+            if index == source_index:
+                continue
+            slot = slots[index]
+            if slot is None:
+                continue
+            if not _bool_attribute(slot, "has_clip", False):
+                return index
+        return None
+
+    def duplicate_session_clip(
+        self, track_index: int, scene_index: int, target_scene_index: int
+    ) -> bool:
+        track = self._regular_track(track_index)
+        source = self._clip_slot_for(track, scene_index)
+        target = self._clip_slot_for(track, target_scene_index)
+        if source is None or target is None or source is target:
+            return False
+        if not _bool_attribute(source, "has_clip", False):
+            return False
+        if _bool_attribute(target, "has_clip", False):
+            return False
+        if self._slot_recording_or_queued(source):
+            return False
+        duplicate = _safe_attribute(source, "duplicate_clip_to", None)
+        if not callable(duplicate):
+            return False
+        started = self.begin_undo_step()
+        created = False
+        try:
+            duplicate(target)
+            created = _bool_attribute(target, "has_clip", False)
+        except Exception:
+            created = False
+        finally:
+            if started:
+                self.end_undo_step()
+        return created
+
+    def delete_session_clip(self, track_index: int, scene_index: int) -> bool:
+        track = self._regular_track(track_index)
+        slot = self._clip_slot_for(track, scene_index)
+        if slot is None:
+            return False
+        if not _bool_attribute(slot, "has_clip", False):
+            return False
+        if self._slot_recording_or_queued(slot):
+            return False
+        delete = _safe_attribute(slot, "delete_clip", None)
+        if not callable(delete):
+            return False
+        started = self.begin_undo_step()
+        deleted = False
+        try:
+            delete()
+            deleted = not _bool_attribute(slot, "has_clip", True)
+        except Exception:
+            deleted = False
+        finally:
+            if started:
+                self.end_undo_step()
+        return deleted
 
     def stop_track_clips(self, track_index: int) -> bool:
         track = self._regular_track(track_index)

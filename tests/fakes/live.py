@@ -390,6 +390,28 @@ class FakeClip:
     def deselect_all_notes(self):
         pass
 
+    def clone(self):
+        new = FakeClip(
+            self._end_marker,
+            song=self._song,
+            root_note=self._root_note,
+            scale_name=self._scale_name,
+            scale_intervals=list(self._scale_intervals),
+            name=self.name,
+            color=self.color,
+            color_index=self.color_index,
+            is_audio_clip=self.is_audio_clip,
+        )
+        new._start_marker = self._start_marker
+        new._end_marker = self._end_marker
+        new._loop_start = self._loop_start
+        new._loop_end = self._loop_end
+        new._looping = self._looping
+        new.notes = [replace(note) for note in self.notes]
+        new._next_note_id = self._next_note_id
+        new.playing_position = self.playing_position
+        return new
+
 
 class FakeClipSlot:
     def __init__(self):
@@ -422,7 +444,56 @@ class FakeClipSlot:
             song.record_mutation(("create_clip", float(length)))
 
     def delete_clip(self):
+        removed = self._clip
+        if removed is None:
+            return
+        if (
+            self.is_playing
+            or self.is_recording
+            or self.is_triggered
+            or self.will_record_on_start
+        ):
+            self.stop()
         self._clip = None
+        song = (
+            getattr(self._track, "_song", None)
+            if self._track is not None
+            else None
+        )
+        if song is not None:
+            song.record_mutation(("delete_clip", removed.name))
+            song.push_undo(
+                lambda removed=removed: setattr(self, "_clip", removed)
+            )
+
+    def duplicate_clip_to(self, target_slot):
+        if self._clip is None:
+            raise RuntimeError("Clip slot has no clip to duplicate")
+        if target_slot is None or getattr(target_slot, "has_clip", True):
+            raise RuntimeError("Target clip slot is not empty")
+        target_slot._clip = self._clip.clone()
+        target_slot.is_playing = False
+        target_slot.is_recording = False
+        target_slot.is_triggered = False
+        target_slot.will_record_on_start = False
+        song = (
+            getattr(self._track, "_song", None)
+            if self._track is not None
+            else None
+        )
+        if song is not None:
+            song.record_mutation(
+                (
+                    "duplicate_clip",
+                    self._slot_index(),
+                    target_slot._slot_index(),
+                )
+            )
+            song.push_undo(
+                lambda target_slot=target_slot: setattr(
+                    target_slot, "_clip", None
+                )
+            )
 
     def _slot_index(self):
         track = self._track
@@ -561,6 +632,30 @@ class FakeMixerDevice:
             self.sends.append(FakeMixerParameter(0.0, 0.0, 1.0))
         if len(self.sends) > count:
             del self.sends[count:]
+
+
+class FakeScene:
+    def __init__(self, name="Scene", song=None):
+        self.name = str(name)
+        self._song = song
+        self.fire_calls = []
+
+    def fire(self, *args, **kwargs):
+        self.fire_calls.append((args, dict(kwargs)))
+        song = self._song
+        if song is None:
+            return
+        try:
+            scene_index = list(song.scenes).index(self)
+        except (ValueError, TypeError):
+            return
+        for track in list(song.tracks):
+            slots = getattr(track, "clip_slots", ()) or ()
+            if not 0 <= scene_index < len(slots):
+                continue
+            slot = slots[scene_index]
+            if getattr(slot, "has_clip", False):
+                slot.fire()
 
 
 class FakeTrackView:
@@ -702,6 +797,8 @@ class FakeSong:
             name="Master", has_midi_input=False, clip_slots_count=0
         )
         self.tracks = list(tracks or ())
+        for scene in self.scenes:
+            self._attach_scene(scene)
         for track in self.tracks:
             self._attach_track(track)
         for track in self.return_tracks:
@@ -835,6 +932,14 @@ class FakeSong:
     def remove_scale_intervals_listener(self, callback):
         if callback in self._scale_listeners["scale_intervals"]:
             self._scale_listeners["scale_intervals"].remove(callback)
+
+    def _attach_scene(self, scene):
+        if not hasattr(scene, "_song"):
+            return
+        try:
+            scene._song = self
+        except Exception:
+            pass
 
     def _attach_track(self, track):
         try:

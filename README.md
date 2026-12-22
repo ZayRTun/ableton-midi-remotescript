@@ -39,7 +39,9 @@ macOS.
   encoder navigation; `BROWSE`+encoder vertical), Clip Grid that always
   launches/restarts clips under Live launch quantization with clip color and
   state mirroring on the RGB pads and creates an empty 1-bar MIDI clip when
-  pressing an empty slot pad, Track Controls pads (Arm, Solo, Track
+  pressing an empty slot pad; clip-grid modifiers add scene launch (`BROWSE`+
+  pad), clip duplicate (`CAPTURE`+pad), and clip delete (`REVERSE`+pad with
+  Basic REVERSE undo), Track Controls pads (Arm, Solo, Track
   Activator, Select Track in Ableton colors), `S1-S4` lane stop buttons with
   LEDs plus `S1-S4`+encoder lane pan, `ENCODER_PUSH` Stop All, `REVERSE`
   Clip/Device detail-view toggle, paired Session <-> Track/Device modes with

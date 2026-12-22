@@ -1169,6 +1169,29 @@ authoritative details are in [current-features.md](current-features.md).
       that slot's pad again now launches it. Empty slots on a non-MIDI track
       report `F1Main: failed to create a clip in the selected clip slot`; missing window
       cells report `F1: no clip slot at this position`.
+- [ ] Scene launch: hold `BROWSE` and press any Clip Pad in a row → launches
+      that scene across all regular tracks (including tracks outside the
+      visible 4-lane window), always launch/relaunch; display shows 1-based
+      scene index; status `F1: Launched scene N — Name`; Basic selected
+      track/highlighted clip unchanged; releasing BROWSE does not toggle layer.
+      Missing scene reports `F1: no scene at this position`; failure reports
+      `F1Main: failed to launch scene`.
+- [ ] Duplicate clip: hold `CAPTURE` and press a populated Clip Pad → copies
+      clip into first empty same-track slot scanning forward with wrap;
+      copy stopped, notes/loop/color preserved, new slot targeted/highlighted,
+      source/playing clip unchanged, display shows target scene, status
+      `F1: Duplicated clip — Track 1 / Scene 2 → Scene 3 — Name`; Basic
+      REVERSE undoes. No empty slot, empty source, and recording/queued-to-
+      record source refuse with statuses; releasing CAPTURE does not toggle
+      record even on failure.
+- [ ] Delete clip: hold `REVERSE` and press a populated Clip Pad → deletes clip
+      in one undo group; status `F1: Deleted clip — Track 1 / Scene 2 — Name`;
+      Basic target context refreshes (empty slot stays highlighted empty);
+      playing clip stops; Basic REVERSE undoes. Empty/recording/queued sources
+      refuse; releasing REVERSE does not toggle detail view.
+- [ ] Modifier safety: holding multiple clip modifiers or using them in Track
+      Controls is a safe no-op with status; consumed modifiers still suppress
+      release toggle. Plain Shift REVERSE tap toggles detail view on release.
 - [ ] Clip pads show pad colors: stopped dim clip color, playing bright clip
       color, triggered/queued software-blinks bright color ↔ off synced to the
       song's beat while waiting to launch, recording/triggered recording red
@@ -1272,10 +1295,10 @@ authoritative details are in [current-features.md](current-features.md).
 
 ### Clip/Device detail view and global buttons
 
-- [ ] Shift-page REVERSE toggles Live bottom detail view: hidden with
-      highlighted clip → Clip View; hidden without clip → Device View; Clip ↔
-      Device toggles; REVERSE LED off hidden/dim Clip/bright Device; status
-      `F1: Detail view — Clip View/Device View`.
+- [ ] Shift-page REVERSE plain tap toggles Live bottom detail view on release:
+      hidden with highlighted clip → Clip View; hidden without clip → Device
+      View; Clip ↔ Device toggles; REVERSE LED off hidden/dim Clip/bright
+      Device; status `F1: Detail view — Clip View/Device View`.
 - [ ] Basic page REVERSE still undoes; Shift-page failure reports
       `F1Main: failed to toggle Clip/Device view`.
 - [ ] Shift SYNC toggles transport/LED; QUANT cycles quantization and displays

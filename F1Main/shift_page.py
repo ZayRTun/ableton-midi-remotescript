@@ -47,6 +47,15 @@ SHIFT_BUTTON_NAMES = tuple(BUTTON_NAMES)
 
 CLIP_LAUNCH_FAILED_MESSAGE = "F1Main: failed to launch clip"
 CLIP_CREATE_FAILED_MESSAGE = "F1Main: failed to create a clip in the selected clip slot"
+SCENE_LAUNCH_FAILED_MESSAGE = "F1Main: failed to launch scene"
+DUPLICATE_CLIP_FAILED_MESSAGE = "F1Main: failed to duplicate clip"
+DELETE_CLIP_FAILED_MESSAGE = "F1Main: failed to delete clip"
+NO_SCENE_MESSAGE = "F1: no scene at this position"
+EMPTY_CLIP_SLOT_MESSAGE = "F1: clip slot is empty"
+NO_EMPTY_CLIP_SLOT_MESSAGE = "F1: no empty clip slot on this track"
+CLIP_RECORDING_MESSAGE = "F1: cannot change a recording clip"
+MULTIPLE_CLIP_MODIFIERS_MESSAGE = "F1: use one Clip Grid modifier at a time"
+CLIP_ACTIONS_LAYER_MESSAGE = "F1: Clip actions require Clip Grid"
 STOP_TRACK_FAILED_MESSAGE = "F1Main: failed to stop track clip"
 STOP_ALL_FAILED_MESSAGE = "F1Main: failed to stop all clips"
 TRACK_CONTROL_FAILED_MESSAGE = "F1Main: failed to change track state"
@@ -133,6 +142,7 @@ class ShiftPage:
         self._pressed_buttons = set()
         self._browse_used = False
         self._capture_used = False
+        self._reverse_used = False
         self._size_used = False
         self._s_encoder_used = set()
 
@@ -409,10 +419,181 @@ class ShiftPage:
     def _handle_pad_press(self, index: int) -> None:
         if not 0 <= index < SHIFT_PAD_COUNT:
             return
+        modifiers = [
+            name
+            for name in ("BROWSE", "CAPTURE", "REVERSE")
+            if name in self._pressed_buttons
+        ]
+        if modifiers:
+            for name in modifiers:
+                self._mark_clip_modifier_used(name)
+            if len(modifiers) > 1:
+                self._show_info(MULTIPLE_CLIP_MODIFIERS_MESSAGE)
+                return
+            if self._pad_layer is not ShiftPadLayer.CLIP_GRID:
+                self._show_info(CLIP_ACTIONS_LAYER_MESSAGE)
+                return
+            self._refresh_snapshot()
+            modifier = modifiers[0]
+            if modifier == "BROWSE":
+                self._launch_scene_for_pad(index)
+            elif modifier == "CAPTURE":
+                self._duplicate_clip_for_pad(index)
+            else:
+                self._delete_clip_for_pad(index)
+            return
         if self._pad_layer is ShiftPadLayer.CLIP_GRID:
             self._press_clip_pad(index)
         else:
             self._press_track_control_pad(index)
+
+    def _mark_clip_modifier_used(self, name: str) -> None:
+        if name == "BROWSE":
+            self._browse_used = True
+        elif name == "CAPTURE":
+            self._capture_used = True
+        elif name == "REVERSE":
+            self._reverse_used = True
+
+    def _pad_slot_context(self, index: int):
+        row, column = divmod(index, WINDOW_WIDTH)
+        state = self._window_state
+        slot = None
+        track_state = None
+        if state is not None:
+            if row < len(state.rows) and column < len(state.rows[row]):
+                slot = state.rows[row][column]
+            if column < len(state.tracks):
+                track_state = state.tracks[column]
+        return row, column, slot, track_state, state
+
+    def _launch_scene_for_pad(self, index: int) -> None:
+        row, _column, _slot, _track_state, state = self._pad_slot_context(
+            index
+        )
+        scene_index = self._scene_offset + row
+        if (
+            state is None
+            or state.scene_count <= 0
+            or scene_index < 0
+            or scene_index >= state.scene_count
+        ):
+            self._show_info(NO_SCENE_MESSAGE)
+            return
+        launched = safe_bool(self._backend.launch_scene, scene_index)
+        if not launched:
+            self._report_status(SCENE_LAUNCH_FAILED_MESSAGE)
+            return
+        self.refresh()
+        self._display.show(scene_index + 1)
+        raw_name = safe_call(
+            lambda: self._backend.scene_name(scene_index), default=""
+        )
+        scene_name = "" if raw_name is None else str(raw_name)
+        message = "F1: Launched scene %d" % (scene_index + 1)
+        if scene_name:
+            message += " — %s" % scene_name
+        self._show_info(message)
+
+    @staticmethod
+    def _slot_recording_blocked(slot) -> bool:
+        return bool(
+            slot is not None
+            and (slot.is_recording or slot.will_record_on_start)
+        )
+
+    def _duplicate_clip_for_pad(self, index: int) -> None:
+        _row, _column, slot, track_state, _state = self._pad_slot_context(
+            index
+        )
+        if slot is None or track_state is None:
+            self._show_info(NO_CLIP_SLOT_MESSAGE)
+            return
+        if not slot.has_clip:
+            self._show_info(EMPTY_CLIP_SLOT_MESSAGE)
+            return
+        if self._slot_recording_blocked(slot):
+            self._show_info(CLIP_RECORDING_MESSAGE)
+            return
+        source_track_index = slot.track_index
+        source_scene_index = slot.scene_index
+        raw_target = safe_call(
+            self._backend.next_empty_clip_slot_index,
+            source_track_index,
+            source_scene_index,
+            default=None,
+        )
+        try:
+            target_scene = (
+                int(raw_target) if raw_target is not None else None
+            )
+        except (TypeError, ValueError):
+            target_scene = None
+        if target_scene is None:
+            self._show_info(NO_EMPTY_CLIP_SLOT_MESSAGE)
+            return
+        duplicated = safe_bool(
+            self._backend.duplicate_session_clip,
+            source_track_index,
+            source_scene_index,
+            target_scene,
+        )
+        if not duplicated:
+            self._report_status(DUPLICATE_CLIP_FAILED_MESSAGE)
+            return
+        focused = safe_bool(
+            self._backend.focus_session_clip,
+            source_track_index,
+            target_scene,
+        )
+        if focused and callable(self._on_track_context_changed):
+            safe_call(self._on_track_context_changed)
+        self.refresh()
+        self._display.show(target_scene + 1)
+        track_name = track_state.name or "Track %d" % (
+            source_track_index + 1
+        )
+        clip_label = slot.clip_name or "Clip"
+        self._show_info(
+            "F1: Duplicated clip — %s / Scene %d → Scene %d — %s"
+            % (
+                track_name,
+                source_scene_index + 1,
+                target_scene + 1,
+                clip_label,
+            )
+        )
+
+    def _delete_clip_for_pad(self, index: int) -> None:
+        _row, _column, slot, track_state, _state = self._pad_slot_context(
+            index
+        )
+        if slot is None or track_state is None:
+            self._show_info(NO_CLIP_SLOT_MESSAGE)
+            return
+        if not slot.has_clip:
+            self._show_info(EMPTY_CLIP_SLOT_MESSAGE)
+            return
+        if self._slot_recording_blocked(slot):
+            self._show_info(CLIP_RECORDING_MESSAGE)
+            return
+        track_index = slot.track_index
+        scene_index = slot.scene_index
+        deleted = safe_bool(
+            self._backend.delete_session_clip, track_index, scene_index
+        )
+        if not deleted:
+            self._report_status(DELETE_CLIP_FAILED_MESSAGE)
+            return
+        if callable(self._on_track_context_changed):
+            safe_call(self._on_track_context_changed)
+        self.refresh()
+        track_name = track_state.name or "Track %d" % (track_index + 1)
+        clip_label = slot.clip_name or "Clip"
+        self._show_info(
+            "F1: Deleted clip — %s / Scene %d — %s"
+            % (track_name, scene_index + 1, clip_label)
+        )
 
     def _press_clip_pad(self, index: int) -> None:
         row, column = divmod(index, WINDOW_WIDTH)
@@ -646,6 +827,8 @@ class ShiftPage:
             self._browse_used = False
         elif name == "CAPTURE":
             self._capture_used = False
+        elif name == "REVERSE":
+            self._reverse_used = False
         elif name == "SIZE":
             self._size_used = False
         elif name in S_BUTTONS:
@@ -654,8 +837,6 @@ class ShiftPage:
             self._toggle_transport()
         elif name == "QUANT":
             self._cycle_quantization()
-        elif name == "REVERSE":
-            self._toggle_clip_device_view()
         elif name == "ENCODER_PUSH":
             self._stop_all_clips()
 
@@ -675,6 +856,11 @@ class ShiftPage:
                 self._toggle_recording()
         elif name == "TYPE":
             self._toggle_control_layer()
+        elif name == "REVERSE":
+            used = self._reverse_used
+            self._reverse_used = False
+            if not used:
+                self._toggle_clip_device_view()
         elif name == "SIZE":
             used = self._size_used
             self._size_used = False
@@ -1318,5 +1504,6 @@ class ShiftPage:
         self._pressed_buttons.clear()
         self._browse_used = False
         self._capture_used = False
+        self._reverse_used = False
         self._size_used = False
         self._s_encoder_used.clear()

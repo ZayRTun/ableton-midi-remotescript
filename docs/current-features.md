@@ -513,6 +513,37 @@ beside `TraktorKontrolF1.ncs`.
   `F1: no clip slot at this position`; other clips are never deleted/edited.
   Status examples: `F1: Launched Track 1 / Scene 1 — ClipName`,
   `Relaunched ...`, `F1: Created 1-bar clip — Track 1 / Scene 2`.
+- Clip Grid modifier actions (held modifier + Clip Pad; only in Clip Grid):
+  - Hold `BROWSE` + any Clip Pad in row R: launches scene
+    `scene_offset + R` with Live's native `Scene.fire()` across **all regular
+    tracks** (not only the 4 visible lanes), always launch/relaunch, never
+    toggle stop. Does not change Basic selected track or highlighted clip
+    target. Display shows the 1-based scene index; status
+    `F1: Launched scene N — <name>` or `F1: Launched scene N`; missing scene
+    `F1: no scene at this position`; failure `F1Main: failed to launch scene`.
+  - Hold `CAPTURE` + populated Clip Pad: duplicates the clip to the first
+    empty same-track slot scanning forward from source scene + 1 and wrapping
+    once to scene 0; never creates scenes. Copies notes/loop/color in one undo
+    group, leaves the copy stopped and the source/playing clip untouched,
+    focuses/highlights the new slot, refreshes Basic target context, shows the
+    target scene index on display, and reports
+    `F1: Duplicated clip — Track 1 / Scene 2 → Scene 3 — Name`. Refuses empty
+    source (`F1: clip slot is empty`), recording/queued-to-record source
+    (`F1: cannot change a recording clip`), no empty slot
+    (`F1: no empty clip slot on this track`), and failure
+    (`F1Main: failed to duplicate clip`).
+  - Hold `REVERSE` + populated Clip Pad: deletes the clip in one undo group
+    (also refused while recording/queued to record); allowed for stopped,
+    playing, or triggered clips. Playing deletion stops playback; Basic target
+    context refreshes and an empty highlighted slot stays empty. Status
+    `F1: Deleted clip — Track 1 / Scene 2 — Name`; empty source
+    `F1: clip slot is empty`; failure `F1Main: failed to delete clip`.
+  - Consumed modifiers suppress their normal release action even when the
+    clip action fails (`BROWSE` layer toggle, `CAPTURE` record toggle,
+    `REVERSE` detail-view toggle). Multiple held clip modifiers show
+    `F1: use one Clip Grid modifier at a time`; modifiers with Track Controls
+    pads show `F1: Clip actions require Clip Grid`; both are safe no-ops with
+    modifier release suppressed. No modifier preview colors/modes.
 - After a successful Clip Pad launch or empty-slot clip creation, that slot
   becomes Live's highlighted clip slot (and the Basic Select/Steps target), so
   switching to the step/select page already has the clip selected without an
@@ -619,9 +650,11 @@ Vertical lane columns, bottom -> top pads:
 
 ### 7.9 Clip/Device detail view (REVERSE)
 
-- On the Shift page `REVERSE` tap toggles Live's bottom detail view:
-  hidden -> Clip View if the highlighted slot has a clip else Device View;
-  Clip View -> Device View; Device View -> Clip View.
+- On the Shift page `REVERSE` tap toggles Live's bottom detail view on
+  release: hidden -> Clip View if the highlighted slot has a clip else Device
+  View; Clip View -> Device View; Device View -> Clip View. Moving the toggle
+  to release lets `REVERSE` serve as a Clip Grid delete modifier; a consumed
+  modifier press suppresses the detail-view toggle.
 - Reverse LED: off hidden, dim Clip View, bright Device View.
 - Status `F1: Detail view — Clip View` / `Device View`; backend failure reports
   `F1Main: failed to toggle Clip/Device view`.
@@ -635,8 +668,9 @@ Vertical lane columns, bottom -> top pads:
 - `CAPTURE`: tap on release (when no encoder turn) toggles recording; LED
   tracks `Song.session_record`. Hold + encoder behavior depends on K/F layer
   as above.
-- `TYPE` / `BROWSE`: release-time toggles; holding BROWSE with encoder
-  suppresses its tap toggle.
+- `TYPE` / `BROWSE` / `REVERSE`: release-time toggles; holding BROWSE with
+  encoder or a Clip Grid pad, CAPTURE with a Clip Grid pad, or REVERSE with a
+  Clip Grid pad suppresses that press's tap toggle.
 - `SIZE`: tap shows context; hold + encoder cycles device or send slot.
 - Shift page buttons/LEDs/display are fully page-isolated from Basic page
   feedback CCs; status bar messages are shared.
@@ -685,7 +719,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (598 tests).
+  (612 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

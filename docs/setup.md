@@ -1199,6 +1199,14 @@ section 7.7. Authoritative detailed behaviour is in
   `NO_CLIP_SLOT_MESSAGE`. A successful launch or creation immediately
   highlights the slot in Live so it is already the Basic Select/Steps target
   when switching to the step/select page.
+- Clip Grid modifiers (hold + Clip Pad): `BROWSE` + pad launches that pad's
+  scene across all regular tracks via native `Scene.fire()` without changing
+  Basic selected track/highlighted target; `CAPTURE` + populated pad duplicates
+  the clip to the next empty same-track slot (forward scan, wrap once, one
+  undo group, stopped copy, new slot targeted); `REVERSE` + populated pad
+  deletes the clip in one undo group. Recording/queued-to-record sources are
+  refused. Consumed modifiers suppress their normal release toggle even on
+  failure; multiple modifiers or Track Controls pads are safe no-ops.
 - Track Controls pads bottom -> top: Arm (red), Solo (blue), Track Activator
   (yellow), Select Track (cyan selected / dim blue). Selecting a track updates
   Live's selected track without recentering the window.
@@ -1215,8 +1223,9 @@ section 7.7. Authoritative detailed behaviour is in
   the lane's clip on release if encoder not turned (S LED blinks bright ↔ off
   synced to the song's beat while the stop is pending with
   `fired_slot_index == -2`); `ENCODER_PUSH` stops all clips.
-- `REVERSE` toggles Clip/Device detail view on Shift page (LED dim Clip, bright
-  Device, off hidden); Basic page REVERSE remains undo.
+- `REVERSE` toggles Clip/Device detail view on release on Shift page (LED dim
+  Clip, bright Device, off hidden); when held with a Clip Grid pad it deletes
+  the clip and suppresses the view toggle. Basic page REVERSE remains undo.
 
 ### 8.14 Runtime safeguards
 

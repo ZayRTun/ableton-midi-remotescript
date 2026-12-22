@@ -35,9 +35,18 @@ from F1Main.shift_page import (
     BANK_LAYER_MESSAGE,
     TRACK_VOLUME_FADER_MAX_CC,
     TRACK_VOLUME_FADER_MAX_NORM,
+    CLIP_ACTIONS_LAYER_MESSAGE,
     CLIP_CREATE_FAILED_MESSAGE,
-    CLIP_LAUNCH_FAILED_MESSAGE,
     CLIP_DEVICE_VIEW_FAILED_MESSAGE,
+    CLIP_LAUNCH_FAILED_MESSAGE,
+    CLIP_RECORDING_MESSAGE,
+    DELETE_CLIP_FAILED_MESSAGE,
+    DUPLICATE_CLIP_FAILED_MESSAGE,
+    EMPTY_CLIP_SLOT_MESSAGE,
+    MULTIPLE_CLIP_MODIFIERS_MESSAGE,
+    NO_EMPTY_CLIP_SLOT_MESSAGE,
+    NO_SCENE_MESSAGE,
+    SCENE_LAUNCH_FAILED_MESSAGE,
     DEVICE_SELECT_FAILED_MESSAGE,
     MIXER_WRITE_FAILED_MESSAGE,
     NO_CLIP_SLOT_MESSAGE,
@@ -56,6 +65,7 @@ from tests.fakes.live import (
     FakeClip,
     FakeDevice,
     FakeDeviceParameter,
+    FakeScene,
     FakeSong,
     FakeTrack,
 )
@@ -108,7 +118,10 @@ def make_shift_song(
             track.devices = []
     song = FakeSong(
         tracks=tracks,
-        scenes=[object() for _ in range(scene_count)],
+        scenes=[
+            FakeScene("Scene %d" % (index + 1))
+            for index in range(scene_count)
+        ],
         return_tracks=returns,
     )
     song.select_track(tracks[0])
@@ -1529,6 +1542,266 @@ class ShiftMixerTests(unittest.TestCase):
         self.assertEqual(tracks[0].mixer_device.sends[0].value, 0.0)
 
 
+class ShiftClipModifierTests(unittest.TestCase):
+    def test_browse_pad_launches_scene_across_all_tracks_without_changing_target(self):
+        song, tracks, _returns = make_shift_song(6, 4, 2)
+        anchor = add_clip(tracks[0], 0, name="Anchor")
+        scene_slots = [
+            add_clip(track, 1, name="Scene 2 Clip")
+            for track in tracks
+        ]
+        song.select_track(tracks[0], 0)
+        selected_before = song.view.selected_track
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+
+        controller.handle(shift_button("BROWSE"))
+        controller.handle(shift_pad(5))  # row 1, column 1 -> scene 2
+        controller.handle(shift_pad_release(5))
+        controller.handle(shift_button_release("BROWSE"))
+
+        self.assertEqual(len(song.scenes[1].fire_calls), 1)
+        self.assertEqual(len(anchor.fire_calls), 0)
+        for slot in scene_slots:
+            self.assertEqual(len(slot.fire_calls), 1)
+        self.assertIs(song.view.highlighted_clip_slot, anchor)
+        self.assertIs(song.view.selected_track, selected_before)
+        self.assertEqual(controller.shift_pad_layer, ShiftPadLayer.CLIP_GRID)
+        self.assertEqual(controller.shift_display_value, 2)
+        self.assertIn(
+            "F1: Launched scene 2 — Scene 2",
+            surface.status_messages[-1],
+        )
+
+    def test_browse_pad_launches_scene_using_visible_scene_offset(self):
+        song, tracks, _returns = make_shift_song(2, 8, 2)
+        slots = []
+        for scene_index in range(8):
+            slots.append(add_clip(tracks[0], scene_index, name="S%d" % scene_index))
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+
+        # Move the 4-row window down to scenes 5-8.
+        controller.handle(shift_button("BROWSE"))
+        for _ in range(4):
+            controller.handle(shift_encoder(1))
+        controller.handle(shift_button_release("BROWSE"))
+        self.assertEqual(controller.shift_scene_offset, 4)
+
+        controller.handle(shift_button("BROWSE"))
+        controller.handle(shift_pad(4))  # row 1 -> global scene index 5
+        controller.handle(shift_button_release("BROWSE"))
+
+        self.assertEqual(len(song.scenes[5].fire_calls), 1)
+        self.assertEqual(controller.shift_display_value, 6)
+        self.assertIn(
+            "F1: Launched scene 6 — Scene 6",
+            surface.status_messages[-1],
+        )
+
+    def test_browse_pad_reports_missing_and_failed_scene(self):
+        song, tracks, _returns = make_shift_song(4, 3, 2)
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+        controller.handle(shift_button("BROWSE"))
+        controller.handle(shift_pad(12))  # row 3 -> scene index 3 missing
+        controller.handle(shift_button_release("BROWSE"))
+        self.assertIn(NO_SCENE_MESSAGE, surface.status_messages)
+        self.assertEqual(controller.shift_pad_layer, ShiftPadLayer.CLIP_GRID)
+
+        backend.launch_scene = lambda *args: False
+        controller.handle(shift_button("BROWSE"))
+        controller.handle(shift_pad(0))
+        controller.handle(shift_button_release("BROWSE"))
+        self.assertIn(SCENE_LAUNCH_FAILED_MESSAGE, logs)
+        self.assertIn(SCENE_LAUNCH_FAILED_MESSAGE, surface.status_messages)
+
+    def test_capture_pad_duplicates_clip_and_suppresses_record_toggle(self):
+        song, tracks, _returns = make_shift_song(2, 4, 2)
+        source = add_clip(tracks[0], 0, name="Source")
+        source.clip.add_new_notes(
+            {
+                "notes": [
+                    {
+                        "pitch": 60,
+                        "start_time": 0.0,
+                        "duration": 0.25,
+                        "velocity": 100,
+                    }
+                ]
+            }
+        )
+        add_clip(tracks[0], 1, name="Occupied")
+        other_playing = add_clip(tracks[1], 0, name="Other")
+        other_playing.fire()
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+
+        controller.handle(shift_button("CAPTURE"))
+        controller.handle(shift_pad(0))
+        controller.handle(shift_pad_release(0))
+        controller.handle(shift_button_release("CAPTURE"))
+
+        target = tracks[0].clip_slots[2]
+        self.assertTrue(target.has_clip)
+        self.assertEqual(target.clip.name, "Source")
+        self.assertEqual(len(target.clip.notes), 1)
+        self.assertFalse(target.is_playing)
+        self.assertTrue(other_playing.is_playing)
+        self.assertIs(song.view.highlighted_clip_slot, target)
+        self.assertIs(backend.selected_clip_slot(), target)
+        self.assertEqual(controller.clip_kind.name, "MIDI")
+        self.assertEqual(controller.shift_display_value, 3)
+        self.assertIn(
+            "F1: Duplicated clip — Track 1 / Scene 1 → Scene 3 — Source",
+            surface.status_messages[-1],
+        )
+        self.assertFalse(controller.recording)
+        self.assertFalse(song.session_record)
+
+        # Basic REVERSE undoes the duplicate.
+        controller.handle(PadRelease(index=0, page=PAGE_BASIC))
+        controller.handle(ButtonPress(name="REVERSE", page=PAGE_BASIC))
+        controller.handle(ButtonRelease(name="REVERSE", page=PAGE_BASIC))
+        self.assertFalse(target.has_clip)
+        self.assertEqual(song.undo_calls, 1)
+
+    def test_capture_pad_duplicate_refusals_and_suppression(self):
+        song, tracks, _returns = make_shift_song(1, 3, 2)
+        slot = add_clip(tracks[0], 0, name="Source")
+        add_clip(tracks[0], 1, name="Occupied")
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+
+        controller.handle(shift_button("CAPTURE"))
+        slot.is_recording = True
+        controller.handle(shift_pad(0))
+        self.assertIn(CLIP_RECORDING_MESSAGE, surface.status_messages)
+        slot.is_recording = False
+
+        slot.is_triggered = True
+        slot.will_record_on_start = True
+        controller.handle(shift_pad(0))
+        self.assertIn(CLIP_RECORDING_MESSAGE, surface.status_messages)
+        slot.is_triggered = False
+        slot.will_record_on_start = False
+
+        # Empty source is refused.
+        controller.handle(shift_pad(8))  # row 2 -> scene 3, empty slot
+        self.assertIn(EMPTY_CLIP_SLOT_MESSAGE, surface.status_messages)
+
+        # Occupied scene 2 plus occupied scene 1? Make all slots full.
+        add_clip(tracks[0], 2, name="Last")
+        controller.handle(shift_pad(0))
+        self.assertIn(NO_EMPTY_CLIP_SLOT_MESSAGE, surface.status_messages)
+
+        backend.next_empty_clip_slot_index = lambda *args: 1
+        backend.duplicate_session_clip = lambda *args: False
+        controller.handle(shift_pad(0))
+        controller.handle(shift_button_release("CAPTURE"))
+        self.assertIn(DUPLICATE_CLIP_FAILED_MESSAGE, logs)
+        self.assertIn(DUPLICATE_CLIP_FAILED_MESSAGE, surface.status_messages)
+        self.assertFalse(controller.recording)
+        self.assertFalse(song.session_record)
+
+    def test_reverse_pad_deletes_clip_without_toggling_detail_view(self):
+        song, tracks, _returns = make_shift_song(2, 4, 2)
+        source = add_clip(tracks[0], 0, name="Delete Me")
+        song.view.highlighted_clip_slot = source
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+
+        controller.handle(shift_button("REVERSE"))
+        controller.handle(shift_pad(0))
+        controller.handle(shift_pad_release(0))
+        controller.handle(shift_button_release("REVERSE"))
+
+        self.assertFalse(source.has_clip)
+        self.assertEqual(backend.detail_view_state(), "hidden")
+        self.assertEqual(controller.clip_kind.name, "EMPTY")
+        self.assertIn(
+            "F1: Deleted clip — Track 1 / Scene 1 — Delete Me",
+            surface.status_messages[-1],
+        )
+
+    def test_reverse_pad_delete_stops_playing_clip_and_is_undoable(self):
+        song, tracks, _returns = make_shift_song(1, 2, 2)
+        source = add_clip(tracks[0], 0, name="Playing")
+        source.fire()
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+
+        controller.handle(shift_button("REVERSE"))
+        controller.handle(shift_pad(0))
+        controller.handle(shift_button_release("REVERSE"))
+
+        self.assertFalse(source.has_clip)
+        self.assertFalse(source.is_playing)
+        self.assertFalse(source.is_triggered)
+        song.undo()
+        self.assertTrue(source.has_clip)
+        self.assertEqual(source.clip.name, "Playing")
+
+    def test_reverse_pad_delete_refusals_and_suppression(self):
+        song, tracks, _returns = make_shift_song(1, 3, 2)
+        slot = add_clip(tracks[0], 0, name="Source")
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+
+        controller.handle(shift_button("REVERSE"))
+        controller.handle(shift_pad(4))  # empty scene 2
+        self.assertIn(EMPTY_CLIP_SLOT_MESSAGE, surface.status_messages)
+
+        slot.is_recording = True
+        controller.handle(shift_pad(0))
+        self.assertIn(CLIP_RECORDING_MESSAGE, surface.status_messages)
+        self.assertTrue(slot.has_clip)
+        slot.is_recording = False
+        slot.is_triggered = True
+        slot.will_record_on_start = True
+        controller.handle(shift_pad(0))
+        self.assertIn(CLIP_RECORDING_MESSAGE, surface.status_messages)
+        slot.is_triggered = False
+        slot.will_record_on_start = False
+
+        backend.delete_session_clip = lambda *args: False
+        controller.handle(shift_pad(0))
+        controller.handle(shift_button_release("REVERSE"))
+        self.assertIn(DELETE_CLIP_FAILED_MESSAGE, logs)
+        self.assertIn(DELETE_CLIP_FAILED_MESSAGE, surface.status_messages)
+        self.assertTrue(slot.has_clip)
+        self.assertEqual(backend.detail_view_state(), "hidden")
+
+    def test_multiple_or_wrong_layer_modifiers_are_safe_noops(self):
+        song, tracks, _returns = make_shift_song(2, 2, 2)
+        slot = add_clip(tracks[0], 0, name="Source")
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+
+        controller.handle(shift_button("BROWSE"))
+        controller.handle(shift_button("CAPTURE"))
+        controller.handle(shift_pad(0))
+        controller.handle(shift_button_release("CAPTURE"))
+        controller.handle(shift_button_release("BROWSE"))
+        self.assertEqual(len(slot.fire_calls), 0)
+        self.assertEqual(controller.shift_pad_layer, ShiftPadLayer.CLIP_GRID)
+        self.assertFalse(controller.recording)
+        self.assertIn(MULTIPLE_CLIP_MODIFIERS_MESSAGE, surface.status_messages)
+
+        tap_shift_button(controller, "BROWSE")
+        self.assertEqual(
+            controller.shift_pad_layer, ShiftPadLayer.TRACK_CONTROLS
+        )
+        controller.handle(shift_button("BROWSE"))
+        controller.handle(shift_pad(1))  # select track 2 in Track Controls
+        controller.handle(shift_button_release("BROWSE"))
+        self.assertIs(song.view.selected_track, tracks[0])
+        self.assertEqual(
+            controller.shift_pad_layer, ShiftPadLayer.TRACK_CONTROLS
+        )
+        self.assertIn(CLIP_ACTIONS_LAYER_MESSAGE, surface.status_messages)
+
+
 class ShiftViewToggleTests(unittest.TestCase):
     def test_reverse_toggles_detail_view_and_led_states(self):
         song, tracks, _returns = make_shift_song(2, 4, 2)
@@ -1559,6 +1832,7 @@ class ShiftViewToggleTests(unittest.TestCase):
         activate_shift(controller)
 
         controller.handle(shift_button("REVERSE"))
+        controller.handle(shift_button_release("REVERSE"))
         self.assertEqual(backend.detail_view_state(), "device")
         self.assertIn("Device View", surface.status_messages[-1])
 
@@ -1569,6 +1843,7 @@ class ShiftViewToggleTests(unittest.TestCase):
         activate_shift(controller)
 
         controller.handle(shift_button("REVERSE"))
+        controller.handle(shift_button_release("REVERSE"))
         self.assertIn(CLIP_DEVICE_VIEW_FAILED_MESSAGE, logs)
         self.assertIn(CLIP_DEVICE_VIEW_FAILED_MESSAGE, surface.status_messages)
 
