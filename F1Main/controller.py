@@ -161,7 +161,6 @@ STEP_PARAMETER_LABELS = {
     StepParameter.GATE: "Gate/Length",
     StepParameter.PITCH: "Pitch",
     StepParameter.RATCHET: "Ratchet",
-    StepParameter.RATCHET_DECAY: "Ratchet Decay",
     StepParameter.NUDGE: "Nudge",
 }
 
@@ -2541,10 +2540,6 @@ class SequencerController:
             if int(value) <= 1:
                 return "F1: Ratchet off"
             return "F1: Ratchet %dx" % int(value)
-        if parameter is StepParameter.RATCHET_DECAY:
-            if int(value) <= 0:
-                return "F1: Ratchet decay off"
-            return "F1: Ratchet decay %d%%" % int(value)
         return None
 
     def _show_step_new_parameter_info(

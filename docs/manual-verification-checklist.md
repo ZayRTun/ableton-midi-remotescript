@@ -1072,6 +1072,14 @@ authoritative details are in [current-features.md](current-features.md).
       ratchet starts read as Ratchet 1. Page copy and duplicate preserve
       every ratchet copy and other note fields; ratchet commit failure keeps
       the original notes.
+- [ ] Velocity on ratcheted steps: create a 4-hit ratchet from a Velocity 100
+      note; hits ramp `100,83,67,50`. Hold the step with SIZE=Velocity; display
+      reads 100 (first-hit base); S2 preset 64 sets base and ramps
+      `64,53,43,32`; encoder ±1 changes base and rescales ramp; release commits
+      velocities. Changing Ratchet 4->2 -> `100,50`, 2->1 -> `100`; a 2-hit
+      ratchet ramps `100,50`; a 3-hit ramps `100,75,50`. Non-ratcheted steps
+      keep flat velocity; Drum affects only active hit; undo, rollback, page
+      copy and duplicate preserve per-hit velocities.
 
 ### Gate sub-steps and Slide
 

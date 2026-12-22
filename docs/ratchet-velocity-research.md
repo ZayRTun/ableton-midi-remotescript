@@ -125,10 +125,9 @@ Recommended default design for an optional ratchet velocity shape:
 
 ## Implementation decision (2026-12-22)
 
-Implemented the recommended optional **Ratchet Decay** parameter: 0-99% default
-0 (flat), linear ramp from base first-hit velocity down to
-`base * (1 - decay/100)` with floor 1, presets 0/33/66/99, encoder ±1%, status
-`F1: Ratchet decay off` / `F1: Ratchet decay N%`, draft/edit/undo/page-copy
-rules matching other held-step parameters, readback only for matching linear
-decay shapes, Velocity edits preserving decay, and Ratchet count changes
-preserving decay.
+Implemented without a separate Ratchet Decay parameter. On a ratcheted step,
+the existing **Velocity** parameter sets the first-hit base and automatically
+applies the recommended medium linear ramp to 50% of base at the last hit
+(floor 1): 2 hits `100, 50`, 3 hits `100, 75, 50`, 4 hits `100, 83, 67, 50`.
+Creating or changing a ratchet applies the ramp automatically; non-ratcheted
+steps stay flat. This keeps SIZE simple and avoids a redundant decay control.

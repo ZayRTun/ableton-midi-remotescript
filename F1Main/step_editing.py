@@ -1,18 +1,18 @@
 """Armed step parameter definitions and value math for Steps-mode edits.
 
 SIZE cycles these parameters. Melodic modes use Velocity -> Gate/Length ->
-Pitch -> Ratchet -> Ratchet Decay -> Nudge; Drum mode skips Pitch. Each held
-step is a step event: its notes (one note, a chord, or a drum hit) are edited
-together. Each parameter has a default used when a fresh step is placed, and
-a display value shown while the held step is edited (Velocity 0-127, Gate
-sub-steps 25/50/75 percent of one step then 1-16 steps, Pitch resulting scale
-degree 1-N, Ratchet 1-4 repeats, Ratchet Decay 0-99 percent, Nudge 0-99
-percent late). Gate display codes below one step are percent-of-step values 25
-(1/64 note), 50 (1/32 note), 75 (3/4 of 1/16 note); whole steps show 1-16.
-Pitch transposes the step event diatonically from the event's root pitch.
-Ratchet repeats every event pitch inside the step and keeps Gate/Nudge
-round-trippable; Ratchet Decay ramps hit velocities linearly from base down to
-base*(1-decay/100) across the ratchet hits.
+Pitch -> Ratchet -> Nudge; Drum mode skips Pitch. Each held step is a step
+event: its notes (one note, a chord, or a drum hit) are edited together. Each
+parameter has a default used when a fresh step is placed, and a display value
+shown while the held step is edited (Velocity 0-127, Gate sub-steps 25/50/75
+percent of one step then 1-16 steps, Pitch resulting scale degree 1-N, Ratchet
+1-4 repeats, Nudge 0-99 percent late). Gate display codes below one step are
+percent-of-step values 25 (1/64 note), 50 (1/32 note), 75 (3/4 of 1/16 note);
+whole steps show 1-16. Pitch transposes the step event diatonically from the
+event's root pitch. Ratchet repeats every event pitch inside the step and
+keeps Gate/Nudge round-trippable; on a ratcheted step, Velocity sets the
+first-hit base and automatically ramps repeated hits linearly down to 50% of
+base at the last hit.
 """
 
 from dataclasses import dataclass, replace
@@ -54,17 +54,13 @@ RATCHET_MIN = 1
 RATCHET_MAX = 4
 RATCHET_DEFAULT = 1
 RATCHET_TOLERANCE = 1e-4
-RATCHET_DECAY_MIN = 0
-RATCHET_DECAY_MAX = 99
-RATCHET_DECAY_DEFAULT = 0
-RATCHET_DECAY_TOLERANCE = 2
+RATCHET_VELOCITY_DECAY = 50
 VELOCITY_PRESETS = (32, 64, 96, 127)
 GATE_PRESETS = (1, 2, 4, GATE_SLIDE_VALUE)
 GATE_PRESETS_WITHOUT_SLIDE = (1, 2, 4, 16)
 PITCH_PRESETS_OCTAVES = (-2, -1, 1, 2)
 NUDGE_PRESETS = (0, 33, 66, 99)
 RATCHET_PRESETS = (1, 2, 3, 4)
-RATCHET_DECAY_PRESETS = (0, 33, 66, 99)
 
 
 class StepParameter(Enum):
@@ -72,7 +68,6 @@ class StepParameter(Enum):
     GATE = "gate"
     PITCH = "pitch"
     RATCHET = "ratchet"
-    RATCHET_DECAY = "ratchet_decay"
     NUDGE = "nudge"
 
 
@@ -84,21 +79,18 @@ STEP_PARAMETER_CODES = {
     StepParameter.PITCH: 3,
     StepParameter.NUDGE: 4,
     StepParameter.RATCHET: 5,
-    StepParameter.RATCHET_DECAY: 6,
 }
 MELODIC_PARAMETER_ORDER = (
     StepParameter.VELOCITY,
     StepParameter.GATE,
     StepParameter.PITCH,
     StepParameter.RATCHET,
-    StepParameter.RATCHET_DECAY,
     StepParameter.NUDGE,
 )
 DRUM_PARAMETER_ORDER = (
     StepParameter.VELOCITY,
     StepParameter.GATE,
     StepParameter.RATCHET,
-    StepParameter.RATCHET_DECAY,
     StepParameter.NUDGE,
 )
 
@@ -209,12 +201,8 @@ def clamp_ratchet(value: int) -> int:
     return max(RATCHET_MIN, min(RATCHET_MAX, int(value)))
 
 
-def clamp_ratchet_decay(value: int) -> int:
-    return max(RATCHET_DECAY_MIN, min(RATCHET_DECAY_MAX, int(value)))
-
-
 def ratchet_hit_velocity(
-    base_velocity: int, decay: int, index: int, count: int
+    base_velocity: int, index: int, count: int
 ) -> int:
     base = clamp_velocity(base_velocity)
     try:
@@ -222,10 +210,10 @@ def ratchet_hit_velocity(
         index = int(index)
     except (TypeError, ValueError):
         return base
-    if count <= 1 or index <= 0 or decay <= 0:
+    if count <= 1 or index <= 0:
         return base
     index = min(index, count - 1)
-    fraction = 1.0 - (clamp_ratchet_decay(decay) / 100.0) * (
+    fraction = 1.0 - (RATCHET_VELOCITY_DECAY / 100.0) * (
         index / float(count - 1)
     )
     value = int(round(base * fraction))
@@ -354,7 +342,6 @@ def _write_velocity(
     value = clamp_velocity(value)
     if count <= 1:
         return tuple(replace(note, velocity=value) for note in notes)
-    decay = _read_ratchet_decay(target)
     groups = {}
     for note in notes:
         groups.setdefault(int(note.pitch), []).append(note)
@@ -368,7 +355,7 @@ def _write_velocity(
                 replace(
                     note,
                     velocity=ratchet_hit_velocity(
-                        value, decay, index, count
+                        value, index, count
                     ),
                 )
             )
@@ -410,7 +397,6 @@ def _write_ratchet(
         int(round(((old_first - step_start) / old_interval) * 100.0))
     )
     base_gate = _read_gate(target)
-    decay = _read_ratchet_decay(target)
     new_interval = STEP_BEATS / new_count
     first_start = step_start + new_interval * (nudge / 100.0)
     duration = gate_duration(base_gate)
@@ -426,85 +412,12 @@ def _write_ratchet(
                     start_time=first_start + index * new_interval,
                     duration=duration,
                     velocity=ratchet_hit_velocity(
-                        base.velocity, decay, index, new_count
+                        base.velocity, index, new_count
                     ),
                 )
             )
     repeated.sort(key=lambda note: (note.pitch, note.start_time))
     return tuple(repeated)
-
-
-def _read_ratchet_decay(target: HeldStepTarget) -> int:
-    notes = tuple(target.notes)
-    count = ratchet_count_from_notes(notes, target.step_index)
-    if count <= 1:
-        return RATCHET_DECAY_DEFAULT
-    groups = {}
-    for note in notes:
-        groups.setdefault(int(note.pitch), []).append(note)
-    decays = []
-    for group in groups.values():
-        ordered = sorted(group, key=lambda note: float(note.start_time))
-        if len(ordered) != count:
-            return RATCHET_DECAY_DEFAULT
-        first_velocity = int(ordered[0].velocity)
-        if first_velocity <= 0:
-            return RATCHET_DECAY_DEFAULT
-        previous = first_velocity
-        for note in ordered:
-            velocity = int(note.velocity)
-            if velocity > previous:
-                return RATCHET_DECAY_DEFAULT
-            previous = velocity
-        decay = int(
-            round((1.0 - (int(ordered[-1].velocity) / float(first_velocity))) * 100.0)
-        )
-        decay = clamp_ratchet_decay(decay)
-        for index, note in enumerate(ordered):
-            expected = ratchet_hit_velocity(
-                first_velocity, decay, index, count
-            )
-            if abs(int(note.velocity) - expected) > RATCHET_DECAY_TOLERANCE:
-                return RATCHET_DECAY_DEFAULT
-        decays.append(decay)
-    if not decays or max(decays) - min(decays) > RATCHET_DECAY_TOLERANCE:
-        return RATCHET_DECAY_DEFAULT
-    return clamp_ratchet_decay(round(sum(decays) / len(decays)))
-
-
-def _max_ratchet_decay_for_target(target: HeldStepTarget) -> int:
-    count = ratchet_count_from_notes(target.notes, target.step_index)
-    return RATCHET_DECAY_MAX if count > 1 else RATCHET_DECAY_DEFAULT
-
-
-def _write_ratchet_decay(
-    target: HeldStepTarget, decay: int
-) -> tuple[ClipNote, ...]:
-    notes = tuple(target.notes)
-    count = ratchet_count_from_notes(notes, target.step_index)
-    if count <= 1:
-        return notes
-    decay = clamp_ratchet_decay(decay)
-    groups = {}
-    for note in notes:
-        groups.setdefault(int(note.pitch), []).append(note)
-    updated = []
-    for pitch in sorted(groups):
-        ordered = sorted(
-            groups[pitch], key=lambda note: float(note.start_time)
-        )
-        base_velocity = int(ordered[0].velocity)
-        for index, note in enumerate(ordered):
-            updated.append(
-                replace(
-                    note,
-                    velocity=ratchet_hit_velocity(
-                        base_velocity, decay, index, count
-                    ),
-                )
-            )
-    updated.sort(key=lambda note: (note.pitch, note.start_time))
-    return tuple(updated)
 
 
 def _read_gate(target: HeldStepTarget) -> int:
@@ -565,12 +478,6 @@ NUMERIC_STEP_EDITORS = {
     ),
     StepParameter.RATCHET: _NumericEditSpec(
         _read_ratchet, clamp_ratchet, _write_ratchet
-    ),
-    StepParameter.RATCHET_DECAY: _NumericEditSpec(
-        _read_ratchet_decay,
-        clamp_ratchet_decay,
-        _write_ratchet_decay,
-        max_for_target=_max_ratchet_decay_for_target,
     ),
     StepParameter.NUDGE: _NumericEditSpec(
         _read_nudge, clamp_nudge, _write_nudge
@@ -658,7 +565,6 @@ def apply_held_step_preset(
         presets = {
             StepParameter.VELOCITY: VELOCITY_PRESETS,
             StepParameter.RATCHET: RATCHET_PRESETS,
-            StepParameter.RATCHET_DECAY: RATCHET_DECAY_PRESETS,
             StepParameter.NUDGE: NUDGE_PRESETS,
         }.get(parameter)
     if presets is None:
