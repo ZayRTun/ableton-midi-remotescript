@@ -619,6 +619,8 @@ class SequencerController:
             self._refresh_display()
             if self._shift_page.active:
                 self._shift_page.tick()
+            else:
+                self._shift_page.tick_hidden()
         else:
             if self._pad_mode is PadMode.STEPS and (
                 self._playhead_step != previous_playhead

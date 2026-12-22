@@ -529,6 +529,28 @@ class ShiftClipGridTests(unittest.TestCase):
         self.assertIn(CLIP_CREATE_FAILED_MESSAGE, surface.status_messages)
 
 
+    def test_hidden_shift_page_feedback_updates_while_basic_page_active(self):
+        song, tracks, _returns = make_shift_song(2, 4, 2)
+        slot = add_clip(tracks[0], 0, color=0xFF3636, name="Verse")
+        controller, surface, logs, backend = build_controller(song)
+        # Startup preview rendered the stopped clip dim.
+        self.assertIn(0, surface.shift_pad_colours)
+        # First Basic-page event leaves the Shift preview and returns to Basic.
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(ButtonRelease(name="BROWSE"))
+        self.assertFalse(controller.shift_page.active)
+        self.assertEqual(controller.active_page, PAGE_BASIC)
+
+        slot.is_playing = True
+        controller.tick()
+
+        self.assertEqual(
+            surface.shift_pad_colours[0],
+            IndexedPadColour(F1BaseColour.RED, PadFlashState.BRIGHT),
+        )
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(ButtonRelease(name="BROWSE"))
+
     def test_playhead_updates_hidden_basic_steps_grid_while_shift_page_active(self):
         song, tracks, _returns = make_shift_song(2, 4, 2)
         add_clip(tracks[0], 0, name="Clip 1")

@@ -238,6 +238,21 @@ class ShiftPage:
         self._render_feedback()
         self._display.refresh(None)
 
+    def tick_hidden(self) -> None:
+        """Pre-render session-page feedback while the step page is active.
+
+        The physical SHIFT page switch sends no MIDI, so the hidden session
+        page must already show current clip/track state when the user looks
+        at it. Feedback CCs are disjoint from Basic page CCs.
+        """
+        if not self._started or self._active:
+            return
+        self._refresh_snapshot()
+        self._ensure_send_index()
+        self._update_session_highlight()
+        self._render_feedback()
+        self._display.refresh(None)
+
     def handle(self, event) -> None:
         if isinstance(event, PadPress):
             self._handle_pad_press(event.index)
