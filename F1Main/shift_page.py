@@ -100,6 +100,7 @@ class ShiftPage:
         cycle_quantization=None,
         toggle_recording=None,
         on_track_context_changed=None,
+        create_session_clip=None,
         session_highlight=None,
         clock=None,
     ):
@@ -114,6 +115,7 @@ class ShiftPage:
         self._cycle_quantization_callback = cycle_quantization
         self._toggle_recording_callback = toggle_recording
         self._on_track_context_changed = on_track_context_changed
+        self._create_session_clip_callback = create_session_clip
         self._session_highlight_callback = session_highlight
 
         self._pad_layer = ShiftPadLayer.CLIP_GRID
@@ -390,21 +392,28 @@ class ShiftPage:
             return
         track_name = track_state.name or "Track %d" % (slot.track_index + 1)
         if not slot.has_clip:
-            created = safe_bool(
-                self._backend.create_session_clip,
-                slot.track_index,
-                slot.scene_index,
-            )
+            creator = self._create_session_clip_callback
+            if callable(creator):
+                created = safe_bool(
+                    creator, slot.track_index, slot.scene_index
+                )
+            else:
+                created = safe_bool(
+                    self._backend.create_session_clip,
+                    slot.track_index,
+                    slot.scene_index,
+                )
+                if created:
+                    focused = safe_bool(
+                        self._backend.focus_session_clip,
+                        slot.track_index,
+                        slot.scene_index,
+                    )
+                    if focused and callable(self._on_track_context_changed):
+                        safe_call(self._on_track_context_changed)
             if not created:
                 self._report_status(CLIP_CREATE_FAILED_MESSAGE)
                 return
-            focused = safe_bool(
-                self._backend.focus_session_clip,
-                slot.track_index,
-                slot.scene_index,
-            )
-            if focused and callable(self._on_track_context_changed):
-                safe_call(self._on_track_context_changed)
             self.refresh()
             self._display.show(slot.track_index + 1)
             self._show_info(

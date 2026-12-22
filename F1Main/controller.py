@@ -293,6 +293,7 @@ class SequencerController:
         self._pending_copy_baselines = {}
         self._last_copy_undo = None
         self._info_message = None
+        self._suppress_pending_loop_inheritance = False
         self._shift_page = ShiftPage(
             backend=self._backend,
             device_controls=self._device_controls,
@@ -304,6 +305,7 @@ class SequencerController:
             cycle_quantization=self._cycle_record_quantization,
             toggle_recording=self._toggle_shift_recording,
             on_track_context_changed=self._on_shift_track_context_changed,
+            create_session_clip=self._on_shift_create_session_clip,
             session_highlight=session_highlight,
             clock=self._clock,
         )
@@ -540,6 +542,39 @@ class SequencerController:
             # already-updated grid without needing an extra control event.
             self._render_pads(force=True, include_hidden_page=True)
             self._render_button_leds(include_hidden_page=True)
+
+    def _on_shift_create_session_clip(
+        self, track_index: int, scene_index: int
+    ) -> bool:
+        """Create an empty 1-bar session clip and make it the target.
+
+        The explicit 1-bar creation must not inherit the previously selected
+        clip's working loop length during the context refresh.
+        """
+        self._suppress_pending_loop_inheritance = True
+        try:
+            created = safe_bool(
+                self._backend.create_session_clip,
+                track_index,
+                scene_index,
+            )
+            if not created:
+                return False
+            focused = safe_bool(
+                self._backend.focus_session_clip,
+                track_index,
+                scene_index,
+            )
+            if focused:
+                self._refresh_state()
+                if self._active_page == PAGE_SHIFT:
+                    self._render_pads(
+                        force=True, include_hidden_page=True
+                    )
+                    self._render_button_leds(include_hidden_page=True)
+            return True
+        finally:
+            self._suppress_pending_loop_inheritance = False
 
     def _toggle_shift_recording(self) -> None:
         if self._recording_session.recording:
@@ -825,7 +860,8 @@ class SequencerController:
         return tuple(raw_intervals) == tuple(song_intervals)
 
     def _apply_working_scale_to_selected_clip(self):
-        self._apply_working_loop_length_to_selected_clip()
+        if not self._suppress_pending_loop_inheritance:
+            self._apply_working_loop_length_to_selected_clip()
         if not self._working_initialized:
             return
         root_name = ROOT_NAMES[self._working_root % 12]
@@ -1067,14 +1103,19 @@ class SequencerController:
     def _refresh_loop_state(
         self, previous_clip_kind=None, selection_changed=False
     ) -> None:
+        suppress_inherit = self._suppress_pending_loop_inheritance
+        self._suppress_pending_loop_inheritance = False
         clip_loop = self._observed_clip_loop_state()
         if self._clip_state.kind is ClipKind.MIDI and clip_loop is not None:
             current_steps = self._steps_from_beats(clip_loop.length_beats)
             if not self._working_loop_initialized:
                 self._working_loop_steps = current_steps
                 self._working_loop_initialized = True
-            if self._should_inherit_working_loop(
-                clip_loop, previous_clip_kind, selection_changed
+            if (
+                not suppress_inherit
+                and self._should_inherit_working_loop(
+                    clip_loop, previous_clip_kind, selection_changed
+                )
             ):
                 self._apply_working_loop_length_to_selected_clip()
                 updated_loop = self._observed_clip_loop_state()

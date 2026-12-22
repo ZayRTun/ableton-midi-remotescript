@@ -497,6 +497,24 @@ class ShiftClipGridTests(unittest.TestCase):
         self.assertIs(song.view.highlighted_clip_slot, empty_slot)
         self.assertEqual(controller.sequence_steps, 16)
 
+    def test_empty_clip_pad_creation_stays_one_bar_despite_working_loop(self):
+        song, tracks, _returns = make_shift_song(2, 4, 2)
+        long_slot = add_clip(tracks[0], 0, name="Long")
+        long_slot.clip._loop_end = 8.0
+        controller, surface, logs, backend = build_controller(song)
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(ButtonRelease(name="BROWSE"))
+        self.assertEqual(controller.sequence_steps, 32)
+        activate_shift(controller)
+
+        controller.handle(shift_pad(8))  # create at track 1, scene 3
+
+        created = tracks[0].clip_slots[2]
+        self.assertTrue(created.has_clip)
+        self.assertEqual(created.clip.length, 4.0)
+        self.assertEqual(created.clip.loop_end, 4.0)
+        self.assertEqual(controller.sequence_steps, 16)
+
     def test_empty_clip_pad_on_non_midi_track_reports_failure(self):
         song, tracks, _returns = make_shift_song(2, 2, 2)
         tracks[0].has_midi_input = False
