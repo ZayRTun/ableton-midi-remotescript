@@ -1311,9 +1311,13 @@ class BrowseModeTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.drum_note, 36)
 
         controller.handle(ButtonPress(name="BROWSE"))
+        step_page_before = controller.step_page
         controller.handle(ButtonPress(name="S3"))
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(controller.active_selection.drum_note, 37)
+        self.assertEqual(controller.active_selection.drum_note, 52)
+        self.assertEqual(controller.display_value, 52)
+        controller.handle(ButtonRelease(name="S3"))
+        self.assertEqual(controller.step_page, step_page_before)
 
     def test_encoder_turn_on_audio_track_is_safe_no_op(self):
         audio_track = FakeTrack(name="Audio", has_midi_input=False)
@@ -2191,7 +2195,7 @@ class ChordsPickerTests(unittest.TestCase):
 
 
 class EncoderNavigationTests(unittest.TestCase):
-    def test_steps_drum_encoder_cycles_all_notes_with_note_number_display(self):
+    def test_steps_drum_encoder_cycles_within_page_and_s3_s4_jumps_pages(self):
         song, track = drum_song(populated=(36, 38, 51))
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
@@ -2214,15 +2218,32 @@ class EncoderNavigationTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.drum_note, 51)
         self.assertEqual(controller.display_value, 51)
 
+        # Wrap inside the page (51 -> 36), not out to the next MIDI page.
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(controller.active_selection.drum_note, 52)
-        self.assertEqual(controller.display_value, 52)
-        controller.handle(EncoderDelta(delta=76))
-        self.assertEqual(controller.active_selection.drum_note, 0)
-        self.assertEqual(controller.display_value, 0)
+        self.assertEqual(controller.active_selection.drum_note, 36)
+        self.assertEqual(controller.display_value, 36)
         controller.handle(EncoderDelta(delta=-1))
-        self.assertEqual(controller.active_selection.drum_note, 127)
-        self.assertEqual(controller.display_value, 127)
+        self.assertEqual(controller.active_selection.drum_note, 51)
+        self.assertEqual(controller.display_value, 51)
+
+        # S3/S4 + encoder changes the 16-note drum page and suppresses the
+        # S-button step-page tap on release.
+        step_page_before = controller.step_page
+        controller.handle(ButtonPress(name="S3"))
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.active_selection.drum_note, 35)
+        self.assertEqual(controller.active_selection.pad_index, 15)
+        self.assertEqual(controller.display_value, 35)
+        controller.handle(ButtonRelease(name="S3"))
+        self.assertEqual(controller.step_page, step_page_before)
+
+        controller.handle(ButtonPress(name="S4"))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.drum_note, 51)
+        self.assertEqual(controller.active_selection.pad_index, 15)
+        self.assertEqual(controller.display_value, 51)
+        controller.handle(ButtonRelease(name="S4"))
+        self.assertEqual(controller.step_page, step_page_before)
 
     def test_melodic_steps_held_step_edits_velocity_instead_of_cycling(self):
         for picker_mode in ("notes", "chords"):

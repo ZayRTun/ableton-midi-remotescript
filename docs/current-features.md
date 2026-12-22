@@ -165,12 +165,12 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
     (one page) per encoder step; clockwise advances the page, counter-clockwise
     goes back. The same local pad position is kept (C1 pad 1 -> note 52 pad 1;
     pad 3 note 38 -> note 54 pad 3). Page jumps wrap through all 8 cyclic
-    pages. Tap `S3`/`S4` alone still reports
-    `F1Main: octave requires Melodic Select mode` on release. Page jump applies
-    only to Drum **Select**, not Steps.
-  - Steps mode no-step encoder keeps the full-range single-note Drum cycling
-    across MIDI 0-127 with `127 -> 0` / `0 -> 127` wrap and MIDI-note display
-    (no 16-note page modifier).
+    pages. Tap `S3`/`S4` alone in Select still reports
+    `F1Main: octave requires Melodic Select mode` on release.
+  - Steps mode no-step Drum encoder behaves the same: single-note cycling and
+    wrap **within the current 16-note page**, and `S3`/`S4` + encoder jumps
+    drum pages (suppressing that press's step-page select on release). The
+    display shows the MIDI note number `0-127`.
 - Melodic Select:
   - `S1`: chord formula cycle (1-8 scale-bound, 1-15 Chromatic), with LED.
   - `S2`: shared chord inversion cycle 0-1-2.

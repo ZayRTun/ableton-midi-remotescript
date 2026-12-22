@@ -2002,6 +2002,20 @@ class SequencerController:
             self._adjust_loop_length(delta)
             return
         if (
+            self._pad_mode is PadMode.STEPS
+            and self._track_mode is TrackMode.DRUM
+            and self._held_step_index is None
+            and any(
+                name in self._s_pressed for name in ("S3", "S4")
+            )
+        ):
+            for name in ("S3", "S4"):
+                if name in self._s_pressed:
+                    self._s_suppressed.add(name)
+            if delta:
+                self._jump_drum_page(int(delta))
+            return
+        if (
             self._pad_mode is PadMode.SELECT
             and self._track_mode is TrackMode.DRUM
             and self._drum_page_modifiers_pressed
@@ -3490,7 +3504,7 @@ class SequencerController:
         )
         if current is None:
             current = DEFAULT_DRUM_NOTE
-        if self._pad_mode is PadMode.SELECT and selection is not None:
+        if selection is not None:
             local_index = (
                 (int(selection.pad_index) + delta) % PAD_COUNT
             )

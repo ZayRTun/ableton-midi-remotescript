@@ -550,8 +550,10 @@ When the selected track contains a Drum Rack, Select mode is a Drum picker:
 - **Page jump**: hold `S3` or `S4` and turn the encoder to jump 16 notes (one
   page) per encoder step; clockwise advances, counter-clockwise goes back.
   The local pad position is preserved and page jumps wrap through all cyclic
-  pages. Only applies to Drum Select (not Steps). Tapping `S3`/`S4` alone
-  reports `OCTAVE_UNAVAILABLE_MESSAGE` on release.
+  pages. In Drum Steps mode the same page jump applies when no step is held
+  (`S3`/`S4` held + encoder), suppressing that press's step-page select on
+  release. Tapping `S3`/`S4` alone in Select reports
+  `OCTAVE_UNAVAILABLE_MESSAGE` on release.
 - Encoder push auditions the active voice as a short note (section 8.6);
   pushing on an empty selected drum pad reports `EMPTY_DRUM_PAD_MESSAGE`.
 - Drum Rack context device for K1–K4/F1–F4 is the first device in the first
@@ -791,7 +793,7 @@ behaviour:
 | Select mode, Drum | Cycles the active drum note previous/next one MIDI note at a time within the current 16-note page, including empty pads; wraps inside the page (`pad 16 → pad 1`, `pad 1 → pad 16`). | MIDI note number `0`–`127` (100–127 as `00`–`27` + dot). |
 | Select mode, Drum + `S3` or `S4` held | Jumps 16 notes (one cyclic page) per encoder step; clockwise advances, counter-clockwise goes back; local pad position preserved. | New selected MIDI note number `0`–`127`. |
 | Select mode, Melodic (Notes and Chords) | Moves the active note/chord root by whole scale degrees across the full in-scale MIDI range, clamping at the range ends; the 16-degree window scrolls to keep it visible. | Scale degree of the note / chord root `1`–`N`. |
-| Steps mode, no step held | Full-range single-note scroll for Drum (all MIDI notes 0–127, including empty, wrap `127 ↔ 0`) / Melodic Notes / Chords. | Drum MIDI note number `0`–`127` or melodic/chord degree `1`–`N`. |
+| Steps mode, no step held | Drum: single-note scroll within current 16-note page (wrap pad 16 ↔ pad 1); `S3`/`S4` + encoder jumps 16-note drum page. Melodic Notes/Chords: full-range scale scroll. | Drum MIDI note number `0`–`127` or melodic/chord degree `1`–`N`. |
 | Steps mode, step held | Edits armed parameter of that held step (Velocity/Gate/Pitch/Nudge). | Armed parameter's current value. |
 | Audio/empty track | Safe no-op with status message. | Unchanged. |
 

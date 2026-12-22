@@ -138,16 +138,16 @@
   Display shows the MIDI note number `0`–`127` (100–127 as `00`–`27` + dot).
   Counter-clockwise from C1/36 wraps to pad 16/51 on the same page (not an
   all-empty previous page). Default selection stays C1/36.
-- [ ] **D5b — Drum page jump (Select only)**: In Drum Select, hold `S3` or
-  `S4` and turn the encoder clockwise/counter-clockwise. Expected: each step
-  jumps one 16-note page (36↔52↔68↔84↔100↔116↔4↔20↔36 order; page 116 wraps
-  pads 13–16 to notes 0–3), keeping the same local pad position (e.g. pad 3
-  note 38 → note 54 pad 3). Display shows the new MIDI note number; pages
-  wrap; plain encoder again works only within the new page boundary.
+- [ ] **D5b — Drum page jump (Select and Steps)**: In Drum Select, hold `S3`
+  or `S4` and turn the encoder clockwise/counter-clockwise. Expected: each
+  step jumps one 16-note page (36↔52↔68↔84↔100↔116↔4↔20↔36 order; page 116
+  wraps pads 13–16 to notes 0–3), keeping the same local pad position (e.g.
+  pad 3 note 38 → note 54 pad 3). Display shows the new MIDI note number;
+  pages wrap; plain encoder again works only within the new page boundary.
   Releasing the held button does not show `OCTAVE_UNAVAILABLE`; tapping
-  `S3`/`S4` alone on release does. Enter Steps: holding `S3`/`S4` + encoder
-  keeps normal Steps behavior and single-note Drum encoder spans 0–127 with
-  wrap `127 ↔ 0` (no 16-note page jump).
+  `S3`/`S4` alone on release does. Enter Steps: without a held step, plain
+  Drum encoder also wraps within the current page, and `S3`/`S4` + encoder
+  jumps drum pages while suppressing the step-page select tap on release.
 - [ ] **D6 — Encoder push audition**: Press the encoder push on Track A.
   Expected: active drum voice sounds once as a short fixed audition
   (~0.25 s; Log.txt `F1Bridge note on` then `note off`); selection does not
@@ -322,9 +322,10 @@
   as above.
 - [ ] **ST10 — Steps encoder (no step held) scrolls selection**: With no
   step held, turn the encoder in Steps mode:
-  - [ ] Drum: cycles all MIDI notes 0–127 (including empty), grid repaints
-    for the active voice, display shows MIDI note number `0`–`127`, stays in
-    Steps.
+  - [ ] Drum: cycles MIDI notes within the current 16-note page including
+    empty, wrapping pad 16 ↔ pad 1; `S3`/`S4` + encoder jumps drum pages;
+    grid repaints for the active voice, display shows MIDI note number
+    `0`–`127`, stays in Steps.
   - [ ] Melodic Notes: moves active note by whole scale degrees across full
     range (window scrolls in Select), grid repaints, display flashes scale
     degree (`1`–`N`), stays in Steps.
