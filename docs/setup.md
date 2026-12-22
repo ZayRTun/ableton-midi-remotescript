@@ -403,9 +403,12 @@ update `F1Main/control_map.py` (`DISPLAY_CC`) and `F1Main/midi_output.py`
 
 Display behaviour:
 
-1. **Transient messages** (~0.8 s, `DISPLAY_TRANSIENT_SECONDS`): any control
+1. **Transient messages** (~2.0 s, `DISPLAY_TRANSIENT_SECONDS`): any control
    action that flashes a value shows it; latest message wins and restarts the
-   timer.
+   timer. While any mapped button or pad is held, transient display feedback is
+   held (never expires); releasing the held control settles the display to the
+   active context. This covers all hold gestures: S+encoder pan/loop length,
+   BROWSE/SIZE/CAPTURE+encoder, overlay/hold buttons, and held-step/pad edits.
 2. **Idle**: the display does **not** count running steps while playback runs
    (the pads show the moving playhead instead). Steps page selection flashes
    and idles on the selected page `1`-`4`; S1-S4 LEDs show the page where the
@@ -911,8 +914,12 @@ is bright while recording and off otherwise.
   left as-is (no stop, no deletion). If the track was unarmed before CAPTURE,
   its arm state is restored to off; a track that was already armed stays
   armed. Failed begin/start paths restore arm, quantization, and session
-  record. If stopping/restoring fails, reports `RECORD_FAILED_MESSAGE`. The
-  F1's own chosen quantization choice persists across record on/off.
+  record. If Live's recording quantization cannot be read or written, a
+  diagnostic is logged (`F1Main: records: ...`) and recording continues with
+  the current quantization instead of failing start; specific begin failures
+  log the exact stage. If stopping/restoring fails, reports
+  `RECORD_FAILED_MESSAGE`. The F1's own chosen quantization choice persists
+  across record on/off.
 - **Steps mode**: CAPTURE is ignored (`RECORD_STEPS_MODE_MESSAGE`). Entering
   Steps while recording turns Record off and restores quantization.
 - **Leaving Select / changing track / changing clip slot** while recording

@@ -683,6 +683,48 @@ class RecordToggleTests(unittest.TestCase):
         self.assertIn(RECORD_FAILED_MESSAGE, logs)
         self.assertIn(RECORD_FAILED_MESSAGE, surface.status_messages)
 
+    def test_capture_continues_when_recording_quantization_unavailable(self):
+        class _NoQuantReadBackend(FakeLomBackend):
+            def song_recording_quantization(self):
+                return None
+
+            def set_song_recording_quantization(self, quantization):
+                return False
+
+        song, track = _drum_song()
+        song.midi_recording_quantization = RecordingQuantization.QUARTER
+        surface = FakeSurfaceOutput()
+        logs = []
+        controller = SequencerController(
+            backend=_NoQuantReadBackend(song),
+            bridge=FakeNoteBridge(),
+            surface=surface,
+            log_message=logs.append,
+        )
+
+        controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
+
+        self.assertTrue(controller.recording)
+        self.assertTrue(song.session_record)
+        self.assertTrue(track.arm)
+        self.assertTrue(track.clip_slots[0].has_clip)
+        self.assertEqual(
+            song.midi_recording_quantization, RecordingQuantization.QUARTER
+        )
+        self.assertTrue(
+            any("quantization read unavailable" in line for line in logs)
+        )
+
+        controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
+        self.assertFalse(controller.recording)
+        self.assertFalse(song.session_record)
+        self.assertFalse(track.arm)
+        self.assertEqual(
+            song.midi_recording_quantization, RecordingQuantization.QUARTER
+        )
+
     def test_session_record_enable_failure_rolls_back_quantization(self):
         class _FailingSessionBackend(FakeLomBackend):
             def set_song_session_record(self, enabled):

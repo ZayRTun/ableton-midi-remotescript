@@ -52,8 +52,11 @@ RECORD_STEPS_MODE_MESSAGE = "F1Main: record is only available in Select mode"
 
 
 class RecordingSession:
-    def __init__(self, backend):
+    def __init__(self, backend, log_message=None):
         self._backend = backend
+        self._log_message = (
+            log_message if log_message is not None else (lambda message: None)
+        )
         self._recording = False
         self._quantization = DEFAULT_RECORD_QUANTIZATION
         self._previous_quantization = None
@@ -88,19 +91,33 @@ class RecordingSession:
             report_status(RECORD_UNAVAILABLE_MESSAGE)
             return False
         previous = safe_call(self._backend.song_recording_quantization)
+        quantization_applied = False
         if previous is None:
-            report_status(RECORD_FAILED_MESSAGE)
-            return False
+            self._log_message(
+                "F1Main: records: quantization read unavailable; "
+                "using current quantization"
+            )
+        elif not self._write_quantization(self._quantization):
+            self._log_message(
+                "F1Main: records: failed to apply quantization; "
+                "using current quantization"
+            )
+            previous = None
+        else:
+            quantization_applied = True
         previous_armed = self._track_armed(track)
         if not self._set_track_armed(track, True):
-            report_status(RECORD_FAILED_MESSAGE)
-            return False
-        if not self._write_quantization(self._quantization):
-            self._set_track_armed(track, previous_armed)
+            self._log_message("F1Main: records: failed to arm selected track")
+            if quantization_applied:
+                self._write_quantization(previous)
             report_status(RECORD_FAILED_MESSAGE)
             return False
         if not safe_bool(self._backend.set_song_session_record, True):
-            self._write_quantization(previous)
+            self._log_message(
+                "F1Main: records: failed to enable Song.session_record"
+            )
+            if quantization_applied:
+                self._write_quantization(previous)
             self._set_track_armed(track, previous_armed)
             report_status(RECORD_FAILED_MESSAGE)
             return False
@@ -114,8 +131,12 @@ class RecordingSession:
                 record_length,
             )
         if not started:
+            self._log_message(
+                "F1Main: records: clip slot fire failed for selected slot"
+            )
             safe_bool(self._backend.set_song_session_record, False)
-            self._write_quantization(previous)
+            if quantization_applied:
+                self._write_quantization(previous)
             self._set_track_armed(track, previous_armed)
             report_status(RECORD_FAILED_MESSAGE)
             return False

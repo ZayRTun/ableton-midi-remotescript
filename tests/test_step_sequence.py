@@ -196,6 +196,23 @@ class SequenceLengthTests(unittest.TestCase):
         self.assertEqual(controller.auto_follow, False)
         self.assertEqual(controller.button_led("S1"), LedState.OFF)
 
+    def test_held_s1_loop_length_display_stays_until_release(self):
+        song, track, clip, controller, surface, logs, backend = self._setup(4.0)
+        clock = controller._clock
+        controller.handle(ButtonPress(name="S1"))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.display_value, 32)
+        self.assertEqual(controller.button_led("S1"), LedState.BRIGHT)
+
+        clock.advance(3.0)
+        controller.tick()
+        self.assertEqual(controller.display_value, 32)
+
+        controller.handle(ButtonRelease(name="S1"))
+        controller.tick()
+        self.assertEqual(controller.display_value, 1)
+        self.assertEqual(controller.button_led("S1"), LedState.OFF)
+
     def test_page_stays_selected_while_changing_length(self):
         song, track, clip, controller, surface, logs, backend = self._setup(8.0)
         _tap(controller, "S2")

@@ -2,6 +2,7 @@ import unittest
 
 from F1Main.backend import TrackMode
 from F1Main.control_map import flip_pad_rows
+from F1Main.display import DISPLAY_TRANSIENT_SECONDS
 from F1Main.controller import (
     AUDIO_CLIP_MESSAGE,
     CLIP_CREATE_FAILED_MESSAGE,
@@ -113,7 +114,7 @@ class InputWatchdogAndPanicTests(unittest.TestCase):
         self.assertIsNone(controller.display_value)  # load error log only
         controller.handle(PadPress(index=0))
         self.assertEqual(controller.display_value, 1)  # transient selection
-        clock.advance(0.8)
+        clock.advance(DISPLAY_TRANSIENT_SECONDS)
         controller.tick()
         self.assertEqual(controller.display_value, 90)
 

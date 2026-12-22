@@ -234,7 +234,9 @@ class SequencerController:
         self._shift_display = DisplayState(
             self._surface, clock, page=PAGE_SHIFT
         )
-        self._recording_session = RecordingSession(backend)
+        self._recording_session = RecordingSession(
+            backend, log_message=self._log_message
+        )
         self._device_controls = DeviceControls(backend)
         self._track_mode = TrackMode.NONE
         self._pad_mode = PadMode.SELECT
@@ -676,6 +678,7 @@ class SequencerController:
     def tick(self) -> None:
         """Refresh playback feedback and display expiry without resetting selection."""
         self._check_input_watchdog()
+        self._sync_display_hold()
         self._update_type_hold()
         observed_mode = safe_call(self._backend.selected_track_mode)
         if (
@@ -3534,6 +3537,21 @@ class SequencerController:
             return
         self._display.show(value)
 
+    def _basic_display_hold(self) -> bool:
+        return bool(
+            self._held_pads
+            or self._held_step_index is not None
+            or self._capture_pressed
+            or self._type_pressed_at is not None
+            or self._s_pressed
+        )
+
+    def _sync_display_hold(self) -> None:
+        self._display.set_hold(self._basic_display_hold())
+        self._shift_display.set_hold(
+            self._shift_page.has_pressed_controls
+        )
+
     def _display_idle_value(self):
         if self._overlay_active:
             return self._current_root_pitch_class() + 1
@@ -3549,6 +3567,7 @@ class SequencerController:
             return
         # Playback steps are shown on the pads; the 7-segment display only
         # shows transient values and context after they expire.
+        self._sync_display_hold()
         self._display.refresh(None, self._display_idle_value())
 
     def _report_missing_bridge(self, log: bool) -> None:

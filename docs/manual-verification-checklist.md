@@ -595,7 +595,9 @@
 - [ ] **F4 — Transient display behaviour**: While playing, trigger transients
   (e.g. press SIZE, QUANT, S2, turn encoder for selection/octave, press
   S3/S4, edit held step). Expected: transient value appears immediately for
-  ~0.8 s, latest value wins and restarts the timer, then the display keeps
+  ~2.0 s, latest value wins and restarts the timer; while a button/pad is held
+  the value stays until release, then settles to context; otherwise after
+  expiry the display keeps
   that last value; the display never shows a running step count. When
   stopped, the last shown value remains (display never sends a blanking
   value).
@@ -899,7 +901,7 @@ root selector palette).
   when curated entries are present); pressing overlay root pads flashes root
   codes `1`–`12`; S1 in Chords Select flashes formula index `1`–`8`
   (scale-bound) or `1`–`15` (Chromatic); S2 flashes `1`, `2`, `0` and `0`
-  again after wrapping. Confirm each transient lasts ~0.8 s, latest value
+  again after wrapping. Confirm each transient lasts ~2.0 s, latest value
   wins and restarts the timer, the last value remains after expiry, the
   display does not count running steps, and failed/blocked controls show
   status-bar/log messages instead of numeric error codes. Confirm selecting
@@ -1252,6 +1254,14 @@ authoritative details are in [current-features.md](current-features.md).
       slot, Device Controls shows bank number; failed parameter write latches
       `91` (and bridge loss after an action latches `90`), then clears on next
       display action.
+- [ ] Hold S1 + turn encoder in Mixer for longer than 2 s without releasing:
+      display holds the pan value while S1 remains held; on S1 release it
+      settles promptly to the selected send slot. Verify the same hold rule on
+      other held gestures (BROWSE/SIZE/CAPTURE + encoder, S+encoder loop length,
+      held step/pad edit).
+- [ ] CAPTURE in Select mode starts recording even if recording quantization
+      cannot be applied; failed begins log the exact `F1Main: records: ...`
+      stage, and normal begin/stop restores previous quantization and arm state.
 - [ ] Verify session-created empty clip under a longer working loop stays
       4 beats / 16 steps; auto-follow does not change step page while a step
       pad is held; selecting another track moves both the highlight and Basic

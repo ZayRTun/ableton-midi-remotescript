@@ -6,7 +6,7 @@ from .control_map import PAGE_BASIC
 from .feedback import NullSurfaceOutput
 from .safety import finite_float, safe_call
 
-DISPLAY_TRANSIENT_SECONDS = 0.8
+DISPLAY_TRANSIENT_SECONDS = 2.0
 
 
 class DisplayState:
@@ -20,6 +20,7 @@ class DisplayState:
         self._last_transient_value = None
         self._has_shown_value = False
         self._error_code = None
+        self._hold = False
 
     @property
     def value(self):
@@ -37,6 +38,13 @@ class DisplayState:
         self._last_transient_value = value
         self._display_value = value
         self._surface.show_display(value, page=self._page)
+
+    def set_hold(self, active: bool) -> None:
+        active = bool(active)
+        if self._hold and not active and self._transient_display_value is not None:
+            # Release ends held feedback promptly on the next refresh.
+            self._transient_expires_at = self._now()
+        self._hold = active
 
     def set_error(self, code) -> None:
         self._error_code = code
@@ -69,6 +77,8 @@ class DisplayState:
 
     def _expire_transient(self) -> None:
         if self._transient_display_value is None:
+            return
+        if self._hold:
             return
         if self._now() >= self._transient_expires_at:
             self._transient_display_value = None

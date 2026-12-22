@@ -63,19 +63,30 @@ RECORD_QUANTIZATION_ORDER = (
 # verification in Live 12.1.11. Resolution tries aliases/normalized names/values,
 # then falls back to the documented order above.
 LIVE_RECORDING_QUANTIZATION_ALIASES = {
-    RecordQuantization.OFF: ("q_no_quantization", "no_quantization"),
-    RecordQuantization.QUARTER: ("q_quarter",),
-    RecordQuantization.EIGHTH: ("q_eighth",),
-    RecordQuantization.EIGHTH_TRIPLET: ("q_eighth_triplet",),
-    RecordQuantization.EIGHTH_PLUS_EIGHTH_TRIPLET: (
-        "q_eighth_plus_eighth_triplet",
+    RecordQuantization.OFF: (
+        "q_no_quantization", "no_quantization", "none", "off",
     ),
-    RecordQuantization.SIXTEENTH: ("q_sixteenth",),
-    RecordQuantization.SIXTEENTH_TRIPLET: ("q_sixteenth_triplet",),
+    RecordQuantization.QUARTER: ("q_quarter", "quarter", "1/4"),
+    RecordQuantization.EIGHTH: ("q_eighth", "eighth", "1/8"),
+    RecordQuantization.EIGHTH_TRIPLET: (
+        "q_eighth_triplet", "eighth_triplet", "1/8t",
+    ),
+    RecordQuantization.EIGHTH_PLUS_EIGHTH_TRIPLET: (
+        "q_eighth_plus_eighth_triplet", "eighth_plus_eighth_triplet",
+        "1/8+1/8t",
+    ),
+    RecordQuantization.SIXTEENTH: ("q_sixteenth", "sixteenth", "1/16"),
+    RecordQuantization.SIXTEENTH_TRIPLET: (
+        "q_sixteenth_triplet", "sixteenth_triplet", "1/16t",
+    ),
     RecordQuantization.SIXTEENTH_PLUS_SIXTEENTH_TRIPLET: (
         "q_sixteenth_plus_sixteenth_triplet",
+        "sixteenth_plus_sixteenth_triplet",
+        "1/16+1/16t",
     ),
-    RecordQuantization.THIRTY_SECOND: ("q_thirty_second",),
+    RecordQuantization.THIRTY_SECOND: (
+        "q_thirty_second", "thirty_second", "1/32",
+    ),
 }
 
 

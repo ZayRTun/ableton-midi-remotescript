@@ -369,8 +369,12 @@ Held-step encoder and presets:
 
 - Two-digit numeric display; values 0-99 literal; values 100-127 shown as
   00-27 with the dot.
-- Transient display ~0.8 s; latest value wins. After expiry the display
-  settles to the active context instead of keeping stale values forever.
+- Transient display ~2.0 s (`DISPLAY_TRANSIENT_SECONDS`); latest value wins.
+  While a button or pad is held, transient feedback does not expire; releasing
+  the held control settles promptly to the active context. This applies to all
+  hold gestures (S+encoder pan/loop length, BROWSE/SCALE/CAPTURE/SIZE+encoder,
+  held step/pad editing, etc.). After expiry the display settles to the active
+  context instead of keeping stale values forever.
 - Contextual idle display after a transient has appeared: Basic Select shows
   the active selection code; Steps shows the current step page 1-4; overlay
   shows the active root code 1-12; Shift Mixer shows the selected send slot
@@ -666,7 +670,10 @@ Vertical lane columns, bottom -> top pads:
 - **Recording arm restore**: CAPTURE remembers the track's previous arm state
   and restores it on stop/failure when the track was previously unarmed;
   pre-armed tracks stay armed. Recording context compares Live objects by
-  pointer identity.
+  pointer identity. If Live's recording-quantization read/write is unavailable,
+  CAPTURE logs a diagnostic and continues with the current quantization instead
+  of failing record start; specific record failures log their stage
+  (`records: failed to arm...`, `failed to enable...`, `clip slot fire failed`).
 - **Playback loop origin**: playhead calculation subtracts `Clip.loop_start`
   when looping and `Clip.start_marker` when non-looping, so shifted loop
   regions align to step 1.
@@ -678,7 +685,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (595 tests).
+  (598 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

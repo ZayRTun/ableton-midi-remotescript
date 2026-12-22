@@ -1,6 +1,7 @@
 import unittest
 
 from F1Main.control_map import PAGE_BASIC, PAGE_SHIFT, flip_pad_rows
+from F1Main.display import DISPLAY_TRANSIENT_SECONDS
 from F1Main.device_controls import (
     NO_CONTEXT_DEVICE_MESSAGE,
     VALUE_SCALING_LATCH_TOLERANCE,
@@ -1470,7 +1471,7 @@ class ShiftMixerTests(unittest.TestCase):
         controller.handle(shift_button_release("S1"))
         self.assertEqual(controller.shift_display_value, 64)
 
-        clock.advance(0.8)
+        clock.advance(DISPLAY_TRANSIENT_SECONDS)
         controller.tick()
         self.assertEqual(controller.shift_display_value, 1)  # Send A context
 
@@ -1478,6 +1479,25 @@ class ShiftMixerTests(unittest.TestCase):
         backend.set_track_volume_normalized = lambda *args: False
         controller.handle(shift_fader(0, 80))
         self.assertEqual(controller.shift_display_value, 99)
+
+    def test_shift_display_holds_while_s_encoder_pan_is_held(self):
+        song, tracks, _returns = make_shift_song(4, 4, 2)
+        clock = FakeClock()
+        controller, surface, logs, backend = build_controller(
+            song, clock=clock
+        )
+        activate_shift(controller)
+        controller.handle(shift_button("S1"))
+        controller.handle(shift_encoder(1))
+        self.assertEqual(controller.shift_display_value, 64)
+
+        clock.advance(DISPLAY_TRANSIENT_SECONDS + 1.0)
+        controller.tick()
+        self.assertEqual(controller.shift_display_value, 64)
+
+        controller.handle(shift_button_release("S1"))
+        controller.tick()
+        self.assertEqual(controller.shift_display_value, 1)
 
     def test_mixer_write_failures_report_status(self):
         song, tracks, _returns = make_shift_song(4, 4, 2)

@@ -376,7 +376,7 @@ class DisplayPriorityTests(unittest.TestCase):
         controller.tick()
         self.assertIsNone(controller.display_value)
 
-        controller.handle(EncoderDelta(delta=1))  # transient 3, expires at t=0.8
+        controller.handle(EncoderDelta(delta=1))  # transient 3
         self.assertEqual(controller.display_value, 3)
 
         clock.advance(0.5)
@@ -385,9 +385,9 @@ class DisplayPriorityTests(unittest.TestCase):
         self.assertEqual(controller.display_value, 3)
         self.assertEqual(controller.playhead_step, 6)
 
-        controller.handle(EncoderDelta(delta=13))  # latest transient 16, expires t=1.3
+        controller.handle(EncoderDelta(delta=13))  # latest transient 16
         self.assertEqual(controller.display_value, 16)
-        clock.advance(0.79)
+        clock.advance(DISPLAY_TRANSIENT_SECONDS - 0.01)
         controller.tick()
         self.assertEqual(controller.display_value, 16)
 
