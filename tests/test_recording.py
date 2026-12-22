@@ -453,10 +453,23 @@ class RecordToggleTests(unittest.TestCase):
         self.assertTrue(slot.has_clip)
         self.assertIs(slot.clip, clip)
         self.assertEqual(slot.clip.length, BAR_BEATS)
-        self.assertTrue(track.arm)
+        self.assertFalse(track.arm)
         self.assertTrue(slot.is_playing)
         # No stop or second fire call on record off.
         self.assertEqual(slot.fire_calls, [((), {"record_length": BAR_BEATS})])
+
+    def test_capture_stop_keeps_track_armed_if_it_was_already_armed(self):
+        song, track = _drum_song()
+        track.arm = True
+        controller, surface, logs, backend, bridge = build_recording_controller(song)
+
+        controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
+        controller.handle(ButtonPress(name="CAPTURE"))
+        controller.handle(ButtonRelease(name="CAPTURE"))
+
+        self.assertFalse(controller.recording)
+        self.assertTrue(track.arm)
 
     def test_capture_overdubs_existing_midi_clip_without_creating_new_clip(self):
         song, track = _drum_song()
@@ -666,6 +679,7 @@ class RecordToggleTests(unittest.TestCase):
             song.midi_recording_quantization, RecordingQuantization.QUARTER
         )
         self.assertEqual(controller.button_led("CAPTURE"), LedState.OFF)
+        self.assertFalse(track.arm)
         self.assertIn(RECORD_FAILED_MESSAGE, logs)
         self.assertIn(RECORD_FAILED_MESSAGE, surface.status_messages)
 
@@ -696,6 +710,7 @@ class RecordToggleTests(unittest.TestCase):
             song.midi_recording_quantization, RecordingQuantization.EIGHTH
         )
         self.assertEqual(controller.button_led("CAPTURE"), LedState.OFF)
+        self.assertFalse(track.arm)
         self.assertIn(RECORD_FAILED_MESSAGE, logs)
         self.assertIn(RECORD_FAILED_MESSAGE, surface.status_messages)
         self.assertEqual(track.clip_slots[0].fire_calls, [])

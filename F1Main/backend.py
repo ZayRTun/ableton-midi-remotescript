@@ -276,6 +276,10 @@ class LiveBackend(Protocol):
 
     def set_selected_track_armed(self, armed: bool) -> bool: ...
 
+    def track_armed(self, track) -> bool: ...
+
+    def set_track_armed_for(self, track, armed: bool) -> bool: ...
+
     # Shift page session, mixer, view, and device navigation API.
     def session_window_state(
         self, track_offset: int, scene_offset: int, width: int, height: int
@@ -1241,24 +1245,24 @@ class LomLiveBackend:
     def selected_clip_slot(self):
         return self._selected_clip_slot()
 
-    def selected_track_armed(self) -> bool:
-        track = self._selected_track()
+    def track_armed(self, track) -> bool:
+        return _bool_attribute(track, "arm", False)
+
+    def set_track_armed_for(self, track, armed: bool) -> bool:
         if track is None:
             return False
+        value = bool(armed)
         try:
-            return bool(getattr(track, "arm", False))
+            track.arm = value
         except Exception:
             return False
+        return self.track_armed(track) == value
+
+    def selected_track_armed(self) -> bool:
+        return self.track_armed(self._selected_track())
 
     def set_selected_track_armed(self, armed: bool) -> bool:
-        track = self._selected_track()
-        if track is None:
-            return False
-        try:
-            track.arm = bool(armed)
-        except Exception:
-            return False
-        return True
+        return self.set_track_armed_for(self._selected_track(), armed)
 
     def song_session_record(self) -> bool:
         try:
