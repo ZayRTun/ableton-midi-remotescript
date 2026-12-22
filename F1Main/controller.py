@@ -1838,13 +1838,13 @@ class SequencerController:
                     (self._playhead_step - 1) // STEPS_PER_PAGE,
                 )
             for page, name in enumerate(STEPS_S_BUTTONS):
-                if page == self._step_page:
-                    state = LedState.BRIGHT
-                elif page == playing_page:
-                    state = LedState.DIM
-                else:
-                    state = LedState.OFF
-                self._button_leds[name] = state
+                # S LEDs show only the page the playhead is running on.
+                # The selected page is shown on the display and pad grid.
+                self._button_leds[name] = (
+                    LedState.BRIGHT
+                    if page == playing_page
+                    else LedState.OFF
+                )
         else:
             self._button_leds["S1"] = self._s1_led_state()
             self._button_leds["S2"] = LedState.OFF
@@ -2439,6 +2439,7 @@ class SequencerController:
         self._step_page = page
         self._render_pads()
         self._render_button_leds()
+        self._show_display(page + 1)
         start = page * STEPS_PER_PAGE + 1
         end = start + STEPS_PER_PAGE - 1
         message = "F1: Page %d/%d — steps %d-%d" % (

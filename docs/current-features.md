@@ -175,8 +175,12 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 - 4 pages x 16 steps = 64 steps. Page 1 is steps 1-16, page 2 is 17-32, etc.
 - In Steps mode, pad order is top-left -> bottom-right: step 1 is CC 32,
   step 16 is CC 23 (`flip_pad_rows` maps from Select order).
-- `S1`-`S4` tap (on release) selects page 1-4.
-  - Selected page LED is bright; a different playing page LED is dim.
+- `S1`-`S4` tap (on release) selects page 1-4 and shows the selected page
+  number `1`-`4` on the display.
+  - S1-S4 LEDs show **only the page the playhead is currently running on**:
+    that button is bright, all others are off. With no playhead running all
+    S LEDs are off. The selected page is conveyed by the display and pad grid,
+    not by a permanently lit selected-page LED.
   - The selected page persists across `BROWSE` and track/clip changes.
   - A manual page tap turns auto-follow OFF.
 - Hold `S1` + encoder turn changes loop length in pages: 16/32/48/64 steps.
@@ -199,7 +203,7 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   clip selection in Live always wins; empty/failed launches never change the
   highlighted slot. While the session page remains active in Steps mode, each
   playhead step change continues pre-rendering the hidden Basic step pads and
-  page LEDs on disjoint Basic CCs, so the playhead is already moving on the
+  run-page LEDs on disjoint Basic CCs, so the playhead is already moving on the
   physical step page without needing a step-page event first.
 
 ### Step cells and editing

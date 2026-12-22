@@ -839,7 +839,9 @@ class NoOpErrorFeedbackTests(unittest.TestCase):
         controller.handle(ButtonPress(name="S2"))
         controller.handle(ButtonRelease(name="S2"))
         self.assertEqual(controller.step_page, 2)
-        self.assertEqual(surface.displays, displays_before)
+        # Steps page taps now show the selected page number on the display.
+        self.assertEqual(surface.displays, displays_before + [1, 2])
+        self.assertEqual(controller.display_value, 2)
         self.assertEqual(controller.picker_mode, MelodicPickerMode.NOTES)
 
     def test_capture_in_steps_logs_and_shows_status(self):

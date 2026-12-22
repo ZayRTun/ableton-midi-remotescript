@@ -662,10 +662,12 @@ class ChordModifierNoOpTests(unittest.TestCase):
 
         self.assertEqual(controller.step_page, 2)
         self.assertEqual(controller.active_selection.notes, (60, 64, 67))
+        # S LEDs show only the running playhead page; selected page is on
+        # the display.
         self.assertEqual(controller.button_led("S1"), LedState.OFF)
-        self.assertEqual(controller.button_led("S2"), LedState.BRIGHT)
-        self.assertIsNone(controller.display_value)
-        self.assertEqual(surface.displays, [])
+        self.assertEqual(controller.button_led("S2"), LedState.OFF)
+        self.assertEqual(controller.display_value, 2)
+        self.assertEqual(surface.displays, [2])
         self.assertEqual(bridge.events, [])
 
         # Returning to Select keeps the selected Steps page; S2 now works.

@@ -173,7 +173,7 @@ class SequenceLengthTests(unittest.TestCase):
         self.assertEqual(controller.sequence_steps, 32)
         self.assertEqual(clip.length, 8.0)
         self.assertEqual(controller.display_value, 32)
-        self.assertEqual(controller.button_led("S1"), LedState.BRIGHT)
+        self.assertEqual(controller.button_led("S1"), LedState.OFF)
         self.assertIn("Loop length 32 steps", logs[-1] if False else surface.status_messages[-1])
 
         controller.handle(EncoderDelta(delta=1))
@@ -259,7 +259,8 @@ class SequenceLengthTests(unittest.TestCase):
         clip.end_marker = 8.0
         controller.tick()
         self.assertEqual(controller.sequence_steps, 32)
-        self.assertEqual(controller.button_led("S1"), LedState.BRIGHT)
+        # No playhead running: all S page LEDs are off.
+        self.assertEqual(controller.button_led("S1"), LedState.OFF)
 
 
 class StepsPageNavigationTests(unittest.TestCase):
@@ -278,22 +279,25 @@ class StepsPageNavigationTests(unittest.TestCase):
         self.song = song
         self.controller.handle(ButtonPress(name="BROWSE"))
 
-    def test_tap_pages_on_release_and_selected_led(self):
+    def test_tap_pages_on_release_and_run_page_leds(self):
         c = self.controller
         self.assertEqual(c.step_page, 1)
-        self.assertEqual(c.button_led("S1"), LedState.BRIGHT)
+        # Selected page is not shown on S LEDs; no playhead means all off.
+        self.assertEqual(c.button_led("S1"), LedState.OFF)
         self.assertEqual(c.button_led("S2"), LedState.OFF)
 
         c.handle(ButtonPress(name="S3"))
         self.assertEqual(c.step_page, 1)  # not on press
         c.handle(ButtonRelease(name="S3"))
         self.assertEqual(c.step_page, 3)
-        self.assertEqual(c.button_led("S3"), LedState.BRIGHT)
+        self.assertEqual(c.button_led("S3"), LedState.OFF)
+        self.assertEqual(c.display_value, 3)
         self.assertIn("Page 3/4", self.surface.status_messages[-1])
 
         _tap(c, "S1")
         self.assertEqual(c.step_page, 1)
-        self.assertEqual(c.button_led("S1"), LedState.BRIGHT)
+        self.assertEqual(c.button_led("S1"), LedState.OFF)
+        self.assertEqual(c.display_value, 1)
 
     def test_all_four_s_buttons_toggle_auto_follow_without_page_jump(self):
         c = self.controller
@@ -320,10 +324,11 @@ class StepsPageNavigationTests(unittest.TestCase):
         self.clip.playing_position = 4.25  # beat 4.25 = step 18
         c.tick()
         self.assertEqual(c.playhead_step, 18)
-        # Auto-follow off: grid remains on page 1; playing page S2 dim.
+        # Auto-follow off: grid remains on page 1; only the running page
+        # S2 is lit (selected page 1 is not shown on S LEDs).
         self.assertEqual(c.step_page, 1)
-        self.assertEqual(c.button_led("S1"), LedState.BRIGHT)
-        self.assertEqual(c.button_led("S2"), LedState.DIM)
+        self.assertEqual(c.button_led("S1"), LedState.OFF)
+        self.assertEqual(c.button_led("S2"), LedState.BRIGHT)
         self.assertEqual(c.pad_colour(0), PadColour.OFF)
 
         # Turn auto-follow on: jumps to page 2 and highlights local step 2.
@@ -343,12 +348,15 @@ class StepsPageNavigationTests(unittest.TestCase):
         self.assertEqual(c.step_page, 3)
         self.assertEqual(c.button_led("S3"), LedState.BRIGHT)
 
-        # Stopped playback clears playhead and playing-page LED.
+        # Stopped playback clears playhead and all page-run LEDs.
         self.song.is_playing = False
         self.track.clip_slots[0].is_playing = False
         c.tick()
         self.assertIsNone(c.playhead_step)
-        self.assertEqual(c.button_led("S3"), LedState.BRIGHT)
+        self.assertEqual(c.button_led("S3"), LedState.OFF)
+        self.assertEqual(c.button_led("S1"), LedState.OFF)
+        self.assertEqual(c.button_led("S2"), LedState.OFF)
+        self.assertEqual(c.button_led("S4"), LedState.OFF)
 
 
 class AutoFollowOverrideTests(unittest.TestCase):

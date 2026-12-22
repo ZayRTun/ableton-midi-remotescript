@@ -1003,10 +1003,12 @@ authoritative details are in [current-features.md](current-features.md).
 
 ### Steps pages, loop length, and auto-follow
 
-- [ ] BROWSE enters Steps mode; selected page S LED bright, playing page (if
-      different) dim; a manual page tap turns auto-follow OFF.
-- [ ] Tap S1-S4 selects pages 1-4; page selection persists across BROWSE,
-      track changes, and clip selection.
+- [ ] BROWSE enters Steps mode; with no clip playing all S1-S4 LEDs are off.
+      When the selected clip plays, only the S button for the playhead's page
+      is bright; the selected page is not separately lit by an S LED.
+- [ ] Tap S1-S4 selects pages 1-4; display shows the selected page number
+      1-4 and page selection persists across BROWSE, track changes, and clip
+      selection. A manual page tap turns auto-follow OFF.
 - [ ] Hold S1 + encoder changes loop length 16/32/48/64, clamps, does not wrap,
       stays on selected page; display shows length; status shows
       `S1 + Encoder Push copies ...` hint when pages are extendable.

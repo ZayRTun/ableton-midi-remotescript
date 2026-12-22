@@ -407,7 +407,10 @@ Display behaviour:
    action that flashes a value shows it; latest message wins and restarts the
    timer.
 2. **Idle**: the display does **not** count running steps while playback runs
-   (the pads show the moving playhead instead). After a transient has appeared
+   (the pads show the moving playhead instead). Steps page selection flashes
+   and idles on the selected page `1`-`4`; S1-S4 LEDs solely show the page
+   where the playhead is running (bright on that page, all off when stopped).
+   After a transient has appeared
    and expires, the display settles on context: Basic Select = active
    selection code; Steps = current page 1-4; overlay = active root 1-12;
    Shift Mixer = selected send slot 1-N; Shift Device Controls = current bank
