@@ -94,10 +94,10 @@
   pad is empty); other populated rack pads in the 36–51 window are dim blue,
   empty rack pads are off; no notes are required in the clip yet.
 - [ ] **M2 — Melodic mode**: Select Track B (non-Drum-Rack instrument) and a
-  clip slot. Expected: Melodic Notes picker appears; pads 1–16 are 16
-  consecutive scale degrees of Live's global scale starting at the root in
-  octave 3 (C3 = MIDI 60 convention); the default active pad 1 (degree 1
-  root) is bright green; other pads show scale-role colours dim when absent
+  clip slot. Expected: Melodic Notes picker appears; for Major/root C pads
+  1–16 are F2–G4 (default window starts a fifth below the octave-3 root);
+  default active root C3 is pad 5 and bright green; other pads show
+  scale-role colours dim when absent
   (root warm yellow, third cyan, fifth fuchsia, seventh violet), non-role
   in-scale pads dim blue, out-of-range pads off.
 - [ ] **M3 — Audio track**: Select Track C. Expected: pads off; controls are
@@ -169,9 +169,8 @@
 ## 3. Select mode — Melodic Notes (Track B)
 
 - [ ] **N1 — Scale picker layout**: Select Track B (Notes picker; TYPE LED
-  off). Expected: pads 1–16 are 16 consecutive scale degrees of Live's global
-  scale from the root at octave 3, ascending in pad order and wrapping into
-  higher octaves; pad 1 is active bright green; other pads show dim role
+  off). Expected: for Major/root C, pads 1–16 are F2–G4; pad 5 (C3 root) is
+  active bright green; other pads show dim role
   colours when absent (root warm yellow, third cyan, fifth fuchsia, seventh
   violet), non-role in-scale pads dim blue; out-of-range pads off.
 - [ ] **N2 — Select note audition**: Press and hold a valid pad. Expected:
@@ -187,10 +186,11 @@
   non-role pads whose pitch is in the clip show dim green; active pad shows
   bright green regardless of role/presence.
 - [ ] **N4 — Full-range note scroll**: Turn the encoder in Melodic Select.
-  Expected: active selection moves by whole scale degrees; display flashes
-  the new scale degree; moving past pad 16 or pad 1 scrolls the 16-degree
-  pad window by degrees so the active note stays on a pad; continuing to the
-  ends clamps at the highest/lowest in-scale notes within MIDI 0–127.
+  Expected: active selection moves by whole scale degrees without any
+  16-pad/page limit; display flashes the new degree; moving past pad 16 or
+  pad 1 scrolls the pad window along with the encoder so the active note
+  stays visible on a pad; continuing clamps at highest/lowest in-scale notes
+  within MIDI 0–127. Same in Chords mode.
 - [ ] **N5 — Scale/root change**: Change Live's global root note and/or
   scale (while observing the picker). Expected: picker updates to the new
   scale, window resets to the octave-3 root, default selection returns to
@@ -207,9 +207,9 @@
 
 - [ ] **C1 — TYPE tap toggles Notes ↔ Chords**: In Melodic Select, tap TYPE
   (press and release before 0.5 s). Expected: TYPE LED lights; **all 16
-  pads** present diatonic chords in scale-degree order across octaves
-  (pads 1–7 = degrees I–vii in the first octave, pads 8–14 = degrees 1–7 in
-  the next octave, etc.; invalid out-of-range chords off); default
+  pads** present diatonic chords in scale-degree order across octaves using
+  the same default window (root C Major: pad 5 C3 degree-1 triad bright
+  green; pads 1–16 cover F2–G4; invalid out-of-range chords off); default
   degree-1 triad bright green; other pads show scale-role colours by chord
   root (dim when the complete current voicing is absent; non-role pads dim
   blue); display unchanged until a pad press. Tap TYPE again: TYPE LED off and Notes picker returns. Holding
@@ -227,10 +227,10 @@
   dim when absent; active chord bright green. A partial chord does not
   brighten role colours and does not turn non-role pads dim green.
 - [ ] **C4 — Encoder scroll in Chords**: Turn encoder in Select Chords.
-  Expected: active chord root moves by whole scale degrees across octaves;
-  the 16-pad chord window scrolls to keep it visible; display flashes the
-  new root degree; chord presentation, audition, and presence hints use the
-  new chord voicing.
+  Expected: active chord root moves by whole scale degrees across octaves
+  without a 16-pad/page limit; the pad window scrolls along with the encoder
+  to keep the active chord root visible; display flashes the new root degree;
+  chord presentation, audition, and presence hints use the new chord voicing.
 - [ ] **C5 — S1 scale-bound formula cycle**: In Chords Select on a
   non-Chromatic scale, press S1 repeatedly through all eight formulas.
   Expected: display flashes the 1-based index `1`–`8`; active chord voicing

@@ -88,6 +88,7 @@ from .step_editing import (
 
 PAD_VELOCITY = 100
 DEFAULT_DRUM_NOTE = 36  # C1 (Ableton C3 = 60 convention)
+DEFAULT_MELODIC_LOWER_SEMITONES = 7  # start at/below a fifth below octave-3 root
 STEP_MATCH_TOLERANCE = 1e-3
 STEP_AUDITION_DURATION = 0.25
 MISSING_BRIDGE_MESSAGE = (
@@ -850,8 +851,8 @@ class SequencerController:
             if self._track_mode is TrackMode.DRUM:
                 self._drum_window_start = DEFAULT_DRUM_NOTE
             elif self._track_mode is TrackMode.MELODIC:
-                self._melodic_window_start = self._clamp_melodic_window(
-                    self._base_melodic_degree()
+                self._melodic_window_start = (
+                    self._default_melodic_window_start()
                 )
             self._active_selection = self._default_selection(self._track_mode)
         else:
@@ -1511,6 +1512,20 @@ class SequencerController:
             return 0
         return (BASE_OCTAVE + 2) * self._scale.degree_count
 
+    def _default_melodic_window_start(self) -> int:
+        if self._scale is None:
+            return 0
+        base_degree = self._base_melodic_degree()
+        root_midi = self._scale.degree_midi(base_degree)
+        target_midi = root_midi - DEFAULT_MELODIC_LOWER_SEMITONES
+        count = max(1, int(self._scale.degree_count))
+        start_degree = base_degree
+        for degree in range(base_degree - count, base_degree + 1):
+            if self._scale.degree_midi(degree) >= target_midi:
+                start_degree = degree
+                break
+        return self._clamp_melodic_window(start_degree)
+
     def _clamp_melodic_window(self, start: int) -> int:
         if self._scale is None:
             return 0
@@ -1625,6 +1640,12 @@ class SequencerController:
         if track_mode is TrackMode.DRUM:
             return self._drum_selection_for_note(DEFAULT_DRUM_NOTE)
         if track_mode is TrackMode.MELODIC:
+            root_degree = self._base_melodic_degree()
+            local_index = root_degree - self._melodic_window_start
+            if 0 <= local_index < PAD_COUNT:
+                selection = self._selection_at(local_index)
+                if selection is not None:
+                    return selection
             return self._selection_at(0)
         return None
 

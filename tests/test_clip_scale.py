@@ -181,8 +181,8 @@ class PendingClipScaleTests(unittest.TestCase):
         self.assertEqual(controller.scale_name, "Minor")
         _tap_type(controller)
 
-        controller.handle(PadPress(index=2))
-        controller.handle(PadRelease(index=2))
+        controller.handle(PadPress(index=6))
+        controller.handle(PadRelease(index=6))
         self.assertEqual(controller.active_selection.notes, (63,))
         controller.handle(ButtonPress(name="BROWSE"))
         self.assertEqual(controller.pad_mode, PadMode.STEPS)
@@ -247,8 +247,8 @@ class PendingClipScaleTests(unittest.TestCase):
         self.assertEqual(controller.scale_name, "Chromatic")
         self.assertEqual(controller.display_value, 5)
         _tap_type(controller)
-        controller.handle(PadPress(index=2))
-        controller.handle(PadRelease(index=2))
+        controller.handle(PadPress(index=9))
+        controller.handle(PadRelease(index=9))
 
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(PadPress(index=2))
@@ -392,7 +392,7 @@ class StatusBarInfoTests(unittest.TestCase):
         self.assertIn("Chords picker", surface.status_messages[-1])
         controller.handle(PadPress(index=0))
         controller.handle(PadRelease(index=0))
-        self.assertIn("Chord C#3", surface.status_messages[-1])
+        self.assertIn("Chord F#2 (degree 4)", surface.status_messages[-1])
         self.assertIn("C# Major", surface.status_messages[-1])
 
     def test_new_clip_inheritance_message_and_error_precedence(self):

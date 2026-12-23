@@ -212,7 +212,8 @@ Mode re-evaluates when the selected track changes, when the selected track's
 device list changes (detected on the 50 ms fallback playback poll and on refresh), and
 on scale/root changes. Default active selection: C1 (MIDI note 36) in Drum
 mode even if that rack pad is empty, scale root / degree 1 at octave 3 in
-Melodic Notes, or degree-1 triad in Melodic Chords.
+Melodic Notes (C3 on pad 5 of the F2-G4 default window for root C), or
+degree-1 triad in Melodic Chords (same window/pad).
 
 The target clip is the **selected clip slot** on the selected track. An empty
 MIDI slot gets a 1-bar (4-beat) clip on the first Step toggle ON. Existing
@@ -580,10 +581,12 @@ When the selected track is a non-Drum-Rack MIDI instrument:
   `Song.root_note` / `Song.scale_name`.
 - The 16 pads show a **16-degree window** of consecutive scale notes: pad 1
   (bottom-left) is the window's starting scale degree, ascending
-  left-to-right and bottom-to-top across octaves. The initial window starts
-  at the scale root in octave 3 (C3 = MIDI 60 convention). The window scrolls
-  across the full scale range that fits MIDI 0–127 as the active note moves
-  outside it.
+  left-to-right and bottom-to-top across octaves. The default window starts
+  at the first in-scale note at or above a perfect fifth below the octave-3
+  root: root C gives **F2–G4** for Major/Minor/modes (C3 root is pad 5).
+  Short/pentatonic scales pick their nearest in-scale note at/above that
+  target. The window scrolls across the full scale range that fits MIDI
+  0–127 as the encoder moves beyond pad 1 or pad 16 (no 16-pad limit).
 - Pressing a pad selects its note, shows its scale degree (`1`–`N`, usually
   `1`–`7`) on the display, and auditions the note through the bridge as a
   held Note On (velocity 100) on press / Note Off on release. A missing
@@ -608,8 +611,8 @@ When the selected track is a non-Drum-Rack MIDI instrument:
   uses the same full-range scroll.
 - Changing the selected clip's root note/scale updates the picker when
   observed by refresh hooks or the 50 ms tick poll. A scale/root change
-  resets the window to the octave-3 root and the default selection (scale
-  root or Chords degree 1). Selecting a different clip adopts that clip's
+  resets the window to the default lower window (fifth below octave-3 root)
+  and the default selection (octave-3 scale root or Chords degree 1). Selecting a different clip adopts that clip's
   scale; creating a new empty MIDI clip writes the F1 working/pending scale
   into it first. In V2 you can change both the root note and scale from the
   F1 Scale/Key overlay (section 8.12); a root or scale change never
@@ -671,7 +674,9 @@ action.
   (N < 7) simply repeat their degree cycle across the 16 pads. Pads whose
   root-position voicing cannot fit within MIDI 0–127 are unavailable/off.
 - Default active selection in Chords sub-mode is the degree-1 chord at the
-  octave-3 root using the retained current formula and inversion. Pressing a
+  octave-3 root using the retained current formula and inversion; it sits at
+  the same window position as Notes (for root C Major/Minor, C3 is pad 5 of
+  the F2-G4 window). Pressing a
   chord pad selects the whole chord, shows its root scale degree `1`–`N` on
   the display, and auditions all chord tones together through the bridge:
   Note On (velocity 100) for each tone on press, Note Off for each tone on
@@ -1110,9 +1115,9 @@ count steps during playback; it only shows transient values.
   Steps or pressing a step and leaves the pads off with no edits; an
   audio/empty track reports `NO_TRACK_MODE_MESSAGE` on refresh.
 - **Scale/root changes** detected through listeners, refresh, or the
-  playback poll refresh the Melodic picker, reset the window to the
-  octave-3 root, and return to the default selection (scale root or Chords
-  degree 1). Existing clip notes are never transposed or rewritten. Chord
+  playback poll refresh the Melodic picker, reset the window to the default
+  lower window, and return to the default selection (octave-3 scale root or
+  Chords degree 1). Existing clip notes are never transposed or rewritten. Chord
   formula family indices and shared inversion are retained. If the Scale/Key overlay is open when
   an external root or scale change arrives, it stays open and synchronizes
   its current bank and scale to the new Live state.
@@ -1141,8 +1146,8 @@ display code tables are documented in
 - **Root writes**: with a MIDI clip selected, selecting a different root
   writes `Clip.root_note` through the safe backend operation; with an empty
   or non-MIDI slot it updates the F1 pending/working root without writing
-  Live. Success resets the picker window to the octave-3 root and the default
-  selection (scale root in Notes, degree-1 chord in Chords), and re-renders
+  Live. Success resets the picker window to the default lower window and the
+  default selection (octave-3 scale root in Notes, degree-1 chord in Chords), and re-renders
   pads, LEDs, and presence hints; chord formula family indices and shared
   inversion are retained and existing clip notes and other clips are
   untouched. Selecting the already-active root shows its code without
@@ -1183,8 +1188,9 @@ display code tables are documented in
   picker. A different scale writes the selected clip's `Clip.scale_name`
   through the safe backend operation, or updates the F1 pending/working
   scale when no MIDI clip is selected, then refreshes; success resets the
-  picker window to the octave-3 root and default selection (very short
-  scales keep the octave-3 root at pad 0 with out-of-range pads off),
+  picker window to the default lower window and default selection (very short
+  scales place the octave-3 root at the nearest valid window pad with
+  out-of-range pads off),
   re-renders pads, LEDs, and presence hints, retains chord formula family
   indices and shared inversion, and never changes existing clip notes or
   other clips. A failed non-Chromatic clip write reports

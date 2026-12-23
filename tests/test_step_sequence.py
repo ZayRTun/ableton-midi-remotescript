@@ -699,7 +699,7 @@ class StepEventRedesignTests(unittest.TestCase):
         _tap(c, "BROWSE")
         self.assertEqual(c.pad_mode, PadMode.SELECT)
         self.assertEqual(c.active_selection.notes, (62,))
-        self.assertEqual(c.pad_colour(1), PadColour.BRIGHT_GREEN)
+        self.assertEqual(c.pad_colour(5), PadColour.BRIGHT_GREEN)
 
     def test_occupied_step_removes_whole_event_regardless_of_active_note(self):
         c, surface, clip, track, song = self._setup_with_three_notes()

@@ -144,6 +144,11 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 
 - Pads pick and audition the active selection: Drum voice, melodic note, or
   diatonic chord.
+- Melodic Notes/Chords 16-pad window: starts at the first in-scale note at or
+  above a perfect fifth below the octave-3 root. For root C this is **F2-G4**
+  in major/minor/modes; the default active root C3 is on pad 5. The window
+  scrolls across the full MIDI 0-127 scale range as the encoder moves beyond
+  16 pads (no page limit; both Notes and Chords).
 - Melodic scale-role colours (Notes and Chords): tonic chord tones are
   highlighted by role (root warm yellow, third cyan, fifth fuchsia, seventh
   violet); brightness shows presence in the selected clip (bright = present,
@@ -808,7 +813,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (638 tests).
+  (640 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

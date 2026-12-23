@@ -539,11 +539,11 @@ class StateResetTests(unittest.TestCase):
 
         self.assertEqual(controller.track_mode, TrackMode.MELODIC)
         self.assertEqual(controller.active_selection.notes, (60,))
-        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.active_selection.pad_index, 4)
         self.assertIs(backend.selected_device(), device)
-        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
-        self.assertEqual(controller.pad_colour(4), PadColour.DIM_FUCHSIA)
+        self.assertEqual(controller.pad_colour(0), PadColour.DIM_BLUE)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_FUCHSIA)
+        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
 
     def test_track_change_to_audio_or_empty_track_is_safe_and_reports(self):
         audio_track = FakeTrack(
@@ -619,7 +619,7 @@ class StateResetTests(unittest.TestCase):
         controller.handle(Refresh())
         self.assertEqual(controller.track_mode, TrackMode.MELODIC)
         self.assertEqual(controller.active_selection.notes, (60,))
-        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
     def test_tick_detects_track_type_change_without_refresh(self):
         track = FakeTrack(
             name="Mixed",
@@ -700,7 +700,7 @@ class StateResetTests(unittest.TestCase):
         self.assertEqual(controller.track_mode, TrackMode.MELODIC)
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
         self.assertEqual(controller.active_selection.notes, (62, 66, 69))
-        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.active_selection.pad_index, 4)
 
     def test_selected_clip_slot_change_refreshes_grid_keeps_selection_and_clears_held_step(self):
         pad_device = make_device("PadDevice", 16)

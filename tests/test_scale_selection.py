@@ -186,13 +186,13 @@ class OverlayScaleCyclingTests(unittest.TestCase):
         )
         self.assertEqual(controller.display_value, 2)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
-        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.active_selection.pad_index, 4)
         self.assertEqual(controller.active_selection.notes, (62,))
 
         _tap_type(controller)
         bridge.events.clear()
-        controller.handle(PadPress(index=2))
-        controller.handle(PadRelease(index=2))
+        controller.handle(PadPress(index=6))
+        controller.handle(PadRelease(index=6))
         self.assertEqual(bridge.events[0], ("on", 65, 100, 0))
         _enter_overlay(controller, clock)
 
@@ -382,9 +382,9 @@ class UnknownActiveScaleTests(unittest.TestCase):
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge, clock=clock
         )
-        controller.handle(PadPress(index=1))
+        controller.handle(PadPress(index=5))
         self.assertEqual(controller.active_selection.notes, (61,))
-        controller.handle(PadRelease(index=1))
+        controller.handle(PadRelease(index=5))
         bridge.events.clear()
 
         _enter_overlay(controller, clock)
@@ -456,7 +456,7 @@ class ScaleChangeResetTests(unittest.TestCase):
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
         self.assertEqual(controller.display_value, 2)
-        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.active_selection.pad_index, 4)
         self.assertEqual(
             controller.active_selection.notes, (63, 67, 70, 72)
         )
@@ -467,7 +467,7 @@ class ScaleChangeResetTests(unittest.TestCase):
         _tap_type(controller)
         self.assertEqual(controller.overlay_mode, OverlayMode.NONE)
         self.assertEqual(controller.active_selection.notes, (63, 67, 70, 72))
-        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
 
     def test_successful_scale_change_resets_window_to_octave_three_root(self):
         song, track = melodic_song(
@@ -490,14 +490,14 @@ class ScaleChangeResetTests(unittest.TestCase):
 
         self.assertEqual(controller.scale_name, "Major Pentatonic")
         self.assertEqual(controller.display_value, 4)
-        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.active_selection.pad_index, 2)
         self.assertEqual(controller.active_selection.notes, (60,))
 
         _tap_type(controller)
         bridge.events.clear()
-        controller.handle(PadPress(index=5))
-        controller.handle(PadRelease(index=5))
-        self.assertEqual(controller.active_selection.pad_index, 5)
+        controller.handle(PadPress(index=7))
+        controller.handle(PadRelease(index=7))
+        self.assertEqual(controller.active_selection.pad_index, 7)
         self.assertEqual(controller.active_selection.notes, (72,))
         self.assertEqual(bridge.events[0], ("on", 72, 100, 0))
 
@@ -522,19 +522,18 @@ class ScaleChangeResetTests(unittest.TestCase):
         self.assertEqual(controller.scale_name, "Fifth")
         self.assertEqual(controller.scale_intervals, (0, 7))
         self.assertEqual(controller.display_value, 3)
-        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.active_selection.pad_index, 1)
         self.assertEqual(controller.active_selection.notes, (60,))
 
         _tap_type(controller)
-        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(11), PadColour.DIM_FUCHSIA)
-        for index in range(12, 16):
-            self.assertEqual(controller.pad_colour(index), PadColour.OFF)
+        self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(0), PadColour.DIM_FUCHSIA)
+        self.assertEqual(controller.pad_colour(11), PadColour.DIM_WARM_YELLOW)
 
         selection_before = controller.active_selection
         bridge.events.clear()
-        controller.handle(PadPress(index=12))
-        controller.handle(PadRelease(index=12))
+        controller.handle(PadPress(index=13))
+        controller.handle(PadRelease(index=13))
         self.assertEqual(controller.status_message, NO_ACTIVE_SELECTION_MESSAGE)
         self.assertEqual(controller.active_selection, selection_before)
         self.assertEqual(bridge.events, [])
@@ -542,7 +541,7 @@ class ScaleChangeResetTests(unittest.TestCase):
         _tap_type(controller)
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
         self.assertEqual(controller.active_selection.notes, (60, 72, 84))
-        self.assertEqual(controller.pad_colour(8), PadColour.OFF)
+        self.assertEqual(controller.pad_colour(13), PadColour.OFF)
 
     def test_short_scale_root_change_reset_keeps_octave_three_root(self):
         song, track = melodic_song(
@@ -566,15 +565,14 @@ class ScaleChangeResetTests(unittest.TestCase):
 
         self.assertEqual(controller.scale_root_note, 2)
         self.assertEqual(song.root_note, 0)
-        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.active_selection.pad_index, 1)
         self.assertEqual(controller.active_selection.notes, (62,))
         self.assertEqual(controller.display_value, 3)
 
         _tap_type(controller)
-        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(10), PadColour.DIM_WARM_YELLOW)
-        for index in range(11, 16):
-            self.assertEqual(controller.pad_colour(index), PadColour.OFF)
+        self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(0), PadColour.DIM_FUCHSIA)
+        self.assertEqual(controller.pad_colour(11), PadColour.DIM_WARM_YELLOW)
 
     def test_selecting_already_active_scale_shows_code_without_write_or_reset(self):
         song, track = melodic_song(
@@ -643,7 +641,7 @@ class ScaleChangeResetTests(unittest.TestCase):
 
         self.assertEqual(controller.scale_name, "Minor")
         self.assertEqual(controller.display_value, 2)
-        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.active_selection.pad_index, 4)
         self.assertEqual(controller.active_selection.notes, (60,))
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
         self.assertEqual(song.scale_write_attempts, 2)
@@ -672,8 +670,8 @@ class ArbitraryIntervalSelectionTests(unittest.TestCase):
         self.assertEqual(controller.display_value, 2)
         _tap_type(controller)
 
-        controller.handle(PadPress(index=3))
-        controller.handle(PadRelease(index=3))
+        controller.handle(PadPress(index=10))
+        controller.handle(PadRelease(index=10))
         self.assertEqual(controller.active_selection.notes, (63,))
         self.assertEqual(bridge.events[0], ("on", 63, 100, 0))
         bridge.events.clear()
@@ -701,8 +699,8 @@ class ArbitraryIntervalSelectionTests(unittest.TestCase):
         self.assertEqual(controller.picker_mode, MelodicPickerMode.NOTES)
         self.assertEqual(controller.active_selection.notes, (60,))
 
-        controller.handle(PadPress(index=3))
-        controller.handle(PadRelease(index=3))
+        controller.handle(PadPress(index=4))
+        controller.handle(PadRelease(index=4))
         self.assertEqual(controller.active_selection.notes, (72,))
 
         _tap_type(controller)
@@ -855,8 +853,8 @@ class LiveCatalogCompatibilityTests(unittest.TestCase):
         _tap_type(controller)
 
         bridge.events.clear()
-        controller.handle(PadPress(index=2))
-        controller.handle(PadRelease(index=2))
+        controller.handle(PadPress(index=9))
+        controller.handle(PadRelease(index=9))
         self.assertEqual(controller.active_selection.notes, (63,))
         self.assertEqual(bridge.events[0], ("on", 63, 100, 0))
 
@@ -868,8 +866,8 @@ class LiveCatalogCompatibilityTests(unittest.TestCase):
         self.assertEqual(clip.scale_name, "Major")
         self.assertEqual(controller.display_value, 1)
         _tap_type(controller)
-        controller.handle(PadPress(index=2))
-        controller.handle(PadRelease(index=2))
+        controller.handle(PadPress(index=6))
+        controller.handle(PadRelease(index=6))
         self.assertEqual(controller.active_selection.notes, (65,))
 
     def test_local_chromatic_exits_on_external_live_scale_change(self):
@@ -899,8 +897,8 @@ class LiveCatalogCompatibilityTests(unittest.TestCase):
         self.assertEqual(controller.scale_name, "Minor")
         self.assertEqual(controller.active_selection.notes, (60,))
         _tap_type(controller)
-        controller.handle(PadPress(index=1))
-        controller.handle(PadRelease(index=1))
+        controller.handle(PadPress(index=5))
+        controller.handle(PadRelease(index=5))
         self.assertEqual(controller.active_selection.notes, (62,))
 
 if __name__ == "__main__":

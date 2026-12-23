@@ -138,7 +138,7 @@ class F1MainShellTests(unittest.TestCase):
         main, bridge = self._create_with_bridge()
 
         self.assertEqual(main._controller.track_mode, TrackMode.MELODIC)
-        pad_1 = find_control(main, control_map.PAD_CCS[0])
+        pad_1 = find_control(main, control_map.PAD_CCS[4])
         pad_1.receive_value(127)
         pad_1.receive_value(0)
         self.assertEqual(
@@ -157,7 +157,7 @@ class F1MainShellTests(unittest.TestCase):
         self.assertIs(self.song.view.selected_track, self.drum_track)
         self.assertEqual(main._controller.track_mode, TrackMode.MELODIC)
 
-        pad_1 = find_control(main, control_map.PAD_CCS[0])
+        pad_1 = find_control(main, control_map.PAD_CCS[4])
         pad_1.receive_value(127)
         pad_1.receive_value(0)
         self.assertEqual(
@@ -171,15 +171,16 @@ class F1MainShellTests(unittest.TestCase):
         self.bridge_c_instance.sent_midi.clear()
         main._on_selected_track_changed()
         self.assertEqual(main._controller.track_mode, TrackMode.DRUM)
-        pad_1.receive_value(127)
+        drum_pad_1 = find_control(main, control_map.PAD_CCS[0])
+        drum_pad_1.receive_value(127)
         self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 36, 100)])
-        pad_1.receive_value(0)
+        drum_pad_1.receive_value(0)
 
     def test_melodic_track_pad_press_sends_scale_root(self):
         self.song.select_track(self.melodic_track)
         main, bridge = self._create_with_bridge()
 
-        pad_1 = find_control(main, control_map.PAD_CCS[0])
+        pad_1 = find_control(main, control_map.PAD_CCS[4])
         pad_1.receive_value(127)
         pad_1.receive_value(0)
 
@@ -194,7 +195,7 @@ class F1MainShellTests(unittest.TestCase):
         self.song.select_track(self.melodic_track)
         main._on_selected_track_changed()
 
-        pad_1 = find_control(main, control_map.PAD_CCS[0])
+        pad_1 = find_control(main, control_map.PAD_CCS[4])
         pad_1.receive_value(127)
         self.assertEqual(self.bridge_c_instance.sent_midi, [(0x90, 60, 100)])
 
@@ -327,8 +328,7 @@ class F1MainShellTests(unittest.TestCase):
         self.melodic_track.clip_slots[0]._clip = clip
         self.song.select_track(self.melodic_track)
         main, bridge = self._create_with_bridge()
-        pad_1 = find_control(main, control_map.PAD_CCS[0])
-        pad_6 = find_control(main, control_map.PAD_CCS[5])
+        pad_1 = find_control(main, control_map.PAD_CCS[4])
 
         clip.root_note = 2  # D major
         main._poll_playback()
@@ -341,6 +341,13 @@ class F1MainShellTests(unittest.TestCase):
 
         clip.scale_intervals = [0, 2, 4, 7, 9]  # D pentatonic
         main._poll_playback()
+        # D major pentatonic starts A2; D3 repeats on pad index 4? Verify by
+        # pressing pad 5 (index 4) -> D4? Use controller note lookup.
+        note_index = next(
+            i for i in range(16)
+            if main._controller._melodic_note_at(i) == 74
+        )
+        pad_6 = find_control(main, control_map.PAD_CCS[note_index])
         pad_6.receive_value(127)
         self.assertEqual(
             self.bridge_c_instance.sent_midi, [(0x90, 74, 100)]
@@ -360,7 +367,7 @@ class F1MainShellTests(unittest.TestCase):
         clip.scale_name = "Dorian"
         main._poll_playback()
 
-        pad_3 = find_control(main, control_map.PAD_CCS[2])
+        pad_3 = find_control(main, control_map.PAD_CCS[6])
         pad_3.receive_value(127)
         self.assertEqual(
             self.bridge_c_instance.sent_midi, [(0x90, 63, 100)]
@@ -378,7 +385,7 @@ class F1MainShellTests(unittest.TestCase):
         ):
             setattr(self.song, name, None)
         main, bridge = self._create_with_bridge()
-        pad_1 = find_control(main, control_map.PAD_CCS[0])
+        pad_1 = find_control(main, control_map.PAD_CCS[4])
 
         clip.root_note = 2
         main._poll_playback()
@@ -391,7 +398,11 @@ class F1MainShellTests(unittest.TestCase):
 
         clip.scale_intervals = [0, 2, 4, 7, 9]
         main._poll_playback()
-        pad_6 = find_control(main, control_map.PAD_CCS[5])
+        note_index = next(
+            i for i in range(16)
+            if main._controller._melodic_note_at(i) == 74
+        )
+        pad_6 = find_control(main, control_map.PAD_CCS[note_index])
         pad_6.receive_value(127)
         self.assertEqual(
             self.bridge_c_instance.sent_midi, [(0x90, 74, 100)]
@@ -422,7 +433,11 @@ class F1MainShellTests(unittest.TestCase):
             if status == (0xB0 | control_map.MIDI_CHANNEL)
             and cc == control_map.DISPLAY_CC
         ])
-        pad_8 = find_control(main, control_map.PAD_CCS[7])
+        note_index = next(
+            i for i in range(16)
+            if main._controller._melodic_note_at(i) == 72
+        )
+        pad_8 = find_control(main, control_map.PAD_CCS[note_index])
         pad_8.receive_value(127)
         self.assertEqual(
             self.bridge_c_instance.sent_midi, [(0x90, 72, 100)]
@@ -542,7 +557,7 @@ class F1MainShellTests(unittest.TestCase):
             (0xBC, control_map.TYPE_CC, 127), self.main_c_instance.sent_midi
         )
 
-        pad_1 = find_control(main, control_map.PAD_CCS[0])
+        pad_1 = find_control(main, control_map.PAD_CCS[4])
         pad_1.receive_value(127)
         self.assertEqual(
             self.bridge_c_instance.sent_midi,
@@ -568,7 +583,7 @@ class F1MainShellTests(unittest.TestCase):
         self.song.select_track(self.melodic_track)
         main, bridge = self._create_with_bridge()
         type_button = find_control(main, control_map.TYPE_CC)
-        pad_1 = find_control(main, control_map.PAD_CCS[0])
+        pad_1 = find_control(main, control_map.PAD_CCS[4])
 
         type_button.receive_value(127)
         pad_1.receive_value(127)
