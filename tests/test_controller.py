@@ -1303,26 +1303,97 @@ class BrowseModeTests(unittest.TestCase):
         self.assertEqual(controller.display_value, 13)
         self.assertEqual(controller.pad_colour(12), PadColour.BRIGHT_GREEN)
 
-    def test_s3_s4_tap_reports_octave_unavailable_and_top_page_does_not_jump(self):
-        drum_rack = make_drum_rack((36,))
+    def test_drum_select_s3_s4_jump_whole_window_by_octave_with_wrap(self):
+        drum_rack = make_drum_rack((36, 24, 48))
         track = FakeTrack(name="Drums", devices=[drum_rack])
         song = FakeSong(tracks=[track])
         song.select_track(track)
         controller, surface, logs, backend = build_controller(song=song)
 
+        self.assertEqual(controller.active_selection.drum_note, 36)
+
         controller.handle(ButtonPress(name="S3"))
         controller.handle(ButtonRelease(name="S3"))
-        self.assertIn(OCTAVE_UNAVAILABLE_MESSAGE, surface.status_messages)
-        self.assertEqual(controller.active_selection.drum_note, 36)
+        self.assertEqual(controller.active_selection.drum_note, 24)
+        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.display_value, 24)
+        self.assertIn("Octave down", surface.status_messages[-1])
+        self.assertNotIn(OCTAVE_UNAVAILABLE_MESSAGE, surface.status_messages)
+
+        controller.handle(ButtonPress(name="S3"))
+        controller.handle(ButtonRelease(name="S3"))
+        self.assertEqual(controller.active_selection.drum_note, 12)
+        self.assertEqual(controller.display_value, 12)
+        controller.handle(ButtonPress(name="S3"))
+        controller.handle(ButtonRelease(name="S3"))
+        self.assertEqual(controller.active_selection.drum_note, 0)
+        self.assertEqual(controller.display_value, 0)
+        controller.handle(ButtonPress(name="S3"))
+        controller.handle(ButtonRelease(name="S3"))
+        self.assertEqual(controller.active_selection.drum_note, 116)
+        self.assertEqual(controller.display_value, 116)
+
+        controller.handle(ButtonPress(name="S4"))
+        controller.handle(ButtonRelease(name="S4"))
+        self.assertEqual(controller.active_selection.drum_note, 0)
+        self.assertEqual(controller.display_value, 0)
+
+        # Return to the default window, then jump up past the old top page.
+        for _ in range(4):
+            controller.handle(ButtonPress(name="S4"))
+            controller.handle(ButtonRelease(name="S4"))
+        self.assertEqual(controller.active_selection.drum_note, 48)
+        self.assertEqual(controller.display_value, 48)
+
+        # Next action returns to local pad numbers.
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.drum_note, 49)
+        self.assertEqual(controller.display_value, 2)
 
         controller.handle(ButtonPress(name="BROWSE"))
         step_page_before = controller.step_page
         controller.handle(ButtonPress(name="S3"))
         controller.handle(EncoderDelta(delta=1))
-        self.assertEqual(controller.active_selection.drum_note, 52)
-        self.assertEqual(controller.display_value, 52)
+        self.assertEqual(controller.active_selection.drum_note, 65)
+        self.assertEqual(controller.active_selection.pad_index, 1)
+        self.assertEqual(controller.display_value, 64)
         controller.handle(ButtonRelease(name="S3"))
         self.assertEqual(controller.step_page, step_page_before)
+
+    def test_drum_select_octave_jump_keeps_pad_position_and_relative_pages(self):
+        drum_rack = make_drum_rack((36, 38, 50, 51))
+        track = FakeTrack(name="Drums", devices=[drum_rack])
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        controller, surface, logs, backend = build_controller(song=song)
+
+        controller.handle(EncoderDelta(delta=2))
+        self.assertEqual(controller.active_selection.drum_note, 38)
+        self.assertEqual(controller.active_selection.pad_index, 2)
+        self.assertEqual(controller.display_value, 3)
+
+        controller.handle(ButtonPress(name="S4"))
+        controller.handle(ButtonRelease(name="S4"))
+        self.assertEqual(controller.active_selection.drum_note, 50)
+        self.assertEqual(controller.active_selection.pad_index, 2)
+        self.assertEqual(controller.active_selection.notes, (50,))
+        self.assertEqual(controller.pad_colour(2), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.display_value, 48)
+        self.assertIn("Octave up", surface.status_messages[-1])
+
+        # Plain encoder operates within the shifted 16-note window.
+        controller.handle(EncoderDelta(delta=-1))
+        self.assertEqual(controller.active_selection.drum_note, 49)
+        self.assertEqual(controller.active_selection.pad_index, 1)
+        self.assertEqual(controller.display_value, 2)
+
+        # S3/S4 + encoder page jumps are 16 notes relative to shifted window.
+        controller.handle(ButtonPress(name="S4"))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller.active_selection.drum_note, 65)
+        self.assertEqual(controller.active_selection.pad_index, 1)
+        self.assertEqual(controller.display_value, 64)
+        controller.handle(ButtonRelease(name="S4"))
 
     def test_encoder_turn_on_audio_track_is_safe_no_op(self):
         audio_track = FakeTrack(name="Audio", has_midi_input=False)

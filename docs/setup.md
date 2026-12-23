@@ -6,7 +6,7 @@
 > [Current F1 Sequencer Reference](current-features.md) for the authoritative
 > current behaviour: device utility parameters are filtered and banks switch
 > with CAPTURE + encoder (remembered per track+device, value scaling, display
-> values); Select S3/S4 jump the whole 16-pad melodic window down/up one octave (same pad position); Steps mode now has
+> values); Select S3/S4 jump the whole 16-note Melodic/Drum window down/up one octave (same pad position); Steps mode now has
 > 64 steps/pages, auto-follow, loop-length control, explicit page-copy tiling,
 > per-step event editing/clear semantics, mode-dependent SIZE defaults,
 > Gate sub-steps 25/50/75 and Slide, status-bar hints, and the TB-303 rack
@@ -561,8 +561,15 @@ When the selected track contains a Drum Rack, Select mode is a Drum picker:
   and keeps it until the next action; the next within-page encoder turn or pad
   press returns to local pad numbers `1`–`16`. In Drum Steps mode the same
   page jump applies when no step is held (`S3`/`S4` held + encoder),
-  suppressing that press's step-page select on release. Tapping `S3`/`S4`
-  alone in Select reports `OCTAVE_UNAVAILABLE_MESSAGE` on release.
+  suppressing that press's step-page select on release.
+- **Octave jump**: tap `S3` or `S4` alone in Drum Select to shift the whole
+  16-note drum window down/up one octave (12 MIDI notes) while keeping the
+  same local pad position. The window wraps modulo MIDI 0–127 (36 → 24 on
+  S3, 36 → 48 on S4, 0 → 116 on S3). During the jump the display shows the
+  new window start note until the next action, and the status reads
+  `F1: Octave down/up — Drum <note>`. After an octave jump, `S3`/`S4` +
+  encoder page jumps remain 16 notes relative to the shifted window start,
+  and plain encoder turns remain bounded to the current 16-note window.
 - Encoder push auditions the active voice as a short note (section 8.6);
   pushing on an empty selected drum pad reports `EMPTY_DRUM_PAD_MESSAGE`.
 - Drum Rack context device for K1–K4/F1–F4 is the first device in the first
@@ -814,7 +821,8 @@ behaviour:
 | Context | Encoder turn | Display |
 |---|---|---|
 | Select mode, Drum | Cycles the active drum note previous/next one MIDI note at a time within the current 16-note page, including empty pads; wraps inside the page (`pad 16 → pad 1`, `pad 1 → pad 16`). | Local pad number `1`–`16`. |
-| Select mode, Drum + `S3` or `S4` held | Jumps 16 notes (one cyclic page) per encoder step; clockwise advances, counter-clockwise goes back; local pad position preserved. | New page start note (`36, 52, 68, 84, 100, 116, 4, 20`, >99 dot convention) until next action. |
+| Select mode, Drum + `S3` or `S4` held | Jumps 16 notes (one page) per encoder step; clockwise advances, counter-clockwise goes back; local pad position preserved. After an octave jump, pages are relative to the shifted window start. | New page start note (`36, 52, 68, 84, 100, 116, 4, 20`, >99 dot convention) until next action. |
+| Select mode, Drum, `S3`/`S4` tapped | Shifts the whole 16-note drum window down/up one octave (12 MIDI notes, wrapping modulo 0–127), preserving local pad position. | New window start note until next action; status `F1: Octave down/up — Drum <note>`. |
 | Select mode, Melodic (Notes and Chords) | Moves the active note/chord root by whole scale degrees across the full in-scale MIDI range, clamping at the range ends; the 16-degree window scrolls to keep it visible. | Scale degree of the note / chord root `1`–`N`. |
 | Steps mode, no step held | Drum: single-note scroll within current 16-note page (wrap pad 16 ↔ pad 1); `S3`/`S4` + encoder jumps 16-note drum page. Melodic Notes/Chords: full-range scale scroll. | Drum local pad number `1`–`16` (page jump shows new page start note until next action) or melodic/chord degree `1`–`N`. |
 | Steps mode, step held | Edits armed parameter of that held step (Velocity/Gate/Pitch/Nudge). | Armed parameter's current value. |
@@ -1356,7 +1364,7 @@ if the hardware/Live differs.
 | Encoder turns wrong direction / does nothing | Encoder turn configured absolute or different relative format. | Set encoder turn CC 42 on channel 13, type relative/endless; expected values 1–63 clockwise, 65–127 counter-clockwise, 0/64 ignored. Adjust `encoder_turn_delta` in `F1Main/midi_translation.py` if the F1 encoding differs. |
 | Knob/fader changes don't move device parameter | No context device (Drum pad chain empty / no blue-hand device), parameter write failed, or partial last bank slot unused. | Check status messages `NO_CONTEXT_DEVICE_MESSAGE` / `PARAMETER_WRITE_FAILED_MESSAGE`; ensure Melodic track has a device selected (blue hand) or Drum active pad has a device in its first chain. Value scaling moves the parameter immediately; the first CC after script startup only seeds the physical control position. Check the display value while moving. |
 | CAPTURE + encoder doesn't change device bank | No context device/parameters, or only one bank (display/status still shows bank `1/1`). | Check status `F1: Parameter bank N/M — ...` and `NO_CONTEXT_DEVICE_MESSAGE`; bank state is remembered per track+device during the session. Hold CAPTURE while turning encoder; a CAPTURE tap on release still toggles record. |
-| S3/S4 do nothing | In Select outside Melodic mode, or in the overlay Live's catalog call failed or the destination bank repeats the current scale. | In Melodic Select S3/S4 jump the whole 16-pad window down/up one octave keeping the same pad position; in Steps they select pages 1–4; in overlay they switch scale banks (skipping empty banks). Device banks are switched with CAPTURE + encoder. |
+| S3/S4 do nothing | In Select on a track with no Drum or Melodic context, or in the overlay Live's catalog call failed or the destination bank repeats the current scale. | In Melodic and Drum Select S3/S4 jump the whole 16-note window down/up one octave keeping the same pad position; in Steps they select pages 1–4; in overlay they switch scale banks (skipping empty banks). Device banks are switched with CAPTURE + encoder. |
 | Scale does not change from the overlay | Selected clip scale write/readback failed, pending update while no clip, or selected scale already active. | Check status message: `F1Main: failed to set clip scale name` means the clip write failed and the overlay stays open for retry; no message and no change on an already-active scale is the documented no-op. Confirm `get_all_scales_ordered()` availability in Log.txt if the catalog fell back. |
 | CAPTURE doesn't record / no clip | In Steps mode, audio/unsupported slot, no track/slot, bridge missing, or Live LOM recording call needs adjustment. | Press CAPTURE in Select mode on a valid MIDI track+slot; confirm status isn't `RECORD_UNAVAILABLE_MESSAGE`/`RECORD_FAILED_MESSAGE`. Ensure bridge/IAC routed. Verify `slot.fire(record_length=4.0)` / overdub behavior on Live 12.1.11 and adjust `start_recording_into_selected_slot` if needed (section 9, item 3). |
 | QUANT doesn't change Live's value | QUANT pressed while stopped (by design) or recording quantization enum mapping failed. | While stopped, QUANT only stores the F1 choice; it applies to Live on Record ON (or immediately if already recording). Check Log.txt for `RECORD_FAILED_MESSAGE`; verify enum aliases (section 9, item 4). |

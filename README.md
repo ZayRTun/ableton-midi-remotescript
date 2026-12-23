@@ -30,7 +30,7 @@ macOS.
 - **Select mode and scales**: per-clip root/scale control with pending
   inheritance for new clips, defensive Live scale catalog, three scale banks,
   a Scale/Key overlay (TYPE hold), chord formula families (scale-bound 8 /
-  Chromatic 15), shared inversion, and S3/S4 octave controls in Melodic Select.
+  Chromatic 15), shared inversion, and S3/S4 whole-window octave jumps in Melodic and Drum Select.
 - **Drum / Melodic / none context detection**, including Drum Racks nested in
   rack chains, plus defensive handling of Live's non-drum pad query exception.
 - **Session page / Shift page swap**: the template's default **Basic** page now

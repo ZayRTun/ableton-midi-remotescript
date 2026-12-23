@@ -1153,15 +1153,24 @@ class SelectOctaveTests(unittest.TestCase):
         self.assertEqual(controller._melodic_note_at(0), 65)
         self.assertEqual(controller._melodic_note_at(15), 91)
 
-    def test_drum_select_s3_s4_report_octave_unavailable(self):
+    def test_drum_select_s3_s4_jump_octave_and_keep_pad_position(self):
         track = _make_track(drums=True)
         song = _make_song([track])
         song.select_track(track, 0)
         controller, surface, logs, backend = build_controller(song=song)
         controller.handle(ButtonPress(name="S3"))
         controller.handle(ButtonRelease(name="S3"))
-        self.assertEqual(controller.status_message, OCTAVE_UNAVAILABLE_MESSAGE)
-        self.assertIn(OCTAVE_UNAVAILABLE_MESSAGE, logs)
+        self.assertEqual(controller.active_selection.drum_note, 24)
+        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller.display_value, 24)
+        self.assertIn("Octave down", surface.status_messages[-1])
+        self.assertNotIn(OCTAVE_UNAVAILABLE_MESSAGE, logs)
+
+        controller.handle(ButtonPress(name="S4"))
+        controller.handle(ButtonRelease(name="S4"))
+        self.assertEqual(controller.active_selection.drum_note, 36)
+        self.assertEqual(controller.display_value, 36)
+        self.assertIn("Octave up", surface.status_messages[-1])
 
 
 class MultiStepToggleTests(unittest.TestCase):

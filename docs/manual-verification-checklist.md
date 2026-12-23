@@ -147,11 +147,21 @@
   and keeps it until the next action; the next within-page encoder turn or
   pad press returns to local pad numbers `1`–`16`. Pages wrap; plain encoder
   again works only within the new page boundary. Releasing the held button
-  does not show `OCTAVE_UNAVAILABLE`; tapping `S3`/`S4` alone on release
-  does. Enter Steps: without a held step, plain Drum encoder also wraps
-  within the current page showing pad numbers `1`–`16`, and `S3`/`S4` +
-  encoder jumps drum pages showing the new page start note until next
-  action while suppressing the step-page select tap on release.
+  does not show `OCTAVE_UNAVAILABLE` or jump an octave. Enter Steps: without
+  a held step, plain Drum encoder also wraps within the current page showing
+  pad numbers `1`–`16`, and `S3`/`S4` + encoder jumps drum pages showing the
+  new page start note until next action while suppressing the step-page
+  select tap on release.
+- [ ] **D5c — Drum octave jump**: In Drum Select with default C1 start
+  (window 36–51, pad 1 note 36), tap `S4` (press and release). Expected:
+  window shifts to 48–63, pad 1 is note 48, same local pad position, display
+  shows 48 until next action, status `Octave up`, no `OCTAVE_UNAVAILABLE`.
+  Tap `S3` to return to 36–51. Tap `S3` from default: window 24–39, active
+  note 24, display 24, status `Octave down`. Move to another local pad (e.g.
+  pad 3 note 38), tap `S4`: pad 3 becomes note 50 while display shows 48.
+  Tap `S3` repeatedly from window 0 to confirm wrap to 116–127 + 0–3.
+  Plain encoder moves within the shifted 16-note window only; `S3`/`S4` +
+  encoder continues to jump 16 notes relative to the shifted window start.
 - [ ] **D6 — Encoder push audition**: Press the encoder push on Track A.
   Expected: active drum voice sounds once as a short fixed audition
   (~0.25 s; Log.txt `F1Bridge note on` then `note off`); selection does not
@@ -1005,9 +1015,9 @@ authoritative details are in [current-features.md](current-features.md).
       filtered: K1 starts on the first real parameter; banks switch with
       CAPTURE + encoder, persist per track+device, and use value scaling with
       parameter values on the display.
-- [ ] Melodic Select S3/S4 jump the whole 16-pad window down/up one octave
-      keeping the same pad position; Drum Select S3/S4 report the
-      octave-unavailable message. Overlay S3/S4 still switch scale banks.
+- [ ] Melodic Select and Drum Select S3/S4 jump the whole 16-note window
+      down/up one octave keeping the same pad position; overlay S3/S4 still
+      switch scale banks.
 
 ### Per-clip scale and status feedback
 

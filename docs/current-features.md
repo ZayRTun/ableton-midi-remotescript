@@ -181,8 +181,14 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
     **new page start note** (`36, 52, 68, 84, 100, 116, 4, 20`; 100-116 use the
     standard >99 dot display) and keeps it until the next action; the next
     within-page encoder turn or pad press returns to local pad numbers `1-16`.
-    Page jumps wrap through all 8 cyclic pages. Tap `S3`/`S4` alone in Select
-    still reports `F1Main: octave requires Melodic Select mode` on release.
+    Page jumps wrap through all 8 cyclic pages. After an octave jump, page
+    jumps remain 16 notes relative to the shifted window start.
+  - **Octave jump**: tap `S3` or `S4` alone in Drum Select to shift the whole
+    16-note drum window down/up one octave (12 MIDI notes), preserving the
+    local pad position. Windows wrap modulo MIDI 0–127 (for example 36 →
+    24 on S3, 36 → 48 on S4, 0 → 116 on S3). Display shows the new window
+    start note until the next action; status reports `F1: Octave down/up —
+    Drum <note>`.
   - Steps mode no-step Drum encoder behaves the same: single-note cycling and
     wrap **within the current 16-note page** (display local pad number `1-16`),
     and `S3`/`S4` + encoder jumps drum pages (display new page start note until
@@ -817,7 +823,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (641 tests).
+  (642 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

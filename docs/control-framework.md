@@ -5,7 +5,7 @@
 > chord formulas, palette roles). Several details are superseded by the
 > [Current F1 Sequencer Reference](current-features.md): device banks switch
 > with CAPTURE + encoder (per-track/device memory, value scaling, display
-> parameters); S3/S4 are Select octave controls / overlay scale-bank selectors
+> parameters); S3/S4 jump the whole 16-note window by an octave in Melodic and Drum Select / are overlay scale-bank selectors
 > / Steps page buttons; Steps mode has 64 steps, page copy, event editing,
 > mode-dependent SIZE defaults, Gate sub-steps 25/50/75 and Slide; track
 > context follows highlighted clip slots with startup selected-track
@@ -82,7 +82,7 @@ not available from Drum Select or from Steps mode.
 | TYPE hold | Unavailable status | Open overlay | Unavailable status | No further action |
 | S1 | Unavailable status | Chord formula cycle with wrap; unavailable in Notes | Unavailable status | Blocked with status |
 | S2 | Unavailable status | Inversion cycle in Chords; unavailable in Notes | Unavailable status | Blocked with status |
-| S3/S4 | Octave-down unavailable status | Octave down/up | Page 1–4 select | Scale bank -/+ (skip empty banks, select first scale) |
+| S3/S4 | Whole 16-note window octave down/up | Whole 16-pad window octave down/up | Page 1–4 select | Scale bank -/+ (skip empty banks, select first scale) |
 | SIZE | Armed step parameter | Armed step parameter | Armed step parameter | Blocked with status |
 | CAPTURE | Record toggle on release tap | Record toggle on release tap | Existing Steps unavailable status on tap | Record toggle on tap; hold + encoder switches device bank |
 | SYNC / QUANT / REVERSE | Live | Live | Live | Live |

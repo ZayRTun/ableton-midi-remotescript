@@ -1481,8 +1481,10 @@ class SequencerController:
         if current is None:
             return self._default_selection(self._track_mode)
         if self._track_mode is TrackMode.DRUM:
-            if current.drum_note is not None:
-                return self._drum_selection_for_note(current.drum_note)
+            if 0 <= current.pad_index < PAD_COUNT:
+                return self._drum_selection_for_pad_index(
+                    current.pad_index
+                )
             return self._default_selection(self._track_mode)
         if self._track_mode is TrackMode.MELODIC:
             if 0 <= current.pad_index < PAD_COUNT:
@@ -1563,14 +1565,11 @@ class SequencerController:
     def _drum_note_for_pad(self, index: int) -> int:
         return (int(self._drum_window_start) + int(index)) % 128
 
-    def _drum_selection_for_note(self, note: int) -> ActiveSelection:
-        note = max(0, min(127, int(note)))
-        offset = (note - DEFAULT_DRUM_NOTE) % 128
-        page_index = offset // PAD_COUNT
-        local_index = offset % PAD_COUNT
-        self._drum_window_start = (
-            DEFAULT_DRUM_NOTE + page_index * PAD_COUNT
-        ) % 128
+    def _drum_selection_for_pad_index(
+        self, index: int
+    ) -> ActiveSelection:
+        local_index = max(0, min(PAD_COUNT - 1, int(index)))
+        note = self._drum_note_for_pad(local_index)
         pad = self._drum_pad_for_note(note)
         populated = pad is not None and pad.populated
         return ActiveSelection(
@@ -1638,7 +1637,7 @@ class SequencerController:
 
     def _default_selection(self, track_mode: TrackMode):
         if track_mode is TrackMode.DRUM:
-            return self._drum_selection_for_note(DEFAULT_DRUM_NOTE)
+            return self._drum_selection_for_pad_index(0)
         if track_mode is TrackMode.MELODIC:
             root_degree = self._base_melodic_degree()
             local_index = root_degree - self._melodic_window_start
@@ -2433,7 +2432,7 @@ class SequencerController:
             if pad is None or not pad.populated:
                 self._report_status(EMPTY_DRUM_PAD_MESSAGE)
                 return
-            selection = self._drum_selection_for_note(note)
+            selection = self._drum_selection_for_pad_index(index)
             self._active_selection = selection
             self._refresh_context()
             self._render_pads()
@@ -2515,6 +2514,12 @@ class SequencerController:
             self._bridge.send_note_off(note, channel=0)
 
     def _on_select_octave(self, direction: int) -> None:
+        if (
+            self._track_mode is TrackMode.DRUM
+            and self._pad_mode is PadMode.SELECT
+        ):
+            self._jump_drum_octave(1 if direction > 0 else -1)
+            return
         if self._track_mode is not TrackMode.MELODIC:
             self._report_status(OCTAVE_UNAVAILABLE_MESSAGE)
             return
@@ -3769,21 +3774,16 @@ class SequencerController:
         if delta == 0:
             return
         selection = self._active_selection
-        current = (
-            selection.drum_note if selection is not None else None
-        )
-        if current is None:
-            current = DEFAULT_DRUM_NOTE
-        if selection is not None:
+        if (
+            selection is not None
+            and 0 <= int(selection.pad_index) < PAD_COUNT
+        ):
             local_index = (
-                (int(selection.pad_index) + delta) % PAD_COUNT
-            )
-            note = (
-                int(self._drum_window_start) + local_index
-            ) % 128
+                int(selection.pad_index) + delta
+            ) % PAD_COUNT
         else:
-            note = (int(current) + delta) % 128
-        next_selection = self._drum_selection_for_note(note)
+            local_index = delta % PAD_COUNT
+        next_selection = self._drum_selection_for_pad_index(local_index)
         self._active_selection = next_selection
         self._drum_page_display_override = None
         self._refresh_context()
@@ -3798,30 +3798,51 @@ class SequencerController:
         if delta == 0:
             return
         selection = self._active_selection
-        current = (
-            selection.drum_note if selection is not None else None
-        )
-        if current is None:
-            current = DEFAULT_DRUM_NOTE
         local_index = (
             int(selection.pad_index)
             if selection is not None
             and 0 <= int(selection.pad_index) < PAD_COUNT
             else 0
         )
-        offset = (int(current) - DEFAULT_DRUM_NOTE) % 128
-        page_index = offset // PAD_COUNT
-        new_page = (page_index + delta) % (128 // PAD_COUNT)
         new_start = (
-            DEFAULT_DRUM_NOTE + new_page * PAD_COUNT
+            int(self._drum_window_start) + delta * PAD_COUNT
         ) % 128
-        note = (new_start + local_index) % 128
-        next_selection = self._drum_selection_for_note(note)
+        self._drum_window_start = new_start
+        next_selection = self._drum_selection_for_pad_index(local_index)
         self._active_selection = next_selection
         self._drum_page_display_override = new_start
         self._refresh_context()
         self._render_pads()
         self._show_display(new_start)
+
+    def _jump_drum_octave(self, direction: int) -> None:
+        if direction == 0:
+            return
+        selection = self._active_selection
+        local_index = (
+            int(selection.pad_index)
+            if selection is not None
+            and 0 <= int(selection.pad_index) < PAD_COUNT
+            else 0
+        )
+        new_start = (
+            int(self._drum_window_start)
+            + (12 if direction > 0 else -12)
+        ) % 128
+        self._drum_window_start = new_start
+        next_selection = self._drum_selection_for_pad_index(local_index)
+        self._active_selection = next_selection
+        self._drum_page_display_override = new_start
+        self._refresh_context()
+        self._render_pads()
+        self._show_display(new_start)
+        self._show_info(
+            "F1: Octave %s — %s"
+            % (
+                "up" if direction > 0 else "down",
+                self._selection_label(next_selection),
+            )
+        )
 
     def _refresh_context(self) -> None:
         self._device_controls.refresh_context(
