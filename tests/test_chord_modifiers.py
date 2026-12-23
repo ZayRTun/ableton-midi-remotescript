@@ -128,11 +128,11 @@ class ChordFormulaSelectionTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.display_code, 1)
         self.assertEqual(controller.button_led("S1"), LedState.BRIGHT)
         self.assertEqual(surface.button_leds["S1"], LedState.BRIGHT)
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(5), PadColour.DIM_BLUE)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
 
         bridge.events.clear()
-        controller.handle(PadPress(index=5))  # degree 2 seventh chord
+        controller.handle(PadPress(index=1))  # degree 2 seventh chord
         self.assertEqual(
             bridge.events,
             [
@@ -142,7 +142,7 @@ class ChordFormulaSelectionTests(unittest.TestCase):
                 ("on", 72, 100, 0),
             ],
         )
-        controller.handle(PadRelease(index=5))
+        controller.handle(PadRelease(index=1))
         self.assertEqual(
             bridge.events,
             [
@@ -261,7 +261,7 @@ class ChordInversionTests(unittest.TestCase):
 
         _press(controller, "S2")
         self.assertEqual(controller.active_selection.notes, (64, 67, 72))
-        self.assertEqual(controller.active_selection.pad_index, 4)
+        self.assertEqual(controller.active_selection.pad_index, 0)
         self.assertEqual(controller.display_value, 1)
         self.assertEqual(surface.displays[-1], 1)
 
@@ -282,16 +282,16 @@ class ChordInversionTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         _press(controller, "TYPE")
-        controller.handle(PadPress(index=5))  # degree 2: D F A
-        controller.handle(PadRelease(index=5))
+        controller.handle(PadPress(index=1))  # degree 2: D F A
+        controller.handle(PadRelease(index=1))
         bridge.events.clear()
 
         _press(controller, "S2")
 
         self.assertEqual(controller.active_selection.notes, (65, 69, 74))
-        self.assertEqual(controller.active_selection.pad_index, 5)
+        self.assertEqual(controller.active_selection.pad_index, 1)
         self.assertEqual(controller.display_value, 1)
-        controller.handle(PadPress(index=5))
+        controller.handle(PadPress(index=1))
         self.assertEqual(
             bridge.events,
             [
@@ -300,7 +300,7 @@ class ChordInversionTests(unittest.TestCase):
                 ("on", 74, 100, 0),
             ],
         )
-        controller.handle(PadRelease(index=5))
+        controller.handle(PadRelease(index=1))
         self.assertEqual(
             bridge.events[-3:],
             [("off", 65, 0), ("off", 69, 0), ("off", 74, 0)],
@@ -439,28 +439,28 @@ class ChordModifierPresenceAndStepsTests(unittest.TestCase):
         _press(controller, "TYPE")
 
         # Degree 1 is active; degree 2's root triad is present.
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(5), PadColour.DIM_GREEN)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_GREEN)
 
         # Seventh formula: the degree 2 seventh chord is not present.
         _press(controller, "S1")
-        self.assertEqual(controller.pad_colour(5), PadColour.DIM_BLUE)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
 
         # Cycling through the remaining scale-bound formulas wraps to Triad.
         for _ in range(7):
             _press(controller, "S1")
         self.assertEqual(controller.display_value, 1)
-        self.assertEqual(controller.pad_colour(5), PadColour.DIM_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_GREEN)
 
         # First inversion: degree 2's first-inversion triad is present.
         _press(controller, "S2")
         self.assertEqual(controller.active_selection.notes, (64, 67, 72))
-        self.assertEqual(controller.pad_colour(5), PadColour.DIM_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_GREEN)
 
         # Second inversion: degree 2's second-inversion triad is not present.
         _press(controller, "S2")
         self.assertEqual(controller.active_selection.notes, (67, 72, 76))
-        self.assertEqual(controller.pad_colour(5), PadColour.DIM_BLUE)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
 
     def test_steps_placed_with_seventh_and_inversion_match_and_remove_as_voicing(self):
         song, track = melodic_song(root_note=0)
@@ -629,8 +629,8 @@ class ChordModifierNoOpTests(unittest.TestCase):
             song=song, bridge=bridge
         )
         self.assertEqual(controller.picker_mode, MelodicPickerMode.NOTES)
-        controller.handle(PadPress(index=4))
-        controller.handle(PadRelease(index=4))
+        controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
         display_before = controller.display_value
         displays_before = list(surface.displays)
         bridge.events.clear()
@@ -709,8 +709,8 @@ class ChordVoicingEdgeTests(unittest.TestCase):
         )
         controller, surface, logs, backend = build_controller(song=song)
         _press(controller, "TYPE")
-        controller.handle(PadPress(index=13))
-        controller.handle(PadRelease(index=13))
+        controller.handle(PadPress(index=6))
+        controller.handle(PadRelease(index=6))
         controller.handle(EncoderDelta(delta=48))
         self.assertEqual(controller.display_value, 7)
         self.assertEqual(controller.active_selection.notes, (114, 118, 121))
@@ -877,7 +877,7 @@ class ChordModifierShellTests(unittest.TestCase):
         self.assertIn(
             (0xBC, control_map.S1_CC, 127), main_c_instance.sent_midi
         )
-        pad_1 = find_control(control_map.PAD_CCS[4])
+        pad_1 = find_control(control_map.PAD_CCS[0])
         pad_1.receive_value(127)
         self.assertEqual(
             bridge_c_instance.sent_midi,

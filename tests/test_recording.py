@@ -809,9 +809,9 @@ class RecordPadAuditionTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="CAPTURE"))
         bridge.events.clear()
 
-        controller.handle(PadPress(index=5))
+        controller.handle(PadPress(index=1))
         self.assertEqual(bridge.events, [("on", 62, 100, 0)])
-        controller.handle(PadRelease(index=5))
+        controller.handle(PadRelease(index=1))
         self.assertEqual(bridge.events, [("on", 62, 100, 0), ("off", 62, 0)])
         self.assertTrue(controller.recording)
 
@@ -825,12 +825,12 @@ class RecordPadAuditionTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="CAPTURE"))
         bridge.events.clear()
 
-        controller.handle(PadPress(index=4))
+        controller.handle(PadPress(index=0))
         self.assertEqual(
             bridge.events,
             [("on", 60, 100, 0), ("on", 64, 100, 0), ("on", 67, 100, 0)],
         )
-        controller.handle(PadRelease(index=4))
+        controller.handle(PadRelease(index=0))
         self.assertEqual(
             bridge.events,
             [
@@ -857,7 +857,7 @@ class RecordPadAuditionTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="CAPTURE"))
         bridge.events.clear()
 
-        controller.handle(PadPress(index=4))
+        controller.handle(PadPress(index=0))
         self.assertEqual(
             bridge.events,
             [
@@ -867,7 +867,7 @@ class RecordPadAuditionTests(unittest.TestCase):
                 ("on", 72, 100, 0),
             ],
         )
-        controller.handle(PadRelease(index=4))
+        controller.handle(PadRelease(index=0))
         self.assertEqual(
             bridge.events,
             [

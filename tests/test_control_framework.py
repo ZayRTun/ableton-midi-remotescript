@@ -211,7 +211,7 @@ class OverlayEntryTests(unittest.TestCase):
                 )
                 if picker == "chords":
                     _tap_type(controller)
-                controller.handle(PadPress(index=4))
+                controller.handle(PadPress(index=0))
                 expected_notes = (
                     (60, 64, 67)
                     if picker == "chords"
@@ -309,7 +309,7 @@ class OverlayRootSelectionTests(unittest.TestCase):
                 self.assertEqual(
                     controller.active_selection.notes, (60 + root,)
                 )
-                self.assertEqual(controller.active_selection.pad_index, 4)
+                self.assertEqual(controller.active_selection.pad_index, 0)
                 self.assertEqual(
                     controller.pad_colour(root), PadColour.BRIGHT_WARM_YELLOW
                 )
@@ -420,7 +420,7 @@ class OverlayRootSelectionTests(unittest.TestCase):
         self.assertEqual(song.root_note, 0)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
         self.assertEqual(controller.active_selection.notes, (67,))
-        self.assertEqual(controller.active_selection.pad_index, 4)
+        self.assertEqual(controller.active_selection.pad_index, 0)
         self.assertEqual(controller.display_value, 8)
         self.assertEqual(controller.pad_colour(7), PadColour.BRIGHT_WARM_YELLOW)
         self.assertEqual(_clip_note_snapshot(slot), notes_before)
@@ -456,7 +456,7 @@ class OverlayRootSelectionTests(unittest.TestCase):
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
         self.assertEqual(controller.overlay_mode, OverlayMode.SCALE_KEY)
         self.assertEqual(controller.display_value, 2)
-        self.assertEqual(controller.active_selection.pad_index, 4)
+        self.assertEqual(controller.active_selection.pad_index, 0)
         self.assertEqual(
             controller.active_selection.notes, (65, 68, 72, 73)
         )

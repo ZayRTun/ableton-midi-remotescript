@@ -699,7 +699,7 @@ class StepEventRedesignTests(unittest.TestCase):
         _tap(c, "BROWSE")
         self.assertEqual(c.pad_mode, PadMode.SELECT)
         self.assertEqual(c.active_selection.notes, (62,))
-        self.assertEqual(c.pad_colour(5), PadColour.BRIGHT_GREEN)
+        self.assertEqual(c.pad_colour(1), PadColour.BRIGHT_GREEN)
 
     def test_occupied_step_removes_whole_event_regardless_of_active_note(self):
         c, surface, clip, track, song = self._setup_with_three_notes()
@@ -1118,10 +1118,10 @@ class SelectOctaveTests(unittest.TestCase):
         initial_window = [
             controller._melodic_note_at(index) for index in range(16)
         ]
-        self.assertEqual(initial_window[0], 53)  # F2
-        self.assertEqual(initial_window[15], 79)  # G4
+        self.assertEqual(initial_window[0], 60)  # C3
+        self.assertEqual(initial_window[15], 86)  # D5
         self.assertEqual(controller.active_selection.notes, (60,))
-        self.assertEqual(controller.active_selection.pad_index, 4)  # C3 pad 5
+        self.assertEqual(controller.active_selection.pad_index, 0)  # C3 pad 1
 
         controller.handle(ButtonPress(name="S4"))
         controller.handle(ButtonRelease(name="S4"))
@@ -1129,10 +1129,10 @@ class SelectOctaveTests(unittest.TestCase):
         shifted_window = [
             controller._melodic_note_at(index) for index in range(16)
         ]
-        self.assertEqual(shifted_window[0], 65)  # F3
-        self.assertEqual(shifted_window[15], 91)  # G5
-        self.assertEqual(controller.active_selection.notes, (72,))  # C4 pad 5
-        self.assertEqual(controller.active_selection.pad_index, 4)
+        self.assertEqual(shifted_window[0], 72)  # C4
+        self.assertEqual(shifted_window[15], 98)  # D6
+        self.assertEqual(controller.active_selection.notes, (72,))  # C4 pad 1
+        self.assertEqual(controller.active_selection.pad_index, 0)
         self.assertIn("Octave up", surface.status_messages[-1])
 
         controller.handle(ButtonPress(name="S3"))
@@ -1142,16 +1142,16 @@ class SelectOctaveTests(unittest.TestCase):
             initial_window,
         )
         self.assertEqual(controller.active_selection.notes, (60,))
-        self.assertEqual(controller.active_selection.pad_index, 4)
+        self.assertEqual(controller.active_selection.pad_index, 0)
 
         # Chords jump the whole chord-root window and keep the same pad.
         _tap(controller, "TYPE")
         controller.handle(ButtonPress(name="S4"))
         controller.handle(ButtonRelease(name="S4"))
         self.assertEqual(controller.active_selection.notes, (72, 76, 79))
-        self.assertEqual(controller.active_selection.pad_index, 4)
-        self.assertEqual(controller._melodic_note_at(0), 65)
-        self.assertEqual(controller._melodic_note_at(15), 91)
+        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller._melodic_note_at(0), 72)
+        self.assertEqual(controller._melodic_note_at(15), 98)
 
     def test_drum_select_s3_s4_jump_octave_and_keep_pad_position(self):
         track = _make_track(drums=True)

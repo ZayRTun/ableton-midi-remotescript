@@ -144,11 +144,10 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 
 - Pads pick and audition the active selection: Drum voice, melodic note, or
   diatonic chord.
-- Melodic Notes/Chords 16-pad window: starts at the first in-scale note at or
-  above a perfect fifth below the octave-3 root. For root C this is **F2-G4**
-  in major/minor/modes; the default active root C3 is on pad 5. The window
-  scrolls across the full MIDI 0-127 scale range as the encoder moves beyond
-  16 pads (no page limit; both Notes and Chords).
+- Melodic Notes/Chords 16-pad window: pad 1 defaults to the octave-3 scale
+  root (**C3 / MIDI 60** for root C), ascending consecutive scale degrees
+  left-to-right, bottom-to-top. The window scrolls across the full MIDI
+  0–127 range as the encoder moves beyond pad 1 or pad 16 (no page limit).
 - Melodic scale-role colours (Notes and Chords): tonic chord tones are
   highlighted by role (root warm yellow, third cyan, fifth fuchsia, seventh
   violet); brightness shows presence in the selected clip (bright = present,
@@ -197,9 +196,9 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   - `S1`: chord formula cycle (1-8 scale-bound, 1-15 Chromatic), with LED.
   - `S2`: shared chord inversion cycle 0-1-2.
   - `S3`: jump the whole 16-pad window down one octave; keep the same local
-    pad position (F2-G4 -> F1-G3, active pad 5 C3 -> C2).
+    pad position (C3-D5 -> C2-D4, active pad 1 C3 -> C2).
   - `S4`: jump the whole 16-pad window up one octave; keep the same local pad
-    position (F2-G4 -> F3-G5, active pad 5 C3 -> C4). Same window jump in
+    position (C3-D5 -> C4-D6, active pad 1 C3 -> C4). Same window jump in
     Chords mode, moving the chord root by an octave while retaining formula and
     inversion. Clamps at MIDI limits; no wrap.
 - Formula/inversion indices are retained separately per family and reset only

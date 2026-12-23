@@ -112,7 +112,7 @@ class InputWatchdogAndPanicTests(unittest.TestCase):
             song=song, bridge=None, clock=clock
         )
         self.assertIsNone(controller.display_value)  # load error log only
-        controller.handle(PadPress(index=4))
+        controller.handle(PadPress(index=0))
         self.assertEqual(controller.display_value, 1)  # transient selection
         clock.advance(DISPLAY_TRANSIENT_SECONDS)
         controller.tick()
@@ -813,10 +813,10 @@ class PadAuditionTests(unittest.TestCase):
 
         self.assertEqual(controller.track_mode, TrackMode.MELODIC)
         self.assertEqual(controller.active_selection.notes, (60,))
-        self.assertEqual(controller.active_selection.pad_index, 4)
+        self.assertEqual(controller.active_selection.pad_index, 0)
         self.assertEqual(controller.active_selection.display_code, 1)
-        controller.handle(PadPress(index=4))
-        controller.handle(PadRelease(index=4))
+        controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
         self.assertEqual(bridge.events, [("on", 60, 100, 0), ("off", 60, 0)])
         self.assertEqual(controller.display_value, 1)
 
@@ -829,7 +829,7 @@ class PadAuditionTests(unittest.TestCase):
         controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
 
         self.assertEqual(controller.active_selection.notes, (62,))
-        controller.handle(PadPress(index=4))
+        controller.handle(PadPress(index=0))
         self.assertEqual(bridge.events, [("on", 62, 100, 0)])
 
     def test_audio_track_is_safe_no_op(self):
@@ -1033,7 +1033,7 @@ class PadAuditionTests(unittest.TestCase):
 
         self.assertEqual(controller.track_mode, TrackMode.MELODIC)
         self.assertEqual(controller.active_selection.notes, (60,))
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
 
     def test_placeholder_button_and_continuous_events_are_safe_no_ops(self):
         drum_rack = make_drum_rack((36,))
@@ -1476,14 +1476,14 @@ class BrowseModeTests(unittest.TestCase):
         controller.handle(Refresh())
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.notes, (62,))
-        self.assertEqual(controller.active_selection.pad_index, 5)
+        self.assertEqual(controller.active_selection.pad_index, 1)
         self.assertEqual(controller.display_value, 2)
         self.assertEqual(surface.displays, [2])
         self.assertEqual(bridge.events, [])
 class MelodicPickerTests(unittest.TestCase):
-    MAJOR_16_FROM_F2 = [
-        53, 55, 57, 59, 60, 62, 64, 65,
-        67, 69, 71, 72, 74, 76, 77, 79,
+    MAJOR_16_FROM_C3 = [
+        60, 62, 64, 65, 67, 69, 71, 72,
+        74, 76, 77, 79, 81, 83, 84, 86,
     ]
 
     def test_melodic_notes_picker_maps_sixteen_major_scale_notes_in_pad_order(self):
@@ -1494,51 +1494,56 @@ class MelodicPickerTests(unittest.TestCase):
         self.assertEqual(controller.track_mode, TrackMode.MELODIC)
         notes, degrees = _press_each_pad(controller, bridge, surface)
 
-        self.assertEqual(notes, self.MAJOR_16_FROM_F2)
+        self.assertEqual(notes, self.MAJOR_16_FROM_C3)
         self.assertEqual(
             degrees,
-            [4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5],
+            [1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, 1, 2],
         )
 
-    def test_default_melodic_window_is_f2_to_g4_notes_and_chords(self):
+    def test_default_melodic_window_is_c3_to_d5_notes_and_chords(self):
         song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
             song=song, bridge=bridge
         )
-
         notes = [controller._melodic_note_at(i) for i in range(16)]
-        self.assertEqual(notes, self.MAJOR_16_FROM_F2)
-        self.assertEqual(notes[0], 53)  # F2
-        self.assertEqual(notes[15], 79)  # G4
-        self.assertEqual(controller.active_selection.notes, (60,))  # C3
-        self.assertEqual(controller.active_selection.pad_index, 4)  # pad 5
+        self.assertEqual(notes, self.MAJOR_16_FROM_C3)
+        self.assertEqual(notes[0], 60)  # C3
+        self.assertEqual(notes[15], 86)  # D5
+        self.assertEqual(controller.active_selection.notes, (60,))
+        self.assertEqual(controller.active_selection.pad_index, 0)
 
-        # Chords share the same default window and root chord at pad 5.
+        # Chords share the same default window and C3 root chord at pad 1.
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(ButtonRelease(name="TYPE"))
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
         self.assertEqual(controller.active_selection.notes, (60, 64, 67))
-        self.assertEqual(controller.active_selection.pad_index, 4)
-        self.assertEqual(controller._chord_selection(0).notes, (53, 57, 60))
-        self.assertEqual(controller._chord_selection(15).notes, (79, 83, 86))
+        self.assertEqual(controller.active_selection.pad_index, 0)
+        self.assertEqual(controller._chord_selection(0).notes, (60, 64, 67))
+        self.assertEqual(controller._chord_selection(15).notes, (86, 89, 93))
 
     def test_encoder_scrolls_beyond_16_pads_and_window_follows_notes_and_chords(self):
         song, track = melodic_song(root_note=0)
-        bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(
-            song=song, bridge=bridge
+            song=song, bridge=FakeNoteBridge()
         )
-
         self.assertEqual(controller.active_selection.notes, (60,))
+        self.assertEqual(controller._melodic_window_start, 35)
+
         controller.handle(EncoderDelta(delta=12))
         self.assertEqual(controller.active_selection.notes, (81,))
-        self.assertEqual(controller.active_selection.pad_index, 15)
+        self.assertEqual(controller.active_selection.pad_index, 12)
         self.assertEqual(controller.display_value, 6)
-        self.assertEqual(controller._melodic_window_start, 32)
-        self.assertEqual(
-            controller._melodic_note_at(0), 55
-        )  # window scrolled to G2..A4
+        self.assertEqual(controller._melodic_window_start, 35)
+
+        # One degree beyond the initial 16 pads scrolls the window.
+        controller.handle(EncoderDelta(delta=4))
+        self.assertEqual(controller.active_selection.notes, (88,))
+        self.assertEqual(controller.active_selection.pad_index, 15)
+        self.assertEqual(controller.display_value, 3)
+        self.assertEqual(controller._melodic_window_start, 36)
+        self.assertEqual(controller._melodic_note_at(0), 62)
+        self.assertEqual(controller._melodic_note_at(15), 88)
 
         # Chords scroll the same way beyond the initial 16 pads.
         song2, track2 = melodic_song(root_note=0)
@@ -1548,11 +1553,12 @@ class MelodicPickerTests(unittest.TestCase):
         controller2.handle(ButtonPress(name="TYPE"))
         controller2.handle(ButtonRelease(name="TYPE"))
         self.assertEqual(controller2.active_selection.notes, (60, 64, 67))
-        controller2.handle(EncoderDelta(delta=12))
-        self.assertEqual(controller2.active_selection.notes, (81, 84, 88))
+        controller2.handle(EncoderDelta(delta=16))
+        self.assertEqual(controller2.active_selection.notes, (88, 91, 95))
         self.assertEqual(controller2.active_selection.pad_index, 15)
-        self.assertEqual(controller2.display_value, 6)
-        self.assertEqual(controller2._melodic_window_start, 32)
+        self.assertEqual(controller2.display_value, 3)
+        self.assertEqual(controller2._melodic_window_start, 36)
+        self.assertEqual(controller2._melodic_note_at(0), 62)
 
     def test_melodic_picker_handles_pentatonic_and_minor_scales(self):
         pentatonic, _ = melodic_song(
@@ -1566,15 +1572,15 @@ class MelodicPickerTests(unittest.TestCase):
         self.assertEqual(
             notes,
             [
-                55, 57, 60, 62, 64,
-                67, 69, 72, 74, 76,
-                79, 81, 84, 86, 88,
-                91,
+                60, 62, 64, 67, 69,
+                72, 74, 76, 79, 81,
+                84, 86, 88, 91, 93,
+                96,
             ],
         )
         self.assertEqual(
             degrees,
-            [4, 5, 1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 1, 2, 3, 4],
+            [1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 1],
         )
 
         a_minor, _ = melodic_song(
@@ -1589,9 +1595,9 @@ class MelodicPickerTests(unittest.TestCase):
         self.assertEqual(
             notes,
             [
-                62, 64, 65, 67, 69, 71, 72,
-                74, 76, 77, 79, 81, 83, 84,
-                86, 88,
+                69, 71, 72, 74, 76, 77, 79,
+                81, 83, 84, 86, 88, 89, 91,
+                93, 95,
             ],
         )
 
@@ -1605,7 +1611,7 @@ class MelodicPickerTests(unittest.TestCase):
                 song=song, bridge=bridge
             )
             notes, _ = _press_each_pad(controller, bridge, surface)
-            self.assertEqual(notes, self.MAJOR_16_FROM_F2)
+            self.assertEqual(notes, self.MAJOR_16_FROM_C3)
 
     def test_refresh_picks_up_changed_song_root_and_scale(self):
         song, track = melodic_song(root_note=0)
@@ -1622,9 +1628,9 @@ class MelodicPickerTests(unittest.TestCase):
         self.assertEqual(
             notes,
             [
-                57, 59, 61, 63, 64, 66, 68,
-                69, 71, 73, 75, 76, 78, 80,
-                81, 83,
+                64, 66, 68, 69, 71, 73, 75,
+                76, 78, 80, 81, 83, 85, 87,
+                88, 90,
             ],
         )
 
@@ -1635,35 +1641,35 @@ class MelodicPickerTests(unittest.TestCase):
         self.assertEqual(
             notes,
             [
-                55, 57, 60, 62, 64,
-                67, 69, 72, 74, 76,
-                79, 81, 84, 86, 88,
-                91,
+                60, 62, 64, 67, 69,
+                72, 74, 76, 79, 81,
+                84, 86, 88, 91, 93,
+                96,
             ],
         )
 
         clip.scale_intervals = []
         controller.handle(Refresh())
         notes, _ = _press_each_pad(controller, bridge, surface)
-        self.assertEqual(notes, self.MAJOR_16_FROM_F2)
+        self.assertEqual(notes, self.MAJOR_16_FROM_C3)
 
     def test_pad_press_selects_note_and_auditions_held_through_bridge(self):
         song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
 
-        controller.handle(PadPress(index=11))  # second-octave root
+        controller.handle(PadPress(index=7))  # second-octave root
         self.assertEqual(controller.active_selection.notes, (72,))
-        self.assertEqual(controller.active_selection.pad_index, 11)
+        self.assertEqual(controller.active_selection.pad_index, 7)
         self.assertEqual(controller.active_selection.display_code, 1)
         self.assertEqual(controller.display_value, 1)
-        self.assertEqual(controller.pad_colour(11), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(7), PadColour.BRIGHT_GREEN)
         self.assertEqual(
-            controller.pad_colour(4), PadColour.DIM_WARM_YELLOW
+            controller.pad_colour(0), PadColour.DIM_WARM_YELLOW
         )
         self.assertEqual(bridge.events, [("on", 72, 100, 0)])
 
-        controller.handle(PadRelease(index=11))
+        controller.handle(PadRelease(index=7))
         self.assertEqual(
             bridge.events, [("on", 72, 100, 0), ("off", 72, 0)]
         )
@@ -1682,31 +1688,31 @@ class MelodicPickerTests(unittest.TestCase):
         )
         controller, surface, logs, backend = build_controller(song=song)
 
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(5), PadColour.DIM_BLUE)
-        self.assertEqual(controller.pad_colour(7), PadColour.DIM_GREEN)
-        self.assertEqual(controller.pad_colour(11), PadColour.BRIGHT_WARM_YELLOW)
-        self.assertEqual(controller.pad_colour(15), PadColour.DIM_FUCHSIA)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
+        self.assertEqual(controller.pad_colour(3), PadColour.DIM_GREEN)
+        self.assertEqual(controller.pad_colour(7), PadColour.BRIGHT_WARM_YELLOW)
+        self.assertEqual(controller.pad_colour(15), PadColour.DIM_BLUE)
 
-        controller.handle(PadPress(index=7))
-        self.assertEqual(controller.pad_colour(7), PadColour.BRIGHT_GREEN)
+        controller.handle(PadPress(index=3))
+        self.assertEqual(controller.pad_colour(3), PadColour.BRIGHT_GREEN)
         self.assertEqual(
-            controller.pad_colour(4), PadColour.DIM_WARM_YELLOW
+            controller.pad_colour(0), PadColour.DIM_WARM_YELLOW
         )
-        self.assertEqual(controller.pad_colour(11), PadColour.BRIGHT_WARM_YELLOW)
-        controller.handle(PadRelease(index=7))
+        self.assertEqual(controller.pad_colour(7), PadColour.BRIGHT_WARM_YELLOW)
+        controller.handle(PadRelease(index=3))
 
     def test_melodic_pad_press_without_bridge_still_selects_and_shows_degree(self):
         song, track = melodic_song(root_note=0)
         controller, surface, logs, backend = build_controller(song=song, bridge=None)
 
-        controller.handle(PadPress(index=8))  # G, degree 5
-        controller.handle(PadRelease(index=8))
+        controller.handle(PadPress(index=4))  # G, degree 5
+        controller.handle(PadRelease(index=4))
 
         self.assertEqual(controller.active_selection.notes, (67,))
         self.assertEqual(controller.active_selection.display_code, 5)
         self.assertEqual(controller.display_value, 5)
-        self.assertEqual(controller.pad_colour(8), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
 
     def test_encoder_scrolls_melodic_selection_and_clamps_at_midi_limits(self):
         song, track = melodic_song(root_note=0)
@@ -1716,18 +1722,18 @@ class MelodicPickerTests(unittest.TestCase):
         self.assertEqual(controller.active_selection.notes, (60,))
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.active_selection.notes, (62,))
-        self.assertEqual(controller.active_selection.pad_index, 5)
+        self.assertEqual(controller.active_selection.pad_index, 1)
         self.assertEqual(controller.active_selection.display_code, 2)
         self.assertEqual(controller.display_value, 2)
-        self.assertEqual(controller.pad_colour(5), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
         self.assertEqual(
-            controller.pad_colour(4), PadColour.DIM_WARM_YELLOW
+            controller.pad_colour(0), PadColour.DIM_WARM_YELLOW
         )
 
         # Moving past the window edge scrolls the 16-pad window by degrees.
         controller.handle(EncoderDelta(delta=6))
         self.assertEqual(controller.active_selection.notes, (72,))
-        self.assertEqual(controller.active_selection.pad_index, 11)
+        self.assertEqual(controller.active_selection.pad_index, 7)
         self.assertEqual(controller.display_value, 1)
 
         controller.handle(EncoderDelta(delta=9))
@@ -1772,8 +1778,8 @@ class MelodicPickerTests(unittest.TestCase):
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
 
-        controller.handle(PadPress(index=6))  # E, degree 3, active selection
-        controller.handle(PadRelease(index=6))
+        controller.handle(PadPress(index=2))  # E, degree 3, active selection
+        controller.handle(PadRelease(index=2))
         bridge.events.clear()
 
         controller.handle(ButtonPress(name="BROWSE"))
@@ -1815,19 +1821,19 @@ class MelodicPickerTests(unittest.TestCase):
         bridge = FakeNoteBridge()
         controller, surface, logs, backend = build_controller(song=song, bridge=bridge)
 
-        controller.handle(PadPress(index=7))  # F (65)
-        controller.handle(PadRelease(index=7))
+        controller.handle(PadPress(index=3))  # F (65)
+        controller.handle(PadRelease(index=3))
         controller.handle(ButtonPress(name="BROWSE"))
         controller.handle(PadPress(index=0))
         controller.handle(PadRelease(index=0))
         controller.handle(ButtonPress(name="BROWSE"))
-        controller.handle(PadPress(index=4))
-        controller.handle(PadRelease(index=4))
+        controller.handle(PadPress(index=0))
+        controller.handle(PadRelease(index=0))
 
         self.assertEqual(controller.pad_mode, PadMode.SELECT)
-        self.assertEqual(controller.pad_colour(7), PadColour.DIM_GREEN)
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(5), PadColour.DIM_BLUE)
+        self.assertEqual(controller.pad_colour(3), PadColour.DIM_GREEN)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
 
 
 class ChordsPickerTests(unittest.TestCase):
@@ -1849,16 +1855,16 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.button_led("TYPE"), LedState.BRIGHT)
         self.assertEqual(surface.button_leds["TYPE"], LedState.BRIGHT)
         self.assertEqual(controller.active_selection.notes, (60, 64, 67))
-        self.assertEqual(controller.active_selection.pad_index, 4)
+        self.assertEqual(controller.active_selection.pad_index, 0)
         self.assertEqual(controller.active_selection.display_code, 1)
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(5), PadColour.DIM_BLUE)
-        self.assertEqual(controller.pad_colour(10), PadColour.DIM_VIOLET)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
+        self.assertEqual(controller.pad_colour(6), PadColour.DIM_VIOLET)
         # All 16 pads present diatonic chords across octaves.
         self.assertEqual(
-            controller.pad_colour(11), PadColour.DIM_WARM_YELLOW
+            controller.pad_colour(7), PadColour.DIM_WARM_YELLOW
         )
-        self.assertEqual(controller.pad_colour(15), PadColour.DIM_FUCHSIA)
+        self.assertEqual(controller.pad_colour(15), PadColour.DIM_BLUE)
 
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(ButtonRelease(name="TYPE"))
@@ -1867,8 +1873,8 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.button_led("TYPE"), LedState.OFF)
         self.assertEqual(surface.button_leds["TYPE"], LedState.OFF)
         self.assertEqual(controller.active_selection.notes, (60,))
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(15), PadColour.DIM_FUCHSIA)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(15), PadColour.DIM_BLUE)
         self.assertEqual(bridge.events, [])
     def test_type_is_no_op_in_drum_mode_and_steps_mode(self):
         drum_rack = make_drum_rack((36, 37))
@@ -1911,12 +1917,13 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="TYPE"))
 
         expected_triads = [
-            (53, 57, 60), (55, 59, 62), (57, 60, 64), (59, 62, 65),
             (60, 64, 67), (62, 65, 69), (64, 67, 71), (65, 69, 72),
-            (67, 71, 74), (69, 72, 76), (71, 74, 77), (72, 76, 79),
-            (74, 77, 81), (76, 79, 83), (77, 81, 84), (79, 83, 86),
+            (67, 71, 74), (69, 72, 76), (71, 74, 77),
+            (72, 76, 79), (74, 77, 81), (76, 79, 83), (77, 81, 84),
+            (79, 83, 86), (81, 84, 88), (83, 86, 89),
+            (84, 88, 91), (86, 89, 93),
         ]
-        expected_degrees = [4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5]
+        expected_degrees = [1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, 1, 2]
         for index, expected in enumerate(expected_triads):
             bridge.events.clear()
             controller.handle(PadPress(index=index))
@@ -1962,17 +1969,17 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="TYPE"))
 
         self.assertEqual(controller.active_selection.notes, (62, 66, 69))
-        controller.handle(PadPress(index=5))
+        controller.handle(PadPress(index=1))
         self.assertEqual(
             [event[1] for event in bridge.events], [64, 67, 71]
         )
-        controller.handle(PadRelease(index=5))
+        controller.handle(PadRelease(index=1))
         bridge.events.clear()
-        controller.handle(PadPress(index=10))
+        controller.handle(PadPress(index=6))
         self.assertEqual(
             [event[1] for event in bridge.events], [73, 76, 79]
         )
-        controller.handle(PadRelease(index=10))
+        controller.handle(PadRelease(index=6))
 
         clip.root_note = 9
         clip.scale_name = "Minor"
@@ -1981,11 +1988,11 @@ class ChordsPickerTests(unittest.TestCase):
         self.assertEqual(controller.picker_mode, MelodicPickerMode.CHORDS)
         self.assertEqual(controller.active_selection.notes, (69, 72, 76))
         bridge.events.clear()
-        controller.handle(PadPress(index=5))
+        controller.handle(PadPress(index=1))
         self.assertEqual(
             [event[1] for event in bridge.events], [71, 74, 77]
         )
-        controller.handle(PadRelease(index=5))
+        controller.handle(PadRelease(index=1))
 
     def test_chord_picker_wraps_safely_for_non_seven_note_scales(self):
         song, track = melodic_song(
@@ -1999,12 +2006,11 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="TYPE"))
 
         expected_pentatonic = [
-            (55, 60, 64), (57, 62, 67), (60, 64, 69), (62, 67, 72),
-            (64, 69, 74), (67, 72, 76), (69, 74, 79), (72, 76, 81),
-            (74, 79, 84), (76, 81, 86), (79, 84, 88), (81, 86, 91),
-            (84, 88, 93), (86, 91, 96), (88, 93, 98), (91, 96, 100),
+            (60, 64, 69), (62, 67, 72), (64, 69, 74), (67, 72, 76),
+            (69, 74, 79), (72, 76, 81), (74, 79, 84), (76, 81, 86),
+            (79, 84, 88), (81, 86, 91), (84, 88, 93), (86, 91, 96),
+            (88, 93, 98), (91, 96, 100), (93, 98, 103), (96, 100, 105),
         ]
-        expected_degrees = [4, 5, 1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 1, 2, 3, 4]
         for index, expected in enumerate(expected_pentatonic):
             bridge.events.clear()
             controller.handle(PadPress(index=index))
@@ -2012,7 +2018,7 @@ class ChordsPickerTests(unittest.TestCase):
                 [event[1] for event in bridge.events], list(expected)
             )
             self.assertEqual(
-                controller.display_value, expected_degrees[index]
+                controller.display_value, index % 5 + 1
             )
             controller.handle(PadRelease(index=index))
 
@@ -2025,11 +2031,11 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(ButtonRelease(name="TYPE"))
         expected_three = [
-            (55, 64, 72), (60, 67, 76), (64, 72, 79),
-            (67, 76, 84), (72, 79, 88), (76, 84, 91),
-            (79, 88, 96), (84, 91, 100), (88, 96, 103),
-            (91, 100, 108), (96, 103, 112), (100, 108, 115),
-            (103, 112, 120), (108, 115, 124), (112, 120, 127),
+            (60, 67, 76), (64, 72, 79), (67, 76, 84),
+            (72, 79, 88), (76, 84, 91), (79, 88, 96),
+            (84, 91, 100), (88, 96, 103), (91, 100, 108),
+            (96, 103, 112), (100, 108, 115), (103, 112, 120),
+            (108, 115, 124), (112, 120, 127),
         ]
         for index, expected in enumerate(expected_three):
             bridge.events.clear()
@@ -2039,10 +2045,13 @@ class ChordsPickerTests(unittest.TestCase):
             )
             controller.handle(PadRelease(index=index))
         # Pads above the highest valid chord root are off and select nothing.
-        self.assertEqual(controller.pad_colour(15), PadColour.OFF)
+        self.assertTrue(
+            all(controller.pad_colour(index) == PadColour.OFF for index in range(14, 16))
+        )
         active_before = controller.active_selection
         display_before = controller.display_value
         bridge.events.clear()
+        controller.handle(PadPress(index=14))
         controller.handle(PadPress(index=15))
         self.assertEqual(controller.active_selection, active_before)
         self.assertEqual(controller.display_value, display_before)
@@ -2056,22 +2065,22 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(ButtonRelease(name="TYPE"))
 
-        controller.handle(PadPress(index=7))
+        controller.handle(PadPress(index=3))
 
         self.assertEqual(controller.active_selection.notes, (65, 69, 72))
-        self.assertEqual(controller.active_selection.pad_index, 7)
+        self.assertEqual(controller.active_selection.pad_index, 3)
         self.assertEqual(controller.active_selection.display_code, 4)
         self.assertEqual(controller.display_value, 4)
-        self.assertEqual(controller.pad_colour(7), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(3), PadColour.BRIGHT_GREEN)
         self.assertEqual(
-            controller.pad_colour(4), PadColour.DIM_WARM_YELLOW
+            controller.pad_colour(0), PadColour.DIM_WARM_YELLOW
         )
         self.assertEqual(
             bridge.events,
             [("on", 65, 100, 0), ("on", 69, 100, 0), ("on", 72, 100, 0)],
         )
 
-        controller.handle(PadRelease(index=7))
+        controller.handle(PadRelease(index=3))
         self.assertEqual(
             bridge.events,
             [
@@ -2092,13 +2101,13 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(ButtonRelease(name="TYPE"))
 
-        controller.handle(PadPress(index=9))
-        controller.handle(PadRelease(index=9))
+        controller.handle(PadPress(index=5))
+        controller.handle(PadRelease(index=5))
 
         self.assertEqual(controller.active_selection.notes, (69, 72, 76))
         self.assertEqual(controller.active_selection.display_code, 6)
         self.assertEqual(controller.display_value, 6)
-        self.assertEqual(controller.pad_colour(9), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(5), PadColour.BRIGHT_GREEN)
         self.assertIn(MISSING_BRIDGE_MESSAGE, logs)
 
     def test_chord_pad_colours_show_presence_hint_for_complete_chords_only(self):
@@ -2126,35 +2135,32 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="TYPE"))
 
         # Active degree 1 overrides its own presence hint.
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(5), PadColour.DIM_BLUE)
-        self.assertEqual(controller.pad_colour(6), PadColour.DIM_CYAN)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
+        self.assertEqual(controller.pad_colour(2), PadColour.DIM_CYAN)
+        # Higher-octave tonic chord roots keep the warm-yellow root hue.
         expected_roles = {
-            0: PadColour.DIM_BLUE,
-            1: PadColour.DIM_FUCHSIA,
-            2: PadColour.DIM_BLUE,
-            3: PadColour.DIM_VIOLET,
-            7: PadColour.DIM_BLUE,
-            8: PadColour.DIM_FUCHSIA,
-            9: PadColour.DIM_BLUE,
-            10: PadColour.DIM_VIOLET,
-            11: PadColour.DIM_WARM_YELLOW,
+            7: PadColour.DIM_WARM_YELLOW,
+            8: PadColour.DIM_BLUE,
+            9: PadColour.DIM_CYAN,
+            10: PadColour.DIM_BLUE,
+            11: PadColour.DIM_FUCHSIA,
             12: PadColour.DIM_BLUE,
-            13: PadColour.DIM_CYAN,
-            14: PadColour.DIM_BLUE,
-            15: PadColour.DIM_FUCHSIA,
+            13: PadColour.DIM_VIOLET,
+            14: PadColour.DIM_WARM_YELLOW,
+            15: PadColour.DIM_BLUE,
         }
         for index, expected in expected_roles.items():
             self.assertEqual(controller.pad_colour(index), expected)
 
         # Selecting degree 4 leaves the present tonic triad bright warm yellow.
-        controller.handle(PadPress(index=7))
-        controller.handle(PadRelease(index=7))
-        self.assertEqual(controller.pad_colour(7), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_WARM_YELLOW)
-        self.assertEqual(controller.pad_colour(5), PadColour.DIM_BLUE)
-        self.assertEqual(controller.pad_colour(6), PadColour.DIM_CYAN)
-        self.assertEqual(surface.pad_colours[4], PadColour.BRIGHT_WARM_YELLOW)
+        controller.handle(PadPress(index=3))
+        controller.handle(PadRelease(index=3))
+        self.assertEqual(controller.pad_colour(3), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_WARM_YELLOW)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
+        self.assertEqual(controller.pad_colour(2), PadColour.DIM_CYAN)
+        self.assertEqual(surface.pad_colours[0], PadColour.BRIGHT_WARM_YELLOW)
     def test_chord_presence_hint_updates_after_adding_chord_step(self):
         song, track = melodic_song(root_note=0)
         bridge = FakeNoteBridge()
@@ -2163,8 +2169,8 @@ class ChordsPickerTests(unittest.TestCase):
         )
         controller.handle(ButtonPress(name="TYPE"))
         controller.handle(ButtonRelease(name="TYPE"))
-        controller.handle(PadPress(index=5))  # degree 2 triad: 62, 65, 69
-        controller.handle(PadRelease(index=5))
+        controller.handle(PadPress(index=1))  # degree 2 triad: 62, 65, 69
+        controller.handle(PadRelease(index=1))
         controller.handle(ButtonPress(name="BROWSE"))
         bridge.events.clear()
 
@@ -2173,12 +2179,12 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(ButtonPress(name="BROWSE"))
 
         self.assertEqual(controller.pad_mode, PadMode.SELECT)
-        self.assertEqual(controller.pad_colour(5), PadColour.BRIGHT_GREEN)
-        controller.handle(PadPress(index=4))  # select degree 1
-        controller.handle(PadRelease(index=4))
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(5), PadColour.DIM_GREEN)
-        self.assertEqual(controller.pad_colour(6), PadColour.DIM_CYAN)
+        self.assertEqual(controller.pad_colour(1), PadColour.BRIGHT_GREEN)
+        controller.handle(PadPress(index=0))  # select degree 1
+        controller.handle(PadRelease(index=0))
+        self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_GREEN)
+        self.assertEqual(controller.pad_colour(2), PadColour.DIM_CYAN)
 
     def test_chord_presence_hint_scans_full_clip_beyond_first_bar(self):
         song, track = melodic_song(root_note=0)
@@ -2202,9 +2208,9 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(ButtonRelease(name="TYPE"))
 
         # Degree 2 is present anywhere in the clip, matching clip-wide hints.
-        self.assertEqual(controller.pad_colour(5), PadColour.DIM_GREEN)
+        self.assertEqual(controller.pad_colour(1), PadColour.DIM_GREEN)
         # Degree 3 has only two of three tones, so no presence brightness.
-        self.assertEqual(controller.pad_colour(6), PadColour.DIM_CYAN)
+        self.assertEqual(controller.pad_colour(2), PadColour.DIM_CYAN)
 
     def test_encoder_scrolls_chords_across_octaves(self):
         song, track = melodic_song(root_note=0)
@@ -2216,24 +2222,24 @@ class ChordsPickerTests(unittest.TestCase):
         controller.handle(EncoderDelta(delta=1))
         self.assertEqual(controller.display_value, 2)
         self.assertEqual(controller.active_selection.notes, (62, 65, 69))
-        self.assertEqual(controller.active_selection.pad_index, 5)
+        self.assertEqual(controller.active_selection.pad_index, 1)
 
-        controller.handle(PadPress(index=6))
-        controller.handle(PadRelease(index=6))
+        controller.handle(PadPress(index=2))
+        controller.handle(PadRelease(index=2))
         self.assertEqual(controller.active_selection.notes, (64, 67, 71))
         self.assertEqual(controller.active_selection.display_code, 3)
 
         controller.handle(EncoderDelta(delta=-1))
         self.assertEqual(controller.display_value, 2)
         self.assertEqual(controller.active_selection.notes, (62, 65, 69))
-        self.assertEqual(controller.active_selection.pad_index, 5)
+        self.assertEqual(controller.active_selection.pad_index, 1)
 
-        # Scroll to the first chord of the next octave (pad 12 = degree 1).
+        # Scroll to the first chord of the next octave (pad 8 = degree 1).
         controller.handle(EncoderDelta(delta=6))
         self.assertEqual(controller.active_selection.notes, (72, 76, 79))
-        self.assertEqual(controller.active_selection.pad_index, 11)
+        self.assertEqual(controller.active_selection.pad_index, 7)
         self.assertEqual(controller.active_selection.display_code, 1)
-        self.assertEqual(controller.pad_colour(11), PadColour.BRIGHT_GREEN)
+        self.assertEqual(controller.pad_colour(7), PadColour.BRIGHT_GREEN)
 
         # Scroll past the 16-pad window: window shifts, active stays on pad 16.
         controller.handle(EncoderDelta(delta=10))
@@ -2478,7 +2484,7 @@ class EncoderNavigationTests(unittest.TestCase):
                 self.assertEqual(
                     controller.active_selection.notes, initial_notes
                 )
-                self.assertEqual(controller.active_selection.pad_index, 4)
+                self.assertEqual(controller.active_selection.pad_index, 0)
                 self.assertEqual(controller.display_value, 101)
                 self.assertIsNone(track.clip_slots[0].clip)
                 self.assertTrue(
@@ -2496,7 +2502,7 @@ class EncoderNavigationTests(unittest.TestCase):
                     )
                 )
                 controller.handle(EncoderDelta(delta=1))
-                self.assertEqual(controller.active_selection.pad_index, 5)
+                self.assertEqual(controller.active_selection.pad_index, 1)
                 self.assertEqual(controller.display_value, 2)
 
     def test_held_step_clears_on_mode_clip_and_track_changes(self):
@@ -2537,7 +2543,7 @@ class EncoderNavigationTests(unittest.TestCase):
         self.assertEqual(controller.pad_mode, PadMode.SELECT)
         self.assertEqual(controller.display_value, 3)
         self.assertEqual(controller.active_selection.notes, (64,))
-        self.assertEqual(controller.active_selection.pad_index, 6)
+        self.assertEqual(controller.active_selection.pad_index, 2)
         self.assertEqual(controller.active_selection.display_code, 3)
 class EncoderPushAuditionTests(unittest.TestCase):
     def test_encoder_push_auditions_active_drum_voice_in_select_and_steps(self):
