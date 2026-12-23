@@ -806,7 +806,7 @@ class ChordVoicingEdgeTests(unittest.TestCase):
         controller.handle(PadRelease(index=3))
         self.assertEqual(controller.active_selection.notes, (72, 84))
         self.assertEqual(controller.active_selection.display_code, 1)
-        self.assertEqual(controller.pad_colour(14), PadColour.DIM_BLUE)
+        self.assertEqual(controller.pad_colour(14), PadColour.DIM_CYAN)
         self.assertEqual(controller.pad_colour(15), PadColour.OFF)
 
         bridge.events.clear()

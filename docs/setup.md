@@ -346,14 +346,19 @@ The values below are from `F1Main/feedback.py` (`PAD_COLOUR_MIDI_VALUES`):
 | PadColour semantic | Used in V1/V2 UI for | Raw value | F1 Indexed colour / state |
 |---|---|---:|---|
 | `OFF` | Empty pad / steps off / unavailable or out-of-range pad / overlay pads 13–16 | 0 | black dim (off) |
-| `DIM_BLUE` | Melodic non-tonic in-scale pads; Drum other populated pads; overlay non-selected root pads | 44 | blue dim |
-| `DIM_GREEN` | Melodic Notes non-tonic clip-present pads; Melodic Chords non-tonic pads with complete current voicing present; Drum populated present pads | 28 | green dim |
-| `DIM_WARM_YELLOW` | Melodic Notes tonic pads present in clip; Melodic Chords degree-1 chord-root pads with complete current voicing present (inactive) | 16 | warm yellow dim |
+| `DIM_BLUE` | Melodic non-role in-scale pads not present in clip; Drum other populated pads; overlay non-selected root pads | 44 | blue dim |
+| `DIM_GREEN` | Melodic non-role in-scale pads present in clip; Drum populated present pads | 28 | green dim |
+| `DIM_WARM_YELLOW` | Melodic root-role pads absent from clip (Notes root pitch; Chords chord-root degree 1 complete voicing absent) | 16 | warm yellow dim |
+| `DIM_CYAN` | Melodic third-role pads absent from clip | 36 | cyan dim |
+| `DIM_MINT` | Melodic fifth-role pads absent from clip | 32 | mint dim |
+| `DIM_VIOLET` | Melodic seventh-role pads absent from clip | 52 | violet dim |
 | `DIM_BLUE_GREY` | Steps mode: step not ON for the active selection but containing notes (other/partial) | 68 | white dim (grey) |
 | `BRIGHT_GREEN` | Select mode active selection; Steps ON step | 30 | green bright |
 | `BRIGHT_WHITE` | Defined in palette; not emitted | 70 | white bright |
-| `BRIGHT_WARM_YELLOW` | Melodic Notes tonic pads not in clip; Melodic Chords degree-1 chord-root pads without complete current voicing in clip; Scale/Key overlay selected root pad | 18 | warm yellow bright |
-| `CYAN` | Steps mode held step | 38 | cyan bright |
+| `BRIGHT_WARM_YELLOW` | Melodic root-role pads present in clip; Scale/Key overlay selected root pad | 18 | warm yellow bright |
+| `BRIGHT_MINT` | Melodic fifth-role pads present in clip | 34 | mint bright |
+| `BRIGHT_VIOLET` | Melodic seventh-role pads present in clip | 54 | violet bright |
+| `CYAN` | Steps mode held step; Melodic third-role pads present in clip | 38 | cyan bright |
 | `PLAYHEAD` | Steps mode playhead step | 22 | yellow bright |
 
 The script sends each pad's colour as
@@ -365,10 +370,10 @@ Mode = Indexed`; then update `PAD_COLOUR_MIDI_VALUES` in
 Semantics and precedence (what each colour means in the UI) are described in
 section 8 and the [control-framework quick reference](control-framework.md)
 section 8. Active selection and active Steps use `BRIGHT_GREEN`; the
-playhead uses `PLAYHEAD`; `BRIGHT_WARM_YELLOW` marks inactive tonic/root pads
-that are not present in the clip and the selected root pad in the Scale/Key
-overlay; `DIM_WARM_YELLOW` marks tonic/root pads present in the clip but
-inactive; `BRIGHT_WHITE` remains reserved in the palette table.
+playhead uses `PLAYHEAD`. For Melodic Notes/Chords, tonic chord-tone roles
+use bright role colours when present in the clip and dim role colours when
+absent; the Scale/Key overlay selected root pad uses `BRIGHT_WARM_YELLOW`;
+active selection always uses `BRIGHT_GREEN`. `BRIGHT_WHITE` remains reserved.
 
 ### 7.5 Button LED configuration
 
@@ -583,13 +588,18 @@ When the selected track is a non-Drum-Rack MIDI instrument:
   `1`–`7`) on the display, and auditions the note through the bridge as a
   held Note On (velocity 100) on press / Note Off on release. A missing
   bridge is safe: selection and display still work.
-- Pad colours (precedence: active selection > tonic/root > clip presence >
-  normal in-scale > off): active selection always bright green; inactive
-  tonic/root pitch pads (scale degree 1 across octaves, including short-scale
-  degree cycles) bright warm yellow when not present in the clip and dim warm
-  yellow when present in the clip; non-tonic in-scale pads dim blue;
-  non-tonic clip-present pads dim green; out-of-range pads off. Changing the
-  source root or scale changes the tonic pads to the new scale degree 1.
+- Pad colours (precedence: active selection > scale role > clip presence >
+  other in-scale > off): active selection always bright green.
+  Tonic-chord-tone roles are highlighted by colour: root warm yellow, third
+  cyan, fifth mint, seventh violet; role colour is **bright when the note is
+  present in the clip and dim when absent**. Rendered non-role in-scale pads
+  are dim green when present and dim blue when absent; out-of-range/off-scale
+  pads off. Role lookup uses the verified hybrid rule in
+  [scale-role-highlighting.md](scale-role-highlighting.md): 7+ note scales use
+  tertian degrees 1/3/5/7; 5-6 note scales use chord-tone intervals (with
+  altered fifth fallback only when no perfect fifth exists); Chromatic uses
+  root, major/minor third, perfect fifth, minor/major seventh. Changing root
+  or scale recomputes roles dynamically.
 - Encoder turn in Select **moves the active note by whole scale degrees**
   across the full in-scale MIDI range (one tick = one scale degree, clamped
   at the lowest/highest in-scale notes within MIDI 0–127). When the active
@@ -668,16 +678,16 @@ action.
   release. Missing bridge still allows selection/display. Pressing an
   unavailable chord pad reports `F1Main: no active selection` and does not
   audition or change selection.
-- Pad colours (precedence: active selection > tonic/root > clip presence >
-  normal in-scale > off): active chord bright green; inactive tonic
-  chord-root pads (chord-root degree 1 across octaves) bright warm yellow
-  when the complete current tonic chord voicing is not in the selected clip
-  and dim warm yellow when it is present in the clip; non-tonic chord pads
-  dim blue; non-tonic chord pads whose complete current formula/inversion
-  voicing appears anywhere in the selected clip (full clip range, not only
-  the first bar) dim green; out-of-range/unavailable pads off. Presence is
-  always evaluated against the current formula and inversion, so changing
-  S1 or S2 repaints tonic/presence hints for the new voicing.
+- Pad colours (precedence: active selection > scale role > clip presence >
+  other in-scale > off): active chord bright green. Inactive chord-root pads
+  are coloured by the root's scale role (root warm yellow, third cyan, fifth
+  mint, seventh violet), **bright when the complete current formula/inversion
+  voicing appears anywhere in the selected clip and dim when absent**.
+  Non-role in-scale chord roots are dim green when the complete current
+  voicing is present and dim blue when absent; out-of-range/unavailable pads
+  off. Presence is always evaluated against the current formula and inversion,
+  so changing S1 or S2 repaints role brightness/presence hints for the new
+  voicing.
 - Encoder turn moves the active chord root by whole scale degrees across the
   full range, scrolling the 16-pad window by degrees to keep it visible; the
   display shows the new root degree. The selected formula and inversion apply

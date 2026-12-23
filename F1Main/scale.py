@@ -26,6 +26,13 @@ class ChordFormulaFamily(Enum):
     CHROMATIC = "chromatic"
 
 
+class ScaleRole(Enum):
+    ROOT = "root"
+    THIRD = "third"
+    FIFTH = "fifth"
+    SEVENTH = "seventh"
+
+
 @dataclass(frozen=True)
 class ChordFormula:
     """Chord formula offsets above a chord root.
@@ -123,6 +130,63 @@ def normalize_scale_intervals(raw_intervals) -> tuple[int, ...]:
     return tuple(sorted(set(offsets)))
 
 
+def scale_note_role(intervals, offset) -> ScaleRole | None:
+    """Return the tertian/chord-tone role for a pitch-class offset.
+
+    - Chromatic (12-semitone): root, major/minor third, perfect fifth, and
+      minor/major seventh.
+    - 7+ note scales: tertian stack on scale degrees 1, 3, 5, 7.
+    - 5-6 note scales (pentatonic/blues/whole-tone): chord-tone interval
+      lookup; an altered fifth is highlighted only when no perfect fifth is
+      present (augmented fifth for major-third scales, diminished fifth for
+      minor-third scales).
+    """
+    try:
+        values = tuple(sorted({int(value) % 12 for value in intervals}))
+        offset = int(offset) % 12
+    except (TypeError, ValueError):
+        return None
+    if not values:
+        return None
+    if 0 not in values:
+        values = (0,) + values
+    if offset not in values:
+        return None
+    if values == CHROMATIC_SCALE_INTERVALS:
+        if offset == 0:
+            return ScaleRole.ROOT
+        if offset in (3, 4):
+            return ScaleRole.THIRD
+        if offset == 7:
+            return ScaleRole.FIFTH
+        if offset in (10, 11):
+            return ScaleRole.SEVENTH
+        return None
+    if len(values) >= 7:
+        roles = {0: ScaleRole.ROOT}
+        for index, role in (
+            (2, ScaleRole.THIRD),
+            (4, ScaleRole.FIFTH),
+            (6, ScaleRole.SEVENTH),
+        ):
+            if index < len(values):
+                roles[values[index]] = role
+        return roles.get(offset)
+    roles = {0: ScaleRole.ROOT}
+    for value in values:
+        if value in (3, 4):
+            roles[value] = ScaleRole.THIRD
+        if value in (10, 11):
+            roles[value] = ScaleRole.SEVENTH
+    if 7 in values:
+        roles[7] = ScaleRole.FIFTH
+    elif 4 in values and 8 in values:
+        roles[8] = ScaleRole.FIFTH
+    elif 3 in values and 6 in values:
+        roles[6] = ScaleRole.FIFTH
+    return roles.get(offset)
+
+
 @dataclass(frozen=True)
 class Scale:
     root_note: int  # pitch class 0..11
@@ -175,6 +239,13 @@ class Scale:
             return self.intervals.index(offset) + 1
         except ValueError:
             return None
+
+    def role_for_pitch(self, pitch: int) -> ScaleRole | None:
+        try:
+            offset = (int(pitch) - self.root_note) % 12
+        except (TypeError, ValueError):
+            return None
+        return scale_note_role(self.intervals, offset)
 
     def degree_position_for_pitch(self, pitch: int) -> int | None:
         """Return the absolute scale-degree index of ``pitch``, or None."""

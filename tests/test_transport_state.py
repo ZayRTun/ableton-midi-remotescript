@@ -543,7 +543,7 @@ class StateResetTests(unittest.TestCase):
         self.assertIs(backend.selected_device(), device)
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
-        self.assertEqual(controller.pad_colour(4), PadColour.DIM_BLUE)
+        self.assertEqual(controller.pad_colour(4), PadColour.DIM_MINT)
 
     def test_track_change_to_audio_or_empty_track_is_safe_and_reports(self):
         audio_track = FakeTrack(

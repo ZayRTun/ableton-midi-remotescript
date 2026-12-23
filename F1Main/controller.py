@@ -68,6 +68,7 @@ from .scale import (
     MIDI_MAX_NOTE,
     MIDI_MIN_NOTE,
     ChordFormulaFamily,
+    ScaleRole,
     build_scale_catalog,
     chord_formula_family,
     chord_formulas_for_family,
@@ -164,6 +165,21 @@ STEP_PARAMETER_LABELS = {
     StepParameter.RATCHET: "Ratchet",
     StepParameter.NUDGE: "Nudge",
 }
+
+
+_SCALE_ROLE_COLOURS = {
+    ScaleRole.ROOT: (PadColour.DIM_WARM_YELLOW, PadColour.BRIGHT_WARM_YELLOW),
+    ScaleRole.THIRD: (PadColour.DIM_CYAN, PadColour.CYAN),
+    ScaleRole.FIFTH: (PadColour.DIM_MINT, PadColour.BRIGHT_MINT),
+    ScaleRole.SEVENTH: (PadColour.DIM_VIOLET, PadColour.BRIGHT_VIOLET),
+}
+
+
+def _scale_role_colour(role, present: bool):
+    colours = _SCALE_ROLE_COLOURS.get(role)
+    if colours is None:
+        return None
+    return colours[1] if present else colours[0]
 
 
 def _default_step_parameter_for_mode(track_mode: TrackMode) -> StepParameter:
@@ -1699,12 +1715,6 @@ class SequencerController:
             return self._scale.root_note
         return self._working_root % 12
 
-    def _is_tonic_degree(self, degree: int) -> bool:
-        return (
-            self._scale is not None
-            and self._scale.degree_number(degree) == 1
-        )
-
     def _melodic_pad_colour(self, index: int) -> PadColour:
         note = self._melodic_note_at(index)
         if note is None:
@@ -1713,11 +1723,14 @@ class SequencerController:
         if selection is not None and index == selection.pad_index:
             return PadColour.BRIGHT_GREEN
         present = note in self._clip_pitches
-        degree = self._melodic_window_start + index
-        if self._is_tonic_degree(degree):
-            if present:
-                return PadColour.DIM_WARM_YELLOW
-            return PadColour.BRIGHT_WARM_YELLOW
+        role = (
+            self._scale.role_for_pitch(note)
+            if self._scale is not None
+            else None
+        )
+        role_colour = _scale_role_colour(role, present)
+        if role_colour is not None:
+            return role_colour
         if present:
             return PadColour.DIM_GREEN
         return PadColour.DIM_BLUE
@@ -1740,11 +1753,14 @@ class SequencerController:
         if active is not None and index == active.pad_index:
             return PadColour.BRIGHT_GREEN
         present = self._chord_is_present(selection)
-        degree = self._melodic_window_start + index
-        if self._is_tonic_degree(degree):
-            if present:
-                return PadColour.DIM_WARM_YELLOW
-            return PadColour.BRIGHT_WARM_YELLOW
+        role = None
+        if self._scale is not None:
+            degree = self._melodic_window_start + index
+            root_pitch = self._scale.degree_midi(degree)
+            role = self._scale.role_for_pitch(root_pitch)
+        role_colour = _scale_role_colour(role, present)
+        if role_colour is not None:
+            return role_colour
         if present:
             return PadColour.DIM_GREEN
         return PadColour.DIM_BLUE

@@ -97,9 +97,9 @@
   clip slot. Expected: Melodic Notes picker appears; pads 1–16 are 16
   consecutive scale degrees of Live's global scale starting at the root in
   octave 3 (C3 = MIDI 60 convention); the default active pad 1 (degree 1
-  root) is bright green, other inactive tonic/root degree-1 pads across
-  octaves are bright warm yellow, non-tonic in-scale pads dim blue,
-  out-of-range pads off.
+  root) is bright green; other pads show scale-role colours dim when absent
+  (root warm yellow, third cyan, fifth mint, seventh violet), non-role
+  in-scale pads dim blue, out-of-range pads off.
 - [ ] **M3 — Audio track**: Select Track C. Expected: pads off; controls are
   safe no-ops; status/log reports `F1Main: selected track has no MIDI
   instrument (audio or empty track)` when refreshed/used; no crash, no
@@ -171,22 +171,21 @@
 - [ ] **N1 — Scale picker layout**: Select Track B (Notes picker; TYPE LED
   off). Expected: pads 1–16 are 16 consecutive scale degrees of Live's global
   scale from the root at octave 3, ascending in pad order and wrapping into
-  higher octaves; pad 1 is active bright green; the other tonic/root degree-1
-  pads across octaves are bright warm yellow; non-tonic in-scale pads dim
-  blue; out-of-range pads off.
+  higher octaves; pad 1 is active bright green; other pads show dim role
+  colours when absent (root warm yellow, third cyan, fifth mint, seventh
+  violet), non-role in-scale pads dim blue; out-of-range pads off.
 - [ ] **N2 — Select note audition**: Press and hold a valid pad. Expected:
   its note sounds while held (bridge Note On velocity 100 on press, Note Off
   on release in Log.txt); it becomes active bright green; previous active
-  returns to its inactive role colour (bright warm yellow for an inactive
-  tonic not in the clip, dim warm yellow for a tonic present in the clip,
-  dim green for a non-tonic present in the clip, dim blue for other
-  non-tonic); display flashes its scale degree `1`–`7`
+  returns to its inactive role colour (bright/dim role colour by clip
+  presence; dim green for present non-role notes, dim blue for absent
+  non-role notes); display flashes its scale degree `1`–`7`
   (or `1`–`N` for non-7-note scales).
 - [ ] **N3 — Presence hint**: With a note for a pad's pitch in the selected
-  clip, return to Select. Expected: a non-tonic pad whose pitch is in the
-  clip shows dim green when inactive; a tonic/root pad whose pitch is in the
-  clip shows dim warm yellow when inactive; the active pad shows bright
-  green regardless of tonic/presence.
+  clip, return to Select. Expected: role pads (root/third/fifth/seventh)
+  become bright role-coloured when pitch is present and dim when absent;
+  non-role pads whose pitch is in the clip show dim green; active pad shows
+  bright green regardless of role/presence.
 - [ ] **N4 — Full-range note scroll**: Turn the encoder in Melodic Select.
   Expected: active selection moves by whole scale degrees; display flashes
   the new scale degree; moving past pad 16 or pad 1 scrolls the 16-degree
@@ -211,10 +210,9 @@
   pads** present diatonic chords in scale-degree order across octaves
   (pads 1–7 = degrees I–vii in the first octave, pads 8–14 = degrees 1–7 in
   the next octave, etc.; invalid out-of-range chords off); default
-  degree-1 triad bright green; other inactive tonic chord-root pads (degree
-  1 across octaves) bright warm yellow when the current tonic chord is not
-  in the clip; non-tonic chords dim blue; display unchanged until a pad
-  press. Tap TYPE again: TYPE LED off and Notes picker returns. Holding
+  degree-1 triad bright green; other pads show scale-role colours by chord
+  root (dim when the complete current voicing is absent; non-role pads dim
+  blue); display unchanged until a pad press. Tap TYPE again: TYPE LED off and Notes picker returns. Holding
   TYPE for 0.5 s instead opens the Scale/Key overlay (V1–V10 below).
 - [ ] **C2 — Chord audition (held together)**: In Chords, press and hold a
   chord pad. Expected: all chord tones sound together (Log.txt shows a
@@ -223,12 +221,11 @@
   green; display flashes chord degree `1`–`7`/`1`–`N`.
 - [ ] **C3 — Chord presence hint**: With a complete triad at a step
   anywhere in the selected clip (including beyond the first bar), return to
-  Select Chords. Expected: a non-tonic complete degree chord pad shows dim
-  green when inactive; a tonic chord-root pad (degree 1) whose complete
-  current triad is present shows dim warm yellow when inactive; active
-  chord bright green; other degree pads dim blue. A partial chord (missing
-  one or more tones) does not show a presence change (it stays dim blue for
-  non-tonic and bright warm yellow for inactive tonic).
+  Select Chords. Expected: a non-role complete degree chord pad shows dim
+  green when inactive; role pads (root/third/fifth/seventh by chord root)
+  show bright role colour when the complete current voicing is present and
+  dim when absent; active chord bright green. A partial chord does not
+  brighten role colours and does not turn non-role pads dim green.
 - [ ] **C4 — Encoder scroll in Chords**: Turn encoder in Select Chords.
   Expected: active chord root moves by whole scale degrees across octaves;
   the 16-pad chord window scrolls to keep it visible; display flashes the
@@ -876,38 +873,28 @@ root selector palette).
   report `F1Main: Scale/Key overlay is active; tap TYPE to exit`; formula
   and inversion state do not change in either case, and S1 LED continues to
   reflect the retained formula state.
-- [ ] **V21 — Melodic Notes tonic/root colour roles and precedence**: On
-  Track B in Melodic Notes Select with the Major scale and root C, confirm
-  default active pad 1 (degree 1) is bright green and other inactive
-  tonic/root degree-1 pads across octaves (pad 8 in the default 16-pad
-  window) are bright warm yellow; non-tonic in-scale pads are dim blue. Put a
-  tonic note (e.g. C4/root octave 4) at a step in the selected clip and
-  return to Select: that tonic pad is dim warm yellow when inactive; a
-  non-tonic pad whose note is in the clip is dim green while other non-tonic
-  pads stay dim blue. Select a tonic pad: active selection bright green
-  overrides the dim warm yellow presence colour; deselect/select another pad:
-  the tonic pad returns to dim warm yellow. Change root or scale and confirm
-  the active-selection pad 1 stays bright green, the new tonic pads across
-  octaves switch to bright/dim warm yellow, and any out-of-range pad stays
-  off. With a short/pentatonic scale, confirm the degree-1 pads at each
-  degree-cycle boundary (e.g. every 5th pad for pentatonic) are warm yellow
-  and active selection still wins.
-- [ ] **V22 — Melodic Chords tonic chord-root colours and voicing-aware
-  presence**: On Track B in Melodic Chords Select, confirm inactive tonic
-  chord-root pads (chord-root degree 1 across octaves, e.g. pads 1 and 8 in
-  the default window) are bright warm yellow when the current tonic chord is
-  not in the clip, non-tonic chord pads are dim blue, and unavailable
-  high-octave pads are off. Put a complete non-tonic chord (e.g. degree 2
-  triad) at a step anywhere in the clip (including beyond the first bar) and
-  confirm that pad is dim green when inactive; a partial chord is not dim
-  green. Put the complete current tonic chord at a step and confirm an
-  inactive tonic pad is dim warm yellow; select it and confirm active bright
-  green overrides. Press S1 and S2 to change formula/inversion: confirm
-  presence and tonic dim/bright warm yellow follow the new complete voicing
-  (root triad vs seventh vs inversion not present returns tonic pad to bright
-  warm yellow and non-tonic to dim blue). Put a complete first-inversion
-  tonic triad in the clip and select S2 inversion 1: inactive tonic pad is
-  dim warm yellow only when the complete current voicing matches.
+- [ ] **V21 — Melodic Notes scale-role colours and brightness**: On Track B
+  in Melodic Notes Select with Major scale/root C, confirm active pad 1
+  (root) is bright green; inactive root pads are dim warm yellow, third pads
+  dim cyan, fifth pads dim mint, seventh pads dim violet, other in-scale pads
+  dim blue, out-of-range pads off. Put root, third, fifth, and seventh notes
+  in the selected clip: those role pads become bright (warm yellow, cyan,
+  mint, violet); non-role clip note stays dim green; active selection remains
+  bright green over any role/presence. Change root/scale: roles recompute
+  (major/minor/modes, pentatonic/blues, whole tone, diminished, Chromatic as
+  documented in `scale-role-highlighting.md`); short/exotic scales highlight
+  only roles present in the scale.
+- [ ] **V22 — Melodic Chords scale-role colours and voicing-aware
+  brightness**: On Track B in Melodic Chords Select with Major/C, confirm
+  chord-root pads show role colours dim when the complete current voicing is
+  absent: root warm yellow, third cyan, fifth mint, seventh violet; non-role
+  pads dim blue; unavailable pads off. Put complete chords at steps (e.g.
+  degree 2 triad, degree 3 triad, degree 1 triad): matching pads become dim
+  green (non-role) or bright role colour (role pads). Change S1 formula/S2
+  inversion: role brightness and non-role presence follow the new complete
+  voicing; partial chords do not brighten. Active selection stays bright
+  green. Verify pentatonic/blues/whole-tone/diminished/Chromatic role patterns
+  against the research note.
 - [ ] **V23 — Overlay, Drum, and Steps colour regression**: Open the Scale/Key
   overlay and confirm selected root pad bright warm yellow (`BRIGHT_WARM_YELLOW`),
   other root pads 1-12 dim blue, pads 13-16 off. On Track A (Drum) confirm

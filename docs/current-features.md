@@ -144,6 +144,14 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 
 - Pads pick and audition the active selection: Drum voice, melodic note, or
   diatonic chord.
+- Melodic scale-role colours (Notes and Chords): tonic chord tones are
+  highlighted by role (root warm yellow, third cyan, fifth mint, seventh
+  violet); brightness shows presence in the selected clip (bright = present,
+  dim = absent). Active selection remains bright green. Non-role in-scale
+  pads are dim blue (dim green when present). The role rule is hybrid:
+  7+ note scales use tertian degrees 1/3/5/7; 5-6 note/pentatonic/blues scales
+  use chord-tone intervals; Chromatic uses root, major/minor third, perfect
+  fifth, minor/major seventh. See [scale-role-highlighting.md](scale-role-highlighting.md).
 - Encoder turn scrolls the active selection.
 - Drum Select:
   - 16 pads show a 16-note Drum Rack page (pad 1 bottom-left = page start
@@ -800,7 +808,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (631 tests).
+  (638 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.
