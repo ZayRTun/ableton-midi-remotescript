@@ -144,6 +144,7 @@ class ShiftPage:
         self._capture_used = False
         self._reverse_used = False
         self._size_used = False
+        self._type_press_consumed = False
         self._s_encoder_used = set()
 
         self._pad_colours = [None] * SHIFT_PAD_COUNT
@@ -812,7 +813,14 @@ class ShiftPage:
 
     # -- Buttons and LEDs ----------------------------------------------
     def _handle_button_press(self, name: str) -> None:
-        if name not in SHIFT_BUTTON_NAMES or name in self._pressed_buttons:
+        if name not in SHIFT_BUTTON_NAMES:
+            return
+        if name in self._pressed_buttons:
+            if name == "TYPE":
+                # A previous TYPE release was missed. Recover immediately so
+                # the next press still toggles instead of staying stuck.
+                self._type_press_consumed = True
+                self._toggle_control_layer()
             return
         if name == "ENCODER_PUSH" and "TYPE" in self._pressed_buttons:
             # TYPE + ENCODER_PUSH panic gesture on the session page.
@@ -855,7 +863,10 @@ class ShiftPage:
             if not used:
                 self._toggle_recording()
         elif name == "TYPE":
-            self._toggle_control_layer()
+            if self._type_press_consumed:
+                self._type_press_consumed = False
+            else:
+                self._toggle_control_layer()
         elif name == "REVERSE":
             used = self._reverse_used
             self._reverse_used = False
@@ -1011,10 +1022,12 @@ class ShiftPage:
                 else LedState.DIM
             )
         if name == "TYPE":
+            # F1 button LEDs in MIDI mode are binary (off/on); DIM is not
+            # distinguishable from BRIGHT, so use OFF for Mixer.
             return (
                 LedState.BRIGHT
                 if self._control_layer is ShiftControlLayer.DEVICE
-                else LedState.DIM
+                else LedState.OFF
             )
         if name == "REVERSE":
             state = safe_call(
@@ -1506,4 +1519,5 @@ class ShiftPage:
         self._capture_used = False
         self._reverse_used = False
         self._size_used = False
+        self._type_press_consumed = False
         self._s_encoder_used.clear()

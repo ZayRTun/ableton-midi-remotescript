@@ -1197,8 +1197,9 @@ authoritative details are in [current-features.md](current-features.md).
 ### Modes and Session Window navigation
 
 - [ ] Default Shift mode is Session mode: Clip Grid pads + Mixer K/F; BROWSE LED
-      dim, TYPE LED dim. BROWSE tap opens Track/Device mode (Track Controls +
-      Device Controls; both LEDs bright). TYPE tap overrides K/F independently.
+      dim, TYPE LED off. BROWSE tap opens Track/Device mode (Track Controls +
+      Device Controls; both LEDs bright). TYPE tap overrides K/F independently
+      (TYPE off in Mixer, bright in Device Controls).
 - [ ] Plain encoder turn moves session window one track at a time left/right
       and clamps at first/last track page; display/status show new window.
 - [ ] Hold BROWSE + encoder moves one scene row up/down and clamps at first/

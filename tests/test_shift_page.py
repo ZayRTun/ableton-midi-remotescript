@@ -291,7 +291,7 @@ class ShiftPageLayerTests(unittest.TestCase):
         controller, surface, logs, backend = build_controller(song)
         activate_shift(controller)
         self.assertEqual(controller.shift_button_led("BROWSE"), LedState.DIM)
-        self.assertEqual(controller.shift_button_led("TYPE"), LedState.DIM)
+        self.assertEqual(controller.shift_button_led("TYPE"), LedState.OFF)
 
         tap_shift_button(controller, "BROWSE")
         self.assertEqual(controller.shift_pad_layer, ShiftPadLayer.TRACK_CONTROLS)
@@ -303,7 +303,7 @@ class ShiftPageLayerTests(unittest.TestCase):
         tap_shift_button(controller, "TYPE")
         self.assertEqual(controller.shift_pad_layer, ShiftPadLayer.TRACK_CONTROLS)
         self.assertEqual(controller.shift_control_layer, ShiftControlLayer.MIXER)
-        self.assertEqual(controller.shift_button_led("TYPE"), LedState.DIM)
+        self.assertEqual(controller.shift_button_led("TYPE"), LedState.OFF)
         self.assertIn("Mixer layer", surface.status_messages[-1])
 
         tap_shift_button(controller, "BROWSE")
@@ -312,6 +312,28 @@ class ShiftPageLayerTests(unittest.TestCase):
         self.assertEqual(controller.shift_button_led("BROWSE"), LedState.DIM)
         self.assertIn("Session mode", surface.status_messages[-1])
 
+
+    def test_type_stale_press_recovers_without_waiting_for_release(self):
+        song, tracks, _returns = make_shift_song(4, 4, 2)
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+        self.assertEqual(controller.shift_control_layer, ShiftControlLayer.MIXER)
+
+        # First press has no release (lost release). Next press must still
+        # toggle immediately; its release must not toggle a second time.
+        controller.handle(shift_button("TYPE"))
+        controller.handle(shift_button("TYPE"))
+        self.assertEqual(controller.shift_control_layer, ShiftControlLayer.DEVICE)
+        self.assertEqual(controller.shift_button_led("TYPE"), LedState.BRIGHT)
+        controller.handle(shift_button_release("TYPE"))
+        self.assertEqual(controller.shift_control_layer, ShiftControlLayer.DEVICE)
+
+        # Normal press/release still toggles once on release.
+        controller.handle(shift_button("TYPE"))
+        self.assertEqual(controller.shift_control_layer, ShiftControlLayer.DEVICE)
+        controller.handle(shift_button_release("TYPE"))
+        self.assertEqual(controller.shift_control_layer, ShiftControlLayer.MIXER)
+        self.assertEqual(controller.shift_button_led("TYPE"), LedState.OFF)
 
 class ShiftNavigationTests(unittest.TestCase):
     def test_encoder_navigates_one_track_at_a_time_and_clamps(self):
