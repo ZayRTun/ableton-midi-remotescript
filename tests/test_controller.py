@@ -1948,7 +1948,7 @@ class ChordsPickerTests(unittest.TestCase):
             8: PadColour.DIM_BLUE,
             9: PadColour.DIM_CYAN,
             10: PadColour.DIM_BLUE,
-            11: PadColour.DIM_MINT,
+            11: PadColour.DIM_FUCHSIA,
             12: PadColour.DIM_BLUE,
             13: PadColour.DIM_VIOLET,
             14: PadColour.DIM_WARM_YELLOW,

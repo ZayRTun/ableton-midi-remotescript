@@ -527,7 +527,7 @@ class ScaleChangeResetTests(unittest.TestCase):
 
         _tap_type(controller)
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
-        self.assertEqual(controller.pad_colour(11), PadColour.DIM_MINT)
+        self.assertEqual(controller.pad_colour(11), PadColour.DIM_FUCHSIA)
         for index in range(12, 16):
             self.assertEqual(controller.pad_colour(index), PadColour.OFF)
 

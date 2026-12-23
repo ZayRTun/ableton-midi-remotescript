@@ -11,7 +11,7 @@ active scale using distinct colours:
 |---|---|
 | Root / tonic | warm yellow |
 | Third | cyan |
-| Fifth | mint |
+| Fifth | fuchsia |
 | Seventh | violet |
 | Other in-scale note | dim blue (dim green when present in clip) |
 | Active selection | bright green (always wins) |
@@ -58,7 +58,9 @@ lookup depends on the scale's construction:
    - Third: `+3` or `+4`
    - Fifth: `+7`; if the scale has no perfect fifth, use augmented fifth `+8`
      for major-third scales or diminished fifth `+6` for minor-third scales
-   - Seventh: `+10` or `+11`
+   - Seventh: `+10` or `+11` (a seventh-like colour; in non-heptatonic
+     scales such as Whole Tone this is a pragmatic chord-colour highlight,
+     not a claim that the scale has a strict diatonic seventh degree)
 4. **Very short/exotic scales**:
    Use only the chord-tone intervals that actually exist in the scale; if a
    role is absent, that pad is not highlighted as a role.
@@ -86,13 +88,34 @@ Examples of the reasoning verified by tests:
 
 - Major pentatonic has no seventh degree/interval, so only root/third/fifth
   highlight.
-- Minor blues has both a blue b5 (`6`) and perfect fifth (`7`); only the
-  perfect fifth is a standard chord tone and highlights as fifth.
+- Minor blues has both a blue b5 (`6`) and perfect fifth (`7`); this UI
+  highlights the perfect fifth as the chord fifth and leaves the b5 as a
+  non-role blue note. That is a deliberate chord-tone highlighting choice,
+  not a claim that b5 is unimportant to blues language.
 - Locrian has no perfect fifth but has diminished fifth `6`; degree 5 is
   highlighted as the altered fifth.
 - Whole Tone has no perfect fifth; its augmented fifth `8` is highlighted as
   the fifth, matching the augmented triad/whole-tone dominant colour.
-- Diminished scales produce a diminished-seventh stack `0, 3, 6, 9`.
+- Diminished scales produce a diminished-seventh stack `0, 3, 6, 9`:
+  - Half-whole Dim `(0, 1, 3, 4, 6, 7, 9, 10)` zero-based positions
+    0/2/4/6 = `0, 3, 6, 9`.
+  - Whole-half Dim `(0, 2, 3, 5, 6, 8, 9, 11)` zero-based positions
+    0/2/4/6 = `0, 3, 6, 9`.
+  Interval lists are normalized/sorted before indexing, so rotations do not
+  break the degree stack.
+- The catalog's Melodic Minor is the ascending/jazz form
+  `(0, 2, 3, 5, 7, 9, 11)` (minor third + major seventh); classical
+  descending melodic minor is a different collection and is not what Live's
+  catalog entry represents.
 
 The tests check role presence/absence directly, and colour tests check
 bright/dim presence and active-selection precedence on F1 pads.
+
+
+## Colour visibility note
+
+F1 Indexed values used: root warm yellow `16/18`, third cyan `36/38`,
+fifth fuchsia `64/66`, seventh violet `52/54`, active selection bright green
+`30`, clip-present non-role dim green `28`, non-role dim blue `44`. The fifth
+uses fuchsia rather than mint (`32/34`) because mint is immediately adjacent
+to active-selection bright green and cyan in the Indexed palette.

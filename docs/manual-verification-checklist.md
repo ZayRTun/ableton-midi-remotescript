@@ -98,7 +98,7 @@
   consecutive scale degrees of Live's global scale starting at the root in
   octave 3 (C3 = MIDI 60 convention); the default active pad 1 (degree 1
   root) is bright green; other pads show scale-role colours dim when absent
-  (root warm yellow, third cyan, fifth mint, seventh violet), non-role
+  (root warm yellow, third cyan, fifth fuchsia, seventh violet), non-role
   in-scale pads dim blue, out-of-range pads off.
 - [ ] **M3 — Audio track**: Select Track C. Expected: pads off; controls are
   safe no-ops; status/log reports `F1Main: selected track has no MIDI
@@ -172,7 +172,7 @@
   off). Expected: pads 1–16 are 16 consecutive scale degrees of Live's global
   scale from the root at octave 3, ascending in pad order and wrapping into
   higher octaves; pad 1 is active bright green; other pads show dim role
-  colours when absent (root warm yellow, third cyan, fifth mint, seventh
+  colours when absent (root warm yellow, third cyan, fifth fuchsia, seventh
   violet), non-role in-scale pads dim blue; out-of-range pads off.
 - [ ] **N2 — Select note audition**: Press and hold a valid pad. Expected:
   its note sounds while held (bridge Note On velocity 100 on press, Note Off
@@ -876,10 +876,10 @@ root selector palette).
 - [ ] **V21 — Melodic Notes scale-role colours and brightness**: On Track B
   in Melodic Notes Select with Major scale/root C, confirm active pad 1
   (root) is bright green; inactive root pads are dim warm yellow, third pads
-  dim cyan, fifth pads dim mint, seventh pads dim violet, other in-scale pads
+  dim cyan, fifth pads dim fuchsia, seventh pads dim violet, other in-scale pads
   dim blue, out-of-range pads off. Put root, third, fifth, and seventh notes
   in the selected clip: those role pads become bright (warm yellow, cyan,
-  mint, violet); non-role clip note stays dim green; active selection remains
+  fuchsia, violet); non-role clip note stays dim green; active selection remains
   bright green over any role/presence. Change root/scale: roles recompute
   (major/minor/modes, pentatonic/blues, whole tone, diminished, Chromatic as
   documented in `scale-role-highlighting.md`); short/exotic scales highlight
@@ -887,7 +887,7 @@ root selector palette).
 - [ ] **V22 — Melodic Chords scale-role colours and voicing-aware
   brightness**: On Track B in Melodic Chords Select with Major/C, confirm
   chord-root pads show role colours dim when the complete current voicing is
-  absent: root warm yellow, third cyan, fifth mint, seventh violet; non-role
+  absent: root warm yellow, third cyan, fifth fuchsia, seventh violet; non-role
   pads dim blue; unavailable pads off. Put complete chords at steps (e.g.
   degree 2 triad, degree 3 triad, degree 1 triad): matching pads become dim
   green (non-role) or bright role colour (role pads). Change S1 formula/S2

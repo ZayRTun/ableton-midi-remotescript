@@ -350,13 +350,13 @@ The values below are from `F1Main/feedback.py` (`PAD_COLOUR_MIDI_VALUES`):
 | `DIM_GREEN` | Melodic non-role in-scale pads present in clip; Drum populated present pads | 28 | green dim |
 | `DIM_WARM_YELLOW` | Melodic root-role pads absent from clip (Notes root pitch; Chords chord-root degree 1 complete voicing absent) | 16 | warm yellow dim |
 | `DIM_CYAN` | Melodic third-role pads absent from clip | 36 | cyan dim |
-| `DIM_MINT` | Melodic fifth-role pads absent from clip | 32 | mint dim |
+| `DIM_FUCHSIA` | Melodic fifth-role pads absent from clip | 64 | fuchsia dim |
 | `DIM_VIOLET` | Melodic seventh-role pads absent from clip | 52 | violet dim |
 | `DIM_BLUE_GREY` | Steps mode: step not ON for the active selection but containing notes (other/partial) | 68 | white dim (grey) |
 | `BRIGHT_GREEN` | Select mode active selection; Steps ON step | 30 | green bright |
 | `BRIGHT_WHITE` | Defined in palette; not emitted | 70 | white bright |
 | `BRIGHT_WARM_YELLOW` | Melodic root-role pads present in clip; Scale/Key overlay selected root pad | 18 | warm yellow bright |
-| `BRIGHT_MINT` | Melodic fifth-role pads present in clip | 34 | mint bright |
+| `BRIGHT_FUCHSIA` | Melodic fifth-role pads present in clip | 66 | fuchsia bright |
 | `BRIGHT_VIOLET` | Melodic seventh-role pads present in clip | 54 | violet bright |
 | `CYAN` | Steps mode held step; Melodic third-role pads present in clip | 38 | cyan bright |
 | `PLAYHEAD` | Steps mode playhead step | 22 | yellow bright |
@@ -591,7 +591,7 @@ When the selected track is a non-Drum-Rack MIDI instrument:
 - Pad colours (precedence: active selection > scale role > clip presence >
   other in-scale > off): active selection always bright green.
   Tonic-chord-tone roles are highlighted by colour: root warm yellow, third
-  cyan, fifth mint, seventh violet; role colour is **bright when the note is
+  cyan, fifth fuchsia, seventh violet; role colour is **bright when the note is
   present in the clip and dim when absent**. Rendered non-role in-scale pads
   are dim green when present and dim blue when absent; out-of-range/off-scale
   pads off. Role lookup uses the verified hybrid rule in
@@ -681,7 +681,7 @@ action.
 - Pad colours (precedence: active selection > scale role > clip presence >
   other in-scale > off): active chord bright green. Inactive chord-root pads
   are coloured by the root's scale role (root warm yellow, third cyan, fifth
-  mint, seventh violet), **bright when the complete current formula/inversion
+  fuchsia, seventh violet), **bright when the complete current formula/inversion
   voicing appears anywhere in the selected clip and dim when absent**.
   Non-role in-scale chord roots are dim green when the complete current
   voicing is present and dim blue when absent; out-of-range/unavailable pads
@@ -1302,7 +1302,7 @@ if the hardware/Live differs.
 | # | Item | Implemented assumption | What to verify on Live 12.1.11 / F1 | If different, adjust |
 |---|---|---|---|---|
 | 1 | Controller Editor encoder turn and display CCs | Encoder turn = CC 42, relative/endless: values 1–63 = clockwise/next, 65–127 = counter-clockwise/previous (`value − 128`), 0/64 = no move. Display = CC 43 output on channel 13 (script sends `0xBC, 43, value`). | Use a MIDI monitor plus the functional checklist: turning the encoder changes selection/octave/parameter; display shows transient/parameter values (no running-step display). Confirm CC 42/43 assignments in Controller Editor. | Update `ENCODER_TURN_CC` / `DISPLAY_CC` in `F1Main/control_map.py`; if the F1's relative format differs (e.g. absolute or a different relative encoding), update `encoder_turn_delta` in `F1Main/midi_translation.py`; if the display is Note-velocity-driven or different, update `F1MidiOutput.show_display` in `F1Main/midi_output.py`. Keep `REGISTERED_CCS` in sync if input CCs change. |
-| 2 | Indexed pad palette and dim bits | `Color Mode = Indexed`, `LED On = For MIDI In`; Controller Editor manual Indexed values in `F1Main/feedback.py`: `OFF=0`, `DIM_BLUE=44`, `DIM_GREEN=28`, `DIM_WARM_YELLOW=16`, `DIM_BLUE_GREY=68`, `BRIGHT_GREEN=30`, `BRIGHT_WHITE=70`, `BRIGHT_WARM_YELLOW=18`, `CYAN=38`, `PLAYHEAD=22`. | Observe pad colours in Select and Steps modes (active, tonic/root warm yellow bright/dim, non-tonic presence dim green, other pads dim blue, on/off, held cyan, playhead) and confirm each semantic is visually distinct and matches section 7.4's intent. | Update `PAD_COLOUR_MIDI_VALUES` in `F1Main/feedback.py` and the table in section 7.4; no controller logic change needed. If Indexed mode behaves differently, measure the raw values sent by the script for each semantic and map them accordingly. |
+| 2 | Indexed pad palette and dim bits | `Color Mode = Indexed`, `LED On = For MIDI In`; Controller Editor manual Indexed values in `F1Main/feedback.py`: `OFF=0`, `DIM_BLUE=44`, `DIM_GREEN=28`, `DIM_WARM_YELLOW=16`, `DIM_CYAN=36`, `DIM_FUCHSIA=64`, `DIM_VIOLET=52`, `DIM_BLUE_GREY=68`, `BRIGHT_GREEN=30`, `BRIGHT_WHITE=70`, `BRIGHT_WARM_YELLOW=18`, `BRIGHT_FUCHSIA=66`, `BRIGHT_VIOLET=54`, `CYAN=38`, `PLAYHEAD=22`. | Observe pad colours in Select and Steps modes (active bright green, root/third/fifth/seventh role colours bright when present/dim when absent, non-role presence dim green, other pads dim blue, on/off, held cyan, playhead) and confirm each semantic is visually distinct and matches section 7.4's intent. | Update `PAD_COLOUR_MIDI_VALUES` in `F1Main/feedback.py` and the table in section 7.4; no controller logic change needed. If Indexed mode behaves differently, measure the raw values sent by the script for each semantic and map them accordingly. |
 | 3 | Live 12.1.11 recording LOM call | Empty slot: `slot.fire(record_length=4.0)` (fallback `slot.fire()` on `TypeError`). Existing MIDI clip: `slot.fire()` with `Song.session_record = True` overdubs. Track armed first. | CAPTURE on empty MIDI slot creates a 1-bar clip and records pads; CAPTURE on existing clip overdubs without replacing; check clip/transport state. | Adjust `LomLiveBackend.start_recording_into_selected_slot` in `F1Main/backend.py`. If `record_length` is ignored or rejected, or Live needs `slot.create_clip(4.0)` before firing on an empty slot, implement that. If existing-clip fire replaces rather than overdubs, switch to the appropriate Live session-record/arm path (e.g. Push's `session_recording_component` pattern) there. |
 | 4 | Live 12.1.11 `RecordingQuantization` enum names | `Live.Song.RecordingQuantization` (fallback `Live.RecordingQuantization`, then type of current value) with aliases in `LIVE_RECORDING_QUANTIZATION_ALIASES` and documented order `Off`, `1/4`, `1/8`, `1/8T`, `1/8+1/8T`, `1/16`, `1/16T`, `1/16+1/16T`, `1/32`. | Set QUANT choices while recording and confirm Live's `midi_recording_quantization` follows; Record OFF restores the previous value (including `1/8+1/8T` / `1/16+1/16T` if set before). Check Log.txt for errors. | Inspect the runtime enum member names in Live 12.1.11 and add correct alias spellings to `LIVE_RECORDING_QUANTIZATION_ALIASES` in `F1Main/backend.py` (and update the order only if Live's order differs). |
 | 5 | Additional hardware observations | Display formats values 0–99 literally and 100–127 as `00`–`27` + dot; bank display sends integer 1–NN; `Song.view.add_highlighted_clip_slot_listener` / `highlighted_clip_slot` observer is attempted at startup. | Confirm display formatting for 100–127 (QUANT `108`/`116`, velocity 100–127) and bank numbers; watch Log.txt for `F1Main: could not observe Song.view.highlighted_clip_slot`; confirm selecting another clip slot refreshes the Steps grid (the listener, scene/track hooks, or playback poll should trigger refresh). | If display formatting differs, adjust `show_display`/code mapping in `F1Main/midi_output.py`; if the clip-slot observer is unavailable in Live 12.1.11, add a suitable refresh trigger in `F1Main/main.py` (or document that selecting a slot can require a scene/track refresh) and update the checklist note. |

@@ -145,7 +145,7 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 - Pads pick and audition the active selection: Drum voice, melodic note, or
   diatonic chord.
 - Melodic scale-role colours (Notes and Chords): tonic chord tones are
-  highlighted by role (root warm yellow, third cyan, fifth mint, seventh
+  highlighted by role (root warm yellow, third cyan, fifth fuchsia, seventh
   violet); brightness shows presence in the selected clip (bright = present,
   dim = absent). Active selection remains bright green. Non-role in-scale
   pads are dim blue (dim green when present). The role rule is hybrid:

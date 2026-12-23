@@ -170,7 +170,7 @@ STEP_PARAMETER_LABELS = {
 _SCALE_ROLE_COLOURS = {
     ScaleRole.ROOT: (PadColour.DIM_WARM_YELLOW, PadColour.BRIGHT_WARM_YELLOW),
     ScaleRole.THIRD: (PadColour.DIM_CYAN, PadColour.CYAN),
-    ScaleRole.FIFTH: (PadColour.DIM_MINT, PadColour.BRIGHT_MINT),
+    ScaleRole.FIFTH: (PadColour.DIM_FUCHSIA, PadColour.BRIGHT_FUCHSIA),
     ScaleRole.SEVENTH: (PadColour.DIM_VIOLET, PadColour.BRIGHT_VIOLET),
 }
 

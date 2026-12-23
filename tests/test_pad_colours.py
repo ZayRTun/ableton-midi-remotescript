@@ -145,7 +145,7 @@ class ScaleRolePadColourTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
         # Third/fifth/root present in clip -> bright role colours.
         self.assertEqual(controller.pad_colour(2), PadColour.CYAN)
-        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_MINT)
+        self.assertEqual(controller.pad_colour(4), PadColour.BRIGHT_FUCHSIA)
         self.assertEqual(controller.pad_colour(7), PadColour.BRIGHT_WARM_YELLOW)
         # Seventh absent in clip -> dim violet; other octave third absent dim cyan.
         self.assertEqual(controller.pad_colour(6), PadColour.DIM_VIOLET)
@@ -172,7 +172,7 @@ class ScaleRolePadColourTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
         self.assertEqual(controller.pad_colour(2), PadColour.CYAN)
-        self.assertEqual(controller.pad_colour(4), PadColour.DIM_MINT)
+        self.assertEqual(controller.pad_colour(4), PadColour.DIM_FUCHSIA)
         self.assertEqual(controller.pad_colour(6), PadColour.DIM_VIOLET)
         self.assertEqual(controller.pad_colour(7), PadColour.DIM_WARM_YELLOW)
 
@@ -190,7 +190,7 @@ class ScaleRolePadColourTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(1), PadColour.DIM_CYAN)
         self.assertEqual(controller.pad_colour(2), PadColour.DIM_BLUE)
         self.assertEqual(controller.pad_colour(3), PadColour.DIM_BLUE)
-        self.assertEqual(controller.pad_colour(4), PadColour.DIM_MINT)
+        self.assertEqual(controller.pad_colour(4), PadColour.DIM_FUCHSIA)
         self.assertEqual(controller.pad_colour(5), PadColour.DIM_VIOLET)
 
     def test_chromatic_role_highlighting(self):
@@ -204,7 +204,7 @@ class ScaleRolePadColourTests(unittest.TestCase):
         self.assertEqual(controller.pad_colour(0), PadColour.BRIGHT_GREEN)
         self.assertEqual(controller.pad_colour(3), PadColour.DIM_CYAN)
         self.assertEqual(controller.pad_colour(4), PadColour.DIM_CYAN)
-        self.assertEqual(controller.pad_colour(7), PadColour.DIM_MINT)
+        self.assertEqual(controller.pad_colour(7), PadColour.DIM_FUCHSIA)
         self.assertEqual(controller.pad_colour(10), PadColour.DIM_VIOLET)
         self.assertEqual(controller.pad_colour(11), PadColour.DIM_VIOLET)
         self.assertEqual(controller.pad_colour(1), PadColour.DIM_BLUE)
