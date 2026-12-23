@@ -1298,9 +1298,11 @@ authoritative details are in [current-features.md](current-features.md).
       volume with no jump. Moving back below 108 responds normally. Verify
       send knobs (`K1–K4`), lane pan (`S1–S4`+encoder), and Device Controls
       faders are not capped at 108.
-- [ ] K1–K4 control selected Send Slot for visible tracks 1–4; `SIZE`+encoder
-      cycles Send A/B/... with wrap; `SIZE` tap shows Send slot; display and
-      status show `Send slot N/M — Send A` and `F1: Track N Send A — value`.
+- [ ] K1–K4 control selected Send Slot for visible tracks 1–4; `SIZE` tap
+      cycles Send A/B/... forward with wrap; display and status show
+      `Send slot N/M — Send A` and `F1: Track N Send A — value`.
+      `SIZE`+encoder is a no-op in Mixer layer (still cycles devices in
+      Device Controls layer).
       Value scaling re-seeds on send slot/track window change; no return tracks
       reports `F1: no sends available`.
 - [ ] Hold S1–S4 + encoder adjusts lane pan in every Shift layer: clockwise

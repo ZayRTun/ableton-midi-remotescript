@@ -1176,9 +1176,7 @@ class ShiftMixerTests(unittest.TestCase):
         activate_shift(controller)
         self.assertEqual(controller.shift_page.send_index, 0)
 
-        controller.handle(shift_button("SIZE"))
-        controller.handle(shift_encoder(1))
-        controller.handle(shift_button_release("SIZE"))
+        tap_shift_button(controller, "SIZE")
         self.assertEqual(controller.shift_page.send_index, 1)
         self.assertEqual(controller.shift_display_value, 2)
         self.assertEqual(surface.status_messages[-1], "F1: Send slot 2/3 — Send B")
@@ -1194,19 +1192,19 @@ class ShiftMixerTests(unittest.TestCase):
             "F1: Track 1 Send B",
         )
 
-        # Wrapping works in both directions.
-        controller.handle(shift_button("SIZE"))
-        controller.handle(shift_encoder(1))
-        controller.handle(shift_button_release("SIZE"))
+        # SIZE tap cycles forward with wrap; SIZE+encoder is a no-op in Mixer.
+        tap_shift_button(controller, "SIZE")
         self.assertEqual(controller.shift_page.send_index, 2)
+        tap_shift_button(controller, "SIZE")
+        self.assertEqual(controller.shift_page.send_index, 0)
+        self.assertEqual(controller.shift_display_value, 1)
+        self.assertIn("Send slot 1/3 — Send A", surface.status_messages[-1])
+
         controller.handle(shift_button("SIZE"))
         controller.handle(shift_encoder(1))
         controller.handle(shift_button_release("SIZE"))
         self.assertEqual(controller.shift_page.send_index, 0)
-
-        tap_shift_button(controller, "SIZE")
-        self.assertEqual(controller.shift_display_value, 1)
-        self.assertIn("Send slot 1/3 — Send A", surface.status_messages[-1])
+        self.assertEqual(controller.shift_track_offset, 0)
 
     def test_no_sends_is_safe_and_reports_status(self):
         song, tracks, _returns = make_shift_song(4, 4, 0)
@@ -1215,12 +1213,12 @@ class ShiftMixerTests(unittest.TestCase):
 
         controller.handle(shift_knob(0, 64))
         self.assertIn(NO_SENDS_MESSAGE, surface.status_messages)
+        tap_shift_button(controller, "SIZE")
+        self.assertIn(NO_SENDS_MESSAGE, surface.status_messages)
         controller.handle(shift_button("SIZE"))
         controller.handle(shift_encoder(1))
         controller.handle(shift_button_release("SIZE"))
-        self.assertIn(NO_SENDS_MESSAGE, surface.status_messages)
-        tap_shift_button(controller, "SIZE")
-        self.assertIn(NO_SENDS_MESSAGE, surface.status_messages)
+        self.assertEqual(controller.shift_page.send_index, 0)
 
     def test_send_slot_change_reengages_value_scaling(self):
         song, tracks, _returns = make_shift_song(4, 4, 2)
@@ -1237,9 +1235,7 @@ class ShiftMixerTests(unittest.TestCase):
         controller.handle(shift_knob(0, 0))
         self.assertAlmostEqual(send_a.value, 0.0)
 
-        controller.handle(shift_button("SIZE"))
-        controller.handle(shift_encoder(1))
-        controller.handle(shift_button_release("SIZE"))
+        tap_shift_button(controller, "SIZE")
         self.assertEqual(controller.shift_page.send_index, 1)
         # First CC after send target change seeds without jumping Send B.
         controller.handle(shift_knob(0, 127))

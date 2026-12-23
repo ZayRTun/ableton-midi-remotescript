@@ -876,7 +876,10 @@ class ShiftPage:
             used = self._size_used
             self._size_used = False
             if not used:
-                self._show_size_context()
+                if self._control_layer is ShiftControlLayer.DEVICE:
+                    self._show_size_context()
+                else:
+                    self._cycle_send_slot(1)
         elif name in S_BUTTONS:
             used = name in self._s_encoder_used
             self._s_encoder_used.discard(name)
@@ -958,49 +961,37 @@ class ShiftPage:
             safe_call(reset)
 
     def _show_size_context(self) -> None:
-        if self._control_layer is ShiftControlLayer.DEVICE:
-            devices = self._selected_track_devices()
-            if not devices:
-                self._show_info(NO_TRACK_DEVICES_MESSAGE)
-                return
-            index = self._selected_device_index(devices)
-            device = devices[index]
-            name = self._device_name(device)
-            bank = safe_call(
-                self._device_controls.current_bank,
-                TrackMode.NONE,
-                None,
-                True,
-                default=None,
-            )
-            self._display.show(index + 1)
-            message = "F1: Device %d/%d — %s" % (
-                index + 1,
-                len(devices),
-                name,
-            )
-            if bank is not None:
-                message += " — bank %d/%d %s" % (
-                    bank.number,
-                    bank.count,
-                    bank.name,
-                )
-            else:
-                message += " — no parameters"
-            self._show_info(message)
+        if self._control_layer is not ShiftControlLayer.DEVICE:
             return
-        count = self._send_count()
-        if count <= 0:
-            self._show_info(NO_SENDS_MESSAGE)
+        devices = self._selected_track_devices()
+        if not devices:
+            self._show_info(NO_TRACK_DEVICES_MESSAGE)
             return
-        self._ensure_send_index()
-        names = self._send_names()
-        self._display.show(self._send_index + 1)
-        name = names[self._send_index] if self._send_index < len(names) else "Send"
-        self._show_info(
-            "F1: Send slot %d/%d — %s"
-            % (self._send_index + 1, count, name)
+        index = self._selected_device_index(devices)
+        device = devices[index]
+        name = self._device_name(device)
+        bank = safe_call(
+            self._device_controls.current_bank,
+            TrackMode.NONE,
+            None,
+            True,
+            default=None,
         )
+        self._display.show(index + 1)
+        message = "F1: Device %d/%d — %s" % (
+            index + 1,
+            len(devices),
+            name,
+        )
+        if bank is not None:
+            message += " — bank %d/%d %s" % (
+                bank.number,
+                bank.count,
+                bank.name,
+            )
+        else:
+            message += " — no parameters"
+        self._show_info(message)
 
     def _button_led_for(self, name: str) -> LedState:
         if name == "SYNC":
@@ -1096,8 +1087,7 @@ class ShiftPage:
             self._size_used = True
             if self._control_layer is ShiftControlLayer.DEVICE:
                 self._navigate_device(delta)
-            else:
-                self._cycle_send_slot(delta)
+            # In Mixer layer SIZE+encoder is a no-op; SIZE tap cycles sends.
             return
         self._move_track(delta)
 

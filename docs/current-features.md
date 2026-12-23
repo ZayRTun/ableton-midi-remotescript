@@ -708,7 +708,7 @@ Vertical lane columns, bottom -> top pads:
   F: ...`). In Mixer layer it is a safe no-op with status
   `F1: Parameter bank requires Device Controls layer`; CAPTURE tap still toggles
   record on release when no encoder turn occurred.
-- `SIZE` + encoder in Mixer layer selects the send slot instead.
+- In Mixer layer `SIZE` + encoder is a no-op; `SIZE` tap cycles the send slot.
 - Missing selected-track devices/banks report safe statuses (no devices,
   no context device parameter, device select failure).
 
@@ -723,8 +723,9 @@ Vertical lane columns, bottom -> top pads:
   uncapped. Status `F1: <Track> Volume — <0-108>`; display 0-108 for volume.
 - K1-K4 = send level of the visible lane tracks 1-4 for the selected **Send
   Slot** (Send A, Send B, ... dynamically for all return tracks; Lite normally
-  has 2). `SIZE` + encoder cycles send slots with wrap; `SIZE` tap shows current
-  send slot (`F1: Send slot N/M — Send A`); display shows 1-based slot index.
+  has 2). `SIZE` tap cycles send slots forward with wrap (`F1: Send slot N/M —
+  Send A`); display shows 1-based slot index. `SIZE` + encoder is a no-op in
+  Mixer layer (it still cycles devices in Device Controls layer).
   Knobs use value scaling and reset scaling on send-slot/track-window changes.
   Status `F1: <Track> <Send X> — <0-127>`. No return tracks/sends: safe status
   `F1: no sends available`.
@@ -774,7 +775,7 @@ Vertical lane columns, bottom -> top pads:
 - `TYPE` / `BROWSE` / `REVERSE`: release-time toggles; holding BROWSE with
   encoder or a Clip Grid pad, CAPTURE with a Clip Grid pad, or REVERSE with a
   Clip Grid pad suppresses that press's tap toggle.
-- `SIZE`: tap shows context; hold + encoder cycles device or send slot.
+- `SIZE`: in Device Controls tap shows device/bank context and hold + encoder cycles devices; in Mixer tap cycles the send slot and hold + encoder is a no-op.
 - Shift page buttons/LEDs/display are fully page-isolated from Basic page
   feedback CCs; status bar messages are shared.
 - The Shift page layout and window offsets survive Basic/Shift switching;

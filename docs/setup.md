@@ -1272,7 +1272,8 @@ section 7.7. Authoritative detailed behaviour is in
 - Mixer: faders = visible track volumes, **capped at 108** (`108/127` normalized
   volume; values above 108 clamp to 108 and status/display cap at 108; cap
   applies only to track-volume faders, not sends/pan/device controls); knobs =
-  send level for selected send slot (`SIZE`+encoder cycles Send A/B/...);
+  send level for selected send slot (`SIZE` tap cycles Send A/B/... with wrap;
+  `SIZE`+encoder is a no-op in Mixer layer);
   `S1`-`S4`+encoder = lane pans in
   all Shift layers; value scaling on faders and send knobs; `S1`-`S4` tap stops
   the lane's clip on release if encoder not turned (S LED blinks bright ↔ off
