@@ -190,8 +190,12 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 - Melodic Select:
   - `S1`: chord formula cycle (1-8 scale-bound, 1-15 Chromatic), with LED.
   - `S2`: shared chord inversion cycle 0-1-2.
-  - `S3`: octave down.
-  - `S4`: octave up.
+  - `S3`: jump the whole 16-pad window down one octave; keep the same local
+    pad position (F2-G4 -> F1-G3, active pad 5 C3 -> C2).
+  - `S4`: jump the whole 16-pad window up one octave; keep the same local pad
+    position (F2-G4 -> F3-G5, active pad 5 C3 -> C4). Same window jump in
+    Chords mode, moving the chord root by an octave while retaining formula and
+    inversion. Clamps at MIDI limits; no wrap.
 - Formula/inversion indices are retained separately per family and reset only
   on script reload.
 
@@ -813,7 +817,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (640 tests).
+  (641 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

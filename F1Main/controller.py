@@ -2522,23 +2522,48 @@ class SequencerController:
             self._report_status(NO_TRACK_MODE_MESSAGE)
             return
         before = self._active_selection
-        self._cycle_melodic_selection(
-            int(direction) * self._scale.degree_count
+        local_index = (
+            int(before.pad_index)
+            if before is not None
+            and 0 <= int(before.pad_index) < PAD_COUNT
+            else 0
         )
-        after = self._active_selection
-        if after == before:
+        count = max(1, int(self._scale.degree_count))
+        old_start = self._melodic_window_start
+        target_start = self._clamp_melodic_window(
+            old_start + (1 if direction > 0 else -1) * count
+        )
+        if target_start == old_start:
             self._show_info(
                 "F1: Octave limit — %s" % self._scale_summary()
             )
             return
-        label = (
-            self._selection_label(after)
-            if after is not None
-            else self._scale_summary()
-        )
+        self._melodic_window_start = target_start
+        after = self._selection_at(local_index)
+        if after is None:
+            candidates = sorted(
+                range(PAD_COUNT),
+                key=lambda index: abs(index - local_index),
+            )
+            for candidate in candidates:
+                after = self._selection_at(candidate)
+                if after is not None:
+                    break
+        if after is None:
+            self._melodic_window_start = old_start
+            self._show_info(
+                "F1: Octave limit — %s" % self._scale_summary()
+            )
+            return
+        self._active_selection = after
+        self._render_pads()
+        self._show_display(after.display_code)
         self._show_info(
             "F1: Octave %s — %s"
-            % ("down" if direction < 0 else "up", label)
+            % (
+                "down" if direction < 0 else "up",
+                self._selection_label(after),
+            )
         )
 
     def _on_steps_s_press(self, name: str) -> None:

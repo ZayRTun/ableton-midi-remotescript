@@ -24,7 +24,7 @@ from tests.fakes.live import (
     FakeTrack,
 )
 from tests.fakes.surface import FakeNoteBridge
-from tests.fixtures import FakeClock, build_controller
+from tests.fixtures import FakeClock, build_controller, melodic_song
 
 
 CATALOG = [
@@ -1111,6 +1111,47 @@ class SelectOctaveTests(unittest.TestCase):
         self.assertEqual(c.active_selection.notes[0], 72)
         c.handle(ButtonPress(name="S3"))
         self.assertEqual(c.active_selection.notes[0], 60)
+
+    def test_s3_s4_jump_whole_16_pad_window_by_octave_keeping_pad(self):
+        song, track = melodic_song(root_note=0)
+        controller, surface, logs, backend = build_controller(song=song)
+        initial_window = [
+            controller._melodic_note_at(index) for index in range(16)
+        ]
+        self.assertEqual(initial_window[0], 53)  # F2
+        self.assertEqual(initial_window[15], 79)  # G4
+        self.assertEqual(controller.active_selection.notes, (60,))
+        self.assertEqual(controller.active_selection.pad_index, 4)  # C3 pad 5
+
+        controller.handle(ButtonPress(name="S4"))
+        controller.handle(ButtonRelease(name="S4"))
+
+        shifted_window = [
+            controller._melodic_note_at(index) for index in range(16)
+        ]
+        self.assertEqual(shifted_window[0], 65)  # F3
+        self.assertEqual(shifted_window[15], 91)  # G5
+        self.assertEqual(controller.active_selection.notes, (72,))  # C4 pad 5
+        self.assertEqual(controller.active_selection.pad_index, 4)
+        self.assertIn("Octave up", surface.status_messages[-1])
+
+        controller.handle(ButtonPress(name="S3"))
+        controller.handle(ButtonRelease(name="S3"))
+        self.assertEqual(
+            [controller._melodic_note_at(index) for index in range(16)],
+            initial_window,
+        )
+        self.assertEqual(controller.active_selection.notes, (60,))
+        self.assertEqual(controller.active_selection.pad_index, 4)
+
+        # Chords jump the whole chord-root window and keep the same pad.
+        _tap(controller, "TYPE")
+        controller.handle(ButtonPress(name="S4"))
+        controller.handle(ButtonRelease(name="S4"))
+        self.assertEqual(controller.active_selection.notes, (72, 76, 79))
+        self.assertEqual(controller.active_selection.pad_index, 4)
+        self.assertEqual(controller._melodic_note_at(0), 65)
+        self.assertEqual(controller._melodic_note_at(15), 91)
 
     def test_drum_select_s3_s4_report_octave_unavailable(self):
         track = _make_track(drums=True)

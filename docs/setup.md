@@ -6,7 +6,7 @@
 > [Current F1 Sequencer Reference](current-features.md) for the authoritative
 > current behaviour: device utility parameters are filtered and banks switch
 > with CAPTURE + encoder (remembered per track+device, value scaling, display
-> values); Select S3/S4 are octave down/up; Steps mode now has
+> values); Select S3/S4 jump the whole 16-pad melodic window down/up one octave (same pad position); Steps mode now has
 > 64 steps/pages, auto-follow, loop-length control, explicit page-copy tiling,
 > per-step event editing/clear semantics, mode-dependent SIZE defaults,
 > Gate sub-steps 25/50/75 and Slide, status-bar hints, and the TB-303 rack
@@ -617,6 +617,11 @@ When the selected track is a non-Drum-Rack MIDI instrument:
   into it first. In V2 you can change both the root note and scale from the
   F1 Scale/Key overlay (section 8.12); a root or scale change never
   transposes existing clip notes or other clips.
+- `S3`/`S4` jump the whole 16-pad melodic window (Notes and Chords) down/up
+  one octave while keeping the same local pad position: F2-G4 -> F1-G3 on S3
+  (pad 5 C3 -> C2) and F2-G4 -> F3-G5 on S4 (pad 5 C3 -> C4). Chord mode moves
+  the chord root by the same octave and retains formula/inversion. Repeated
+  presses clamp at MIDI limits with no wrap.
 - Encoder push auditions the active selection as a short note.
 
 ### 8.4 Select mode: Melodic Chords
@@ -1351,7 +1356,7 @@ if the hardware/Live differs.
 | Encoder turns wrong direction / does nothing | Encoder turn configured absolute or different relative format. | Set encoder turn CC 42 on channel 13, type relative/endless; expected values 1–63 clockwise, 65–127 counter-clockwise, 0/64 ignored. Adjust `encoder_turn_delta` in `F1Main/midi_translation.py` if the F1 encoding differs. |
 | Knob/fader changes don't move device parameter | No context device (Drum pad chain empty / no blue-hand device), parameter write failed, or partial last bank slot unused. | Check status messages `NO_CONTEXT_DEVICE_MESSAGE` / `PARAMETER_WRITE_FAILED_MESSAGE`; ensure Melodic track has a device selected (blue hand) or Drum active pad has a device in its first chain. Value scaling moves the parameter immediately; the first CC after script startup only seeds the physical control position. Check the display value while moving. |
 | CAPTURE + encoder doesn't change device bank | No context device/parameters, or only one bank (display/status still shows bank `1/1`). | Check status `F1: Parameter bank N/M — ...` and `NO_CONTEXT_DEVICE_MESSAGE`; bank state is remembered per track+device during the session. Hold CAPTURE while turning encoder; a CAPTURE tap on release still toggles record. |
-| S3/S4 do nothing | In Select outside Melodic mode, or in the overlay Live's catalog call failed or the destination bank repeats the current scale. | In Melodic Select S3/S4 shift octave down/up; in Steps they select pages 1–4; in overlay they switch scale banks (skipping empty banks). Device banks are switched with CAPTURE + encoder. |
+| S3/S4 do nothing | In Select outside Melodic mode, or in the overlay Live's catalog call failed or the destination bank repeats the current scale. | In Melodic Select S3/S4 jump the whole 16-pad window down/up one octave keeping the same pad position; in Steps they select pages 1–4; in overlay they switch scale banks (skipping empty banks). Device banks are switched with CAPTURE + encoder. |
 | Scale does not change from the overlay | Selected clip scale write/readback failed, pending update while no clip, or selected scale already active. | Check status message: `F1Main: failed to set clip scale name` means the clip write failed and the overlay stays open for retry; no message and no change on an already-active scale is the documented no-op. Confirm `get_all_scales_ordered()` availability in Log.txt if the catalog fell back. |
 | CAPTURE doesn't record / no clip | In Steps mode, audio/unsupported slot, no track/slot, bridge missing, or Live LOM recording call needs adjustment. | Press CAPTURE in Select mode on a valid MIDI track+slot; confirm status isn't `RECORD_UNAVAILABLE_MESSAGE`/`RECORD_FAILED_MESSAGE`. Ensure bridge/IAC routed. Verify `slot.fire(record_length=4.0)` / overdub behavior on Live 12.1.11 and adjust `start_recording_into_selected_slot` if needed (section 9, item 3). |
 | QUANT doesn't change Live's value | QUANT pressed while stopped (by design) or recording quantization enum mapping failed. | While stopped, QUANT only stores the F1 choice; it applies to Live on Record ON (or immediately if already recording). Check Log.txt for `RECORD_FAILED_MESSAGE`; verify enum aliases (section 9, item 4). |

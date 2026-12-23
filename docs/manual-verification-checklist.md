@@ -185,6 +185,13 @@
   become bright role-coloured when pitch is present and dim when absent;
   non-role pads whose pitch is in the clip show dim green; active pad shows
   bright green regardless of role/presence.
+- [ ] **N3b — Octave window jump**: In Melodic Select Notes, start with active
+  pad 5 C3 in the F2-G4 window. Press S4. Expected: pads 1-16 show F3-G5 and
+  pad 5 is C4 (same pad position); display shows degree 1 and status
+  `Octave up`. Press S3. Expected: window returns to F2-G4 with pad 5 C3.
+  Repeat S4 until the MIDI limit: window stops at the limit, no wrap.
+  Switch to Chords and repeat: the whole chord-root window and active chord
+  root jump one octave while keeping formula/inversion and pad position.
 - [ ] **N4 — Full-range note scroll**: Turn the encoder in Melodic Select.
   Expected: active selection moves by whole scale degrees without any
   16-pad/page limit; display flashes the new degree; moving past pad 16 or
@@ -998,7 +1005,8 @@ authoritative details are in [current-features.md](current-features.md).
       filtered: K1 starts on the first real parameter; banks switch with
       CAPTURE + encoder, persist per track+device, and use value scaling with
       parameter values on the display.
-- [ ] Melodic Select S3/S4 shift octave down/up; Drum Select S3/S4 report the
+- [ ] Melodic Select S3/S4 jump the whole 16-pad window down/up one octave
+      keeping the same pad position; Drum Select S3/S4 report the
       octave-unavailable message. Overlay S3/S4 still switch scale banks.
 
 ### Per-clip scale and status feedback
