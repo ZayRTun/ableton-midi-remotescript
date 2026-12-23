@@ -572,7 +572,8 @@ beside `TraktorKontrolF1.ncs`.
 - **TYPE** tap overrides the K/F layer independently (Device Controls <-> Mixer)
   without changing the pad layer.
 - LEDs: BROWSE dim in Clip Grid / bright in Track Controls; TYPE off in Mixer /
-  bright in Device Controls (F1 buttons are binary off/on in MIDI mode).
+  bright in Device Controls; SIZE bright while held, off otherwise (F1 buttons
+  are binary off/on in MIDI mode).
 - Basic Select/Steps/overlay state is untouched while Shift is active.
 
 ### 7.3 Session Window and navigation
@@ -823,7 +824,7 @@ Vertical lane columns, bottom -> top pads:
 ## 8. Testing
 
 - Headless unit tests: `PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest discover -s tests`
-  (645 tests).
+  (646 tests).
 - Tests cover controller logic against fake Live objects, backend mapping,
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.

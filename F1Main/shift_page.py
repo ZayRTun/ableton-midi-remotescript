@@ -847,6 +847,8 @@ class ShiftPage:
             self._cycle_quantization()
         elif name == "ENCODER_PUSH":
             self._stop_all_clips()
+        elif name == "SIZE":
+            self._render_feedback()
 
     def _handle_button_release(self, name: str) -> None:
         if name not in self._pressed_buttons:
@@ -880,6 +882,7 @@ class ShiftPage:
                     self._show_size_context()
                 else:
                     self._cycle_send_slot(1)
+            self._render_feedback()
         elif name in S_BUTTONS:
             used = name in self._s_encoder_used
             self._s_encoder_used.discard(name)
@@ -1018,6 +1021,12 @@ class ShiftPage:
             return (
                 LedState.BRIGHT
                 if self._control_layer is ShiftControlLayer.DEVICE
+                else LedState.OFF
+            )
+        if name == "SIZE":
+            return (
+                LedState.BRIGHT
+                if "SIZE" in self._pressed_buttons
                 else LedState.OFF
             )
         if name == "REVERSE":

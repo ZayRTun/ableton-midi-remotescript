@@ -389,7 +389,8 @@ whose LED state the script drives need **LED On = `For MIDI In`**:
 | CAPTURE | Bright while recording, off otherwise. |
 | SYNC | Bright while `Song.is_playing`, off otherwise (follows external transport changes too). |
 | S1 | Bright when the active chord formula includes a seventh or extended harmony (scale-bound Seventh, Ninth, 1-4-7; Chromatic Major 7, Minor 7, Dominant 7, Dominant 9, Minor 7b5, Diminished 7, Quartal), off otherwise. |
-| S2, S3, S4, QUANT, REVERSE, SIZE, encoder push | No LED state in V1; the script sends OFF (0) to every mapped button's CC on each render, so only enable `For MIDI In` on these if you want them script-forced dark. |
+| SIZE | Bright while held (press feedback), off otherwise. |
+| S2, S3, S4, QUANT, REVERSE, encoder push | No LED state in V1; the script sends OFF (0) to every mapped button's CC on each render, so only enable `For MIDI In` on these if you want them script-forced dark. |
 
 At minimum configure `LED On = For MIDI In` on BROWSE, TYPE, CAPTURE, SYNC,
 and S1. (S2 has no required LED state; if left unconfigured its hardware LED

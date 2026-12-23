@@ -313,6 +313,26 @@ class ShiftPageLayerTests(unittest.TestCase):
         self.assertIn("Session mode", surface.status_messages[-1])
 
 
+    def test_size_button_led_lights_while_held_and_clears_on_release(self):
+        song, tracks, _returns = make_shift_song(4, 4, 2)
+        controller, surface, logs, backend = build_controller(song)
+        activate_shift(controller)
+        self.assertEqual(controller.shift_button_led("SIZE"), LedState.OFF)
+
+        controller.handle(shift_button("SIZE"))
+        self.assertEqual(controller.shift_button_led("SIZE"), LedState.BRIGHT)
+        controller.handle(shift_button_release("SIZE"))
+        self.assertEqual(controller.shift_button_led("SIZE"), LedState.OFF)
+        self.assertEqual(controller.shift_page.send_index, 1)
+
+        # SIZE+encoder in Mixer is a no-op but still clears press feedback.
+        controller.handle(shift_button("SIZE"))
+        self.assertEqual(controller.shift_button_led("SIZE"), LedState.BRIGHT)
+        controller.handle(shift_encoder(1))
+        controller.handle(shift_button_release("SIZE"))
+        self.assertEqual(controller.shift_button_led("SIZE"), LedState.OFF)
+        self.assertEqual(controller.shift_page.send_index, 1)
+
     def test_type_stale_press_recovers_without_waiting_for_release(self):
         song, tracks, _returns = make_shift_song(4, 4, 2)
         controller, surface, logs, backend = build_controller(song)
