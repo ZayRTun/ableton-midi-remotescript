@@ -17,6 +17,7 @@ from .control_map import (
     PAGE_BASIC,
     PAGE_SHIFT,
     PAD_COUNT,
+    flip_pad_rows,
 )
 from .feedback import (
     PAD_COLOUR_MIDI_VALUES,
@@ -232,10 +233,14 @@ class F1HidOutput:
             return
         if page not in (PAGE_BASIC, PAGE_SHIFT):
             return
+        if page == PAGE_BASIC:
+            target = flip_pad_rows(index)
+        else:
+            target = index
         red, green, blue = pad_colour_rgb(colour)
         self._send(
             "pad %s %d %d %d %d"
-            % (page, index, red, green, blue)
+            % (page, target, red, green, blue)
         )
 
     def set_button_led(self, button_name, state, page=PAGE_BASIC):

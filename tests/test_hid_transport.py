@@ -105,10 +105,28 @@ class F1HidOutputTests(unittest.TestCase):
 
         self.assertEqual(len(self.helper.lines), 2)
         first = self.helper.lines[0].split()
-        self.assertEqual(first[0:3], ["pad", "basic", "0"])
+        self.assertEqual(first[0:3], ["pad", "basic", "12"])
         r, g, b = (int(value) for value in first[3:6])
         self.assertTrue(0 <= r <= 127 and 0 <= g <= 127 and 0 <= b <= 127)
         self.assertEqual(self.helper.lines[1].split()[0:3], ["pad", "shift", "15"])
+
+    def test_basic_page_pad_indices_flip_vertically_for_hid(self):
+        self.output.set_pad_colour(0, PadColour.OFF, page="basic")
+        self.output.set_pad_colour(12, PadColour.OFF, page="basic")
+        self.output.set_pad_colour(3, PadColour.OFF, page="basic")
+        self.output.set_pad_colour(0, PadColour.OFF, page="shift")
+        targets = [
+            (line.split()[1], line.split()[2]) for line in self.helper.lines
+        ]
+        self.assertEqual(
+            targets,
+            [
+                ("basic", "12"),
+                ("basic", "0"),
+                ("basic", "15"),
+                ("shift", "0"),
+            ],
+        )
 
     def test_pad_colour_ignores_bad_index_and_page(self):
         self.output.set_pad_colour(-1, PadColour.BRIGHT_GREEN)
