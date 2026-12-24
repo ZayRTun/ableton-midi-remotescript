@@ -59,7 +59,9 @@ CLIP_MODIFIER_BUTTONS = ("BROWSE", "CAPTURE", "REVERSE")
 # ``lane.stop.4`` are shared with the Mixer/Track layer (ticket 24 binds
 # the same actions to the same S buttons).
 ACTION_SEND_SLOT_CYCLE = "session.send_slot.cycle"
-ACTION_WINDOW_TRACKS = "session.window.tracks"
+# Same canonical window-navigation action the Mixer/Track layer binds to
+# ENCODER_TURN (ticket 24): encoder turn scrolls the Session window.
+ACTION_WINDOW_SCROLL = "session.window.scroll"
 LANE_STOP_ACTIONS = (
     "lane.stop.1",
     "lane.stop.2",
@@ -164,7 +166,7 @@ def _session_bindings():
     bindings["BROWSE"] = RESERVED
     for lane, button in enumerate(("S1", "S2", "S3", "S4")):
         bindings[button] = LANE_STOP_ACTIONS[lane]
-    bindings["ENCODER_TURN"] = ACTION_WINDOW_TRACKS
+    bindings["ENCODER_TURN"] = ACTION_WINDOW_SCROLL
     for index in range(WINDOW_WIDTH):
         bindings[knob_control(index)] = "session.send.level.%d" % (
             index + 1

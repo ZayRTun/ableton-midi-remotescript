@@ -113,7 +113,7 @@ class BuiltinLayerTableTests(unittest.TestCase):
         )
         self.assertEqual(declaration.binding("BROWSE"), RESERVED)
         self.assertEqual(
-            declaration.binding("ENCODER_TURN"), "session.window.tracks"
+            declaration.binding("ENCODER_TURN"), "session.window.scroll"
         )
         for lane, button in enumerate(("S1", "S2", "S3", "S4")):
             self.assertEqual(
