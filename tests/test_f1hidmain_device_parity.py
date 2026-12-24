@@ -16,7 +16,7 @@ from F1HidMain.backend import (
     LomLiveBackend,
     TrackMode,
 )
-from F1HidMain.controller import HidController
+from F1HidMain.controller import ERROR_CODE_PARAMETER, HidController
 from F1HidMain.device_banks import resolve_device_banks
 from F1HidMain.device_controls import (
     DeviceControls,
@@ -1576,7 +1576,7 @@ class WriteFailureParityTests(DeviceParityTestCase):
             self.last_status(), "F1HidMain: failed to set device parameter"
         )
         # No fake 100 normalized value is shown; the latched error code is.
-        self.assertGreaterEqual(controller.display_value, 90)
+        self.assertEqual(controller.display_value, ERROR_CODE_PARAMETER)
         self.assertNotEqual(controller.display_value, 100)
 
         backend.fail = False

@@ -23,6 +23,7 @@ import time
 
 from . import device_layer, mixer_layer, sequencer_layer, session_layer
 from .backend import RecordQuantization
+from .device_controls import PARAMETER_WRITE_FAILED_MESSAGE
 from .display import DisplayState
 from .events import (
     ButtonPress,
@@ -111,6 +112,7 @@ STOP_ALL_CLIPS_FAILED_MESSAGE = "F1HidMain: failed to stop all clips"
 
 # Display error codes (latched until the next display action).
 ERROR_CODE_BRIDGE = 90
+ERROR_CODE_PARAMETER = 91
 ERROR_CODE_CLIP = 93
 ERROR_CODE_RECORD = 94
 ERROR_CODE_ACTION = 95
@@ -661,6 +663,8 @@ class HidController:
             return None
         if message == MISSING_BRIDGE_MESSAGE:
             return ERROR_CODE_BRIDGE
+        if message == PARAMETER_WRITE_FAILED_MESSAGE:
+            return ERROR_CODE_PARAMETER
         if message == RECORD_FAILED_MESSAGE:
             return ERROR_CODE_RECORD
         if message in (TRANSPORT_FAILED_MESSAGE, UNDO_FAILED_MESSAGE,
