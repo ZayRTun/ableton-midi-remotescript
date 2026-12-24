@@ -34,7 +34,7 @@ script.
 F1HidMain/f1-hid-helper                     # bridge mode (default)
 F1HidMain/f1-hid-helper --midi "IAC Driver Bus 2"
 F1HidMain/f1-hid-helper --fps 30            # 30 Hz fallback
-F1HidMain/f1-hid-helper --watch             # print decoded input, no MIDI
+F1HidMain/f1-hid-helper --watch             # print decoded input only (no MIDI/frames)
 F1HidMain/f1-hid-helper --list
 F1HidMain/f1-hid-helper --test-lights
 ```
@@ -48,7 +48,10 @@ then reads line commands from stdin and exits when stdin closes, on
 `quit`, or on SIGINT/SIGTERM — clearing all lights first. Hotplug is
 handled internally: the helper waits for the F1, attaches when present,
 releases held CCs (sends CC 0 for any pressed pads/buttons) on removal,
-and resumes when it reconnects.
+and resumes when it reconnects. Watch mode is pure observation: it decodes
+and prints input, sends no MIDI, and never writes HID output frames
+(no attach/input resends, keepalive, or exit clear); it exits cleanly on
+SIGINT/SIGTERM.
 
 ### macOS Input Monitoring permission
 
@@ -159,6 +162,7 @@ cargo test
 The Rust suite covers HID input decoding, 14-bit scaling/pairing,
 relative encoder encoding, frame command parsing/application, display
 segment masks, bottom LED halves, frame interval and loop-wait deadline
-scheduling. Hardware verification evidence and performance measurements
-are in `docs/f1hidmain-verification-checklist.md` and
+scheduling, and watch mode never marking frames dirty or writing
+frame/keepalive output. Hardware verification evidence and performance
+measurements are in `docs/f1hidmain-verification-checklist.md` and
 `docs/f1hidmain-performance.md`.

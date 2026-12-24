@@ -815,6 +815,11 @@ impl HidRuntime {
     }
 
     fn mark_dirty(&self) {
+        if self.watch {
+            // Watch mode is pure observation: it never schedules or writes
+            // output frames (including attach/detach/input resends).
+            return;
+        }
         self.shared.dirty.store(true, Ordering::SeqCst);
     }
 
@@ -1292,6 +1297,27 @@ fn loop_wait(dirty: bool, since_last_write: Duration, frame_interval: Duration) 
         .min(MAX_LOOP_WAIT)
 }
 
+/// Only bridge mode writes HID output frames; watch mode is pure observation.
+fn mode_writes_frames(mode: Mode) -> bool {
+    mode == Mode::Bridge
+}
+
+/// Whether the output loop should write a frame: never in watch mode,
+/// otherwise on a dirty frame deadline or the 1 s keepalive deadline.
+fn should_write_frame(
+    watch: bool,
+    dirty: bool,
+    since_last_write: Duration,
+    frame_interval: Duration,
+) -> bool {
+    if watch {
+        return false;
+    }
+    let due = dirty && since_last_write >= frame_interval;
+    let keepalive = since_last_write >= KEEPALIVE_INTERVAL;
+    due || keepalive
+}
+
 fn sleep_interruptible(ms: u64) {
     let deadline = Instant::now() + Duration::from_millis(ms);
     while Instant::now() < deadline {
@@ -1497,7 +1523,7 @@ fn run_hid(options: Options) -> Result<(), String> {
     };
     let shared: &'static Shared = Box::leak(Box::new(Shared {
         frame: Mutex::new(FrameState::new()),
-        dirty: AtomicBool::new(true),
+        dirty: AtomicBool::new(!watch),
         stop: AtomicBool::new(false),
         verbose: options.verbose,
         run_loop: AtomicPtr::new(std::ptr::null_mut()),
@@ -1540,16 +1566,25 @@ fn run_hid(options: Options) -> Result<(), String> {
     while !should_stop(shared) {
         let dirty = shared.dirty.load(Ordering::SeqCst);
         let since_last = Instant::now().duration_since(last_write);
-        let wait = loop_wait(dirty, since_last, frame_interval);
+        let wait = if mode_writes_frames(options.mode) {
+            loop_wait(dirty, since_last, frame_interval)
+        } else {
+            // Watch mode never writes frames, so there is no frame
+            // deadline to wait for; keep the loop responsive to signals.
+            MAX_LOOP_WAIT
+        };
         unsafe {
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, wait.as_secs_f64(), 0);
         }
         let now = Instant::now();
         let dirty = shared.dirty.load(Ordering::SeqCst);
-        let due = dirty && now.duration_since(last_write) >= frame_interval;
-        let keepalive = now.duration_since(last_write) >= KEEPALIVE_INTERVAL;
-        if let Some(device) = runtime.device {
-            if due || keepalive {
+        if should_write_frame(
+            watch,
+            dirty,
+            now.duration_since(last_write),
+            frame_interval,
+        ) {
+            if let Some(device) = runtime.device {
                 let bytes = current_frame_bytes(shared);
                 if let Err(error) = write_report(device, &bytes) {
                     if options.verbose {
@@ -1562,9 +1597,11 @@ fn run_hid(options: Options) -> Result<(), String> {
         }
     }
     runtime.release_held();
-    if let Some(device) = runtime.device {
-        // Clear all lights on exit (quit/stdin close/signal).
-        let _ = write_report(device, &FrameState::new().bytes);
+    if mode_writes_frames(options.mode) {
+        if let Some(device) = runtime.device {
+            // Clear all lights on exit (quit/stdin close/signal).
+            let _ = write_report(device, &FrameState::new().bytes);
+        }
     }
     Ok(())
 }
@@ -1916,5 +1953,103 @@ mod tests {
         assert_eq!(frame_interval(30), Duration::from_millis(33));
         assert_eq!(frame_interval(1), Duration::from_millis(1000));
         assert_eq!(frame_interval(240), Duration::from_millis(4));
+    }
+
+    #[test]
+    fn watch_mode_never_writes_frames_or_keepalive() {
+        assert!(!mode_writes_frames(Mode::Watch));
+        assert!(!mode_writes_frames(Mode::List));
+        assert!(!mode_writes_frames(Mode::TestLights));
+        assert!(mode_writes_frames(Mode::Bridge));
+        let interval = frame_interval(60);
+        // Watch mode never writes even when dirty or past keepalive.
+        assert!(!should_write_frame(
+            true,
+            true,
+            Duration::from_secs(5),
+            interval
+        ));
+        assert!(!should_write_frame(
+            true,
+            false,
+            Duration::from_secs(5),
+            interval
+        ));
+        // Bridge mode still writes dirty frames on the frame deadline and
+        // writes keepalives every second.
+        assert!(should_write_frame(
+            false,
+            true,
+            interval,
+            interval
+        ));
+        assert!(!should_write_frame(
+            false,
+            true,
+            Duration::from_millis(15),
+            interval
+        ));
+        assert!(!should_write_frame(
+            false,
+            false,
+            Duration::from_millis(999),
+            interval
+        ));
+        assert!(should_write_frame(
+            false,
+            false,
+            KEEPALIVE_INTERVAL,
+            interval
+        ));
+        assert!(should_write_frame(
+            false,
+            true,
+            KEEPALIVE_INTERVAL,
+            interval
+        ));
+    }
+
+    fn watch_test_runtime(shared: &'static Shared, watch: bool) -> HidRuntime {
+        HidRuntime {
+            shared,
+            midi: None,
+            channel: DEFAULT_CHANNEL,
+            watch,
+            verbose: false,
+            manager: std::ptr::null_mut(),
+            device: None,
+            report_buffer: Box::new([0u8; 256]),
+            prev: InputState::default(),
+            initialized: false,
+            down_cc: HashMap::new(),
+            open_options: 0,
+            knob_values: Analog14::new(),
+            fader_values: Analog14::new(),
+        }
+    }
+
+    #[test]
+    fn watch_mode_mark_dirty_is_a_noop() {
+        let shared: &'static Shared = Box::leak(Box::new(Shared {
+            frame: Mutex::new(FrameState::new()),
+            dirty: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            verbose: false,
+            run_loop: AtomicPtr::new(std::ptr::null_mut()),
+        }));
+        let watch_runtime = watch_test_runtime(shared, true);
+        watch_runtime.mark_dirty();
+        assert!(!shared.dirty.load(Ordering::SeqCst));
+        let bridge_runtime = watch_test_runtime(shared, false);
+        bridge_runtime.mark_dirty();
+        assert!(shared.dirty.load(Ordering::SeqCst));
+        // Watch loops never wait on a frame/keepalive deadline; the pure
+        // scheduling decision leaves them unwritten.
+        assert!(!should_write_frame(
+            watch_runtime.watch,
+            shared.dirty.load(Ordering::SeqCst),
+            Duration::ZERO,
+            frame_interval(60)
+        ));
     }
 }

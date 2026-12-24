@@ -132,16 +132,32 @@ class F1HidHelper:
         self._stdout_open = True
         line = self._wait_line(self._startup_timeout)
         if line is None:
-            self._stop_process(process)
-            self._process = None
-            self._log_message("F1HidMain: helper startup timed out")
+            exited = not self._stdout_open or process.poll() is not None
+            if exited:
+                detail = self._startup_exit_detail(process)
+                self._stop_process(process)
+                self._process = None
+                self._log_message(
+                    "F1HidMain: helper startup failed: %s" % detail
+                )
+            else:
+                error = self._read_stderr(process)
+                self._stop_process(process)
+                self._process = None
+                message = "F1HidMain: helper startup timed out"
+                if error:
+                    message += ": %s" % error
+                self._log_message(message)
             return False
         if not line.startswith("READY"):
+            error = self._read_stderr(process)
+            detail = " ".join(
+                part for part in (line.strip(), error.strip()) if part
+            )
             self._stop_process(process)
             self._process = None
-            error = self._read_stderr(process)
             self._log_message(
-                "F1HidMain: helper startup failed: %s %s" % (line, error)
+                "F1HidMain: helper startup failed: %s" % detail
             )
             return False
         if "midi=" in line:
@@ -180,6 +196,17 @@ class F1HidHelper:
             self._drain_stdout()
             if self._lines:
                 return self._lines.popleft()
+            if not self._stdout_open:
+                return None
+            process = self._process
+            if process is not None and process.poll() is not None:
+                # The helper exited; drain any buffered stdout before
+                # reporting failure instead of waiting out the timeout.
+                self._drain_stdout()
+                if self._lines:
+                    return self._lines.popleft()
+                self._stdout_open = False
+                return None
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None
@@ -188,7 +215,6 @@ class F1HidHelper:
     def _select_stdout(self, timeout):
         process = self._process
         if process is None or not self._stdout_open:
-            time.sleep(min(timeout, 0.01))
             return
         try:
             ready, _, _ = select.select(
@@ -228,17 +254,45 @@ class F1HidHelper:
             if text:
                 self._lines.append(text)
 
+    def _startup_exit_detail(self, process):
+        """Describe a helper that exited/closed stdout before READY."""
+        exit_code = process.poll()
+        if exit_code is None:
+            try:
+                exit_code = process.wait(timeout=0.2)
+            except Exception:
+                exit_code = None
+        error = self._read_stderr(process)
+        if error:
+            if exit_code not in (None, 0):
+                return "%s (exit code %s)" % (error, exit_code)
+            return error
+        if exit_code is not None:
+            return "helper exited before READY (exit code %s)" % exit_code
+        return "helper closed stdout before READY"
+
     def _read_stderr(self, process):
         if process is None or process.stderr is None:
             return ""
+        chunks = []
+        deadline = time.monotonic() + 0.2
         try:
-            ready, _, _ = select.select([process.stderr], [], [], 0.2)
-            if not ready:
-                return ""
-            data = os.read(process.stderr.fileno(), 4096)
-            return data.decode("utf-8", "replace").strip()
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                ready, _, _ = select.select(
+                    [process.stderr], [], [], min(remaining, 0.05)
+                )
+                if not ready:
+                    break
+                data = os.read(process.stderr.fileno(), 4096)
+                if not data:
+                    break
+                chunks.append(data)
         except Exception:
-            return ""
+            pass
+        return b"".join(chunks).decode("utf-8", "replace").strip()
 
     def _stop_process(self, process):
         if process is None:

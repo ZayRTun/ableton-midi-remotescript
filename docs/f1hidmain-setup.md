@@ -203,12 +203,14 @@ one of:
 - `F1HidMain: HID helper not found at <path>` (binary missing next to
   `main.py`; rerun `bash F1HidMain/build_helper.sh` and recopy the folder)
 - `F1HidMain: helper launch failed: ...`
-- `F1HidMain: helper startup timed out` (5 s READY timeout)
+- `F1HidMain: helper startup timed out[: ...]` (5 s READY timeout; includes
+  helper stderr if any was written)
 - `F1HidMain: helper startup failed: ...` (includes helper stderr, e.g.
-  missing IAC destination)
+  missing IAC destination; reported promptly when the helper exits before
+  READY instead of waiting for the timeout)
 - `F1HidMain: HID helper unavailable; feedback disabled until it starts`
 
-The poll task retries at most once every 2 s (`HELPER_RESTART_INTERVAL`).
+The poll task retries at most once every 2 s (`HELPER_RESTART_INTERVAL_SECONDS`).
 A successful restart logs `F1HidMain: HID helper restarted` and resends the
 full pad/LED/display feedback state. Failed send/restart attempts log
 rate-limited lines (`... send failed; restart pending`,
@@ -237,7 +239,7 @@ F1HidMain/f1-hid-helper --fps 30
 | default / `--bridge` | Bridge mode. Prints `READY midi=<destination>` on stdout after CoreMIDI setup, then reads line commands from stdin. Exits 0 on `quit`, stdin close, SIGINT or SIGTERM, clearing all lights. |
 | `--list` | Lists matching F1 HID interfaces (`serial`, `product`, `usage_page`, `usage`). Exit 0 with a device (e.g. `0: serial=E56F529B product=Traktor Kontrol F1 usage_page=0xFF01 usage=0x0`), exit 1 with `no Kontrol F1 HID device found ...` if none. |
 | `--test-lights` | Cycles light steps on the real F1: all display segments, display glyphs `L/r`, pads red/green/blue/white, pad corners, top buttons on, bottom LED A only, bottom LED B only, all off. Prints `F1 <serial> test lights`, each step, and `done`. `--interval-ms` controls delay (default 600 ms). |
-| `--watch` | Prints decoded input events (`pad N down/up cc C`, `btn name down/up cc C`, knob/fader 14-bit values, encoder delta) to stdout and sends no MIDI. `--verbose` also prints attach/release diagnostics on stderr. `--watch --midi ...` is rejected. |
+| `--watch` | Pure observation: prints decoded input events (`pad N down/up cc C`, `btn name down/up cc C`, knob/fader 14-bit values, encoder delta) to stdout, sends no MIDI and never writes HID output frames/keepalive. `--verbose` also prints attach/release diagnostics on stderr. `--watch --midi ...` is rejected. |
 | `--midi <substring>` | CoreMIDI destination substring (default `IAC Driver Bus 1`). Missing destination exits 1 and lists available destinations. |
 | `--channel 0-15` | MIDI channel zero-based (default 12 = channel 13). |
 | `--fps 1-240` | Output frame-rate target; default 60. Use `--fps 30` if the unit flickers. |
