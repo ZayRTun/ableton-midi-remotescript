@@ -160,6 +160,9 @@ class HidController:
         self._context.report_error = self._report_status
         self._context.refresh_feedback = self._request_render
         self._context.session_highlight = session_highlight
+        self._context.held_buttons = lambda: frozenset(
+            self._held_buttons
+        )
         self._handlers = {}
         for module in LAYER_MODULES:
             declaration = module.DECLARATION

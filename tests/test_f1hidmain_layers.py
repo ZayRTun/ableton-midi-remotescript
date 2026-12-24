@@ -103,26 +103,31 @@ class BuiltinLayerTableTests(unittest.TestCase):
         for action in actions:
             self.assertTrue(action.startswith("session.clip.tap."))
 
-    def test_session_declares_ticket23_controls_reserved(self):
+    def test_session_declares_ticket23_controls(self):
+        # Ticket 23 replaced the ticket-22 RESERVED placeholders with the
+        # real Session bindings (BROWSE tap stays reserved: its role is the
+        # scene-launch/scene-scroll modifier).
         declaration = session_layer.DECLARATION
-        for control in (
-            "SIZE",
-            "BROWSE",
-            "S1",
-            "S2",
-            "S3",
-            "S4",
-            "ENCODER_TURN",
-            "K1",
-            "K2",
-            "K3",
-            "K4",
-            "F1",
-            "F2",
-            "F3",
-            "F4",
-        ):
-            self.assertEqual(declaration.binding(control), RESERVED)
+        self.assertEqual(
+            declaration.binding("SIZE"), "session.send_slot.cycle"
+        )
+        self.assertEqual(declaration.binding("BROWSE"), RESERVED)
+        self.assertEqual(
+            declaration.binding("ENCODER_TURN"), "session.window.scroll"
+        )
+        for lane, button in enumerate(("S1", "S2", "S3", "S4")):
+            self.assertEqual(
+                declaration.binding(button), "lane.stop.%d" % (lane + 1)
+            )
+        for index in range(4):
+            self.assertEqual(
+                declaration.binding("K%d" % (index + 1)),
+                "session.send.level.%d" % (index + 1),
+            )
+            self.assertEqual(
+                declaration.binding("F%d" % (index + 1)),
+                "session.volume.fader.%d" % (index + 1),
+            )
 
     def test_session_modifier_buttons(self):
         self.assertEqual(

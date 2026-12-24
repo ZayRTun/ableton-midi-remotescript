@@ -248,8 +248,9 @@ class LayerContext:
     Handlers receive everything through this context: the Live backend
     adapter, the feedback surface, the shared display state, a monotonic
     clock, status/error reporting (with latched display error codes), a
-    feedback refresh request, the native session highlight callback and
-    the beat-synced blink phase used by clip/stop pulse animation.
+    feedback refresh request, the native session highlight callback, the
+    beat-synced blink phase used by clip/stop pulse animation, and the
+    currently held button names (modifier-combo detection).
     """
 
     __module__ = __name__
@@ -265,6 +266,9 @@ class LayerContext:
         self.session_highlight: Optional[
             Callable[[int, int, int, int, bool], None]
         ] = None
+        # Currently held button names (ticket 23: layers detect how many
+        # modifier buttons are held for combo gestures).
+        self.held_buttons: Callable[[], frozenset] = frozenset
 
     def blink_on(self):
         """Beat-synced pulse phase: bright first half of each beat.

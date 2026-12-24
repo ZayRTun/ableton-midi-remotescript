@@ -202,8 +202,15 @@ class ModifierPolicyTests(ControllerTestCase):
         self.assertTrue(self.surface.is_bright("BROWSE"))
         controller.handle(KnobValue(index=0, value=100))
         self.assertIsNone(controller.active_modifier)
+        # BROWSE + knob is a safe no-op status (no send write); the
+        # release must stay silent because the tap is reserved anyway.
+        self.assertEqual(
+            self.surface.statuses, ["F1: BROWSE + K1 has no action"]
+        )
         self.release("BROWSE")
-        self.assertEqual(self.surface.statuses, [])
+        self.assertEqual(
+            self.surface.statuses, ["F1: BROWSE + K1 has no action"]
+        )
 
     def test_only_one_modifier_active_at_a_time(self):
         controller = self.make_controller()
@@ -450,16 +457,11 @@ class TransportButtonTests(ControllerTestCase):
 
 
 class ReservedControlTests(ControllerTestCase):
-    def test_reserved_buttons_do_nothing_and_keep_led_state(self):
+    def test_browse_tap_reserved_and_size_safe_without_sends(self):
         controller = self.make_controller()
-        for name in ("BROWSE", "SIZE"):
-            self.tap(name)
-            self.assertTrue(self.surface.is_off(name))
-        # BROWSE is a modifier-role button: while held (unconsumed) its
-        # LED is bright; back off once released.
-        self.press("BROWSE")
-        self.assertTrue(self.surface.is_bright("BROWSE"))
-        self.release("BROWSE")
+        # BROWSE tap is reserved in Session (it is the pad/encoder
+        # modifier): no status, no layer change, LED stays off.
+        self.tap("BROWSE")
         self.assertTrue(self.surface.is_off("BROWSE"))
         self.assertEqual(
             [
@@ -468,6 +470,23 @@ class ReservedControlTests(ControllerTestCase):
                 if not message.startswith("F1: Layer")
             ],
             [],
+        )
+        # SIZE tap reaches the Session layer; with no sends available it
+        # reports the safe informational status and keeps its LED off.
+        self.tap("SIZE")
+        self.assertTrue(self.surface.is_off("SIZE"))
+        self.assertIn("F1: no sends available", self.surface.statuses)
+        # BROWSE is a modifier-role button: while held (unconsumed) its
+        # LED is bright; back off once released.
+        self.press("BROWSE")
+        self.assertTrue(self.surface.is_bright("BROWSE"))
+        self.release("BROWSE")
+        self.assertTrue(self.surface.is_off("BROWSE"))
+        self.assertFalse(
+            any(
+                message.startswith("F1HidMain:")
+                for message in self.surface.statuses
+            )
         )
 
     def test_reserved_s_buttons_keep_bottom_leds_off(self):
@@ -504,12 +523,24 @@ class ReservedControlTests(ControllerTestCase):
             "F1HidMain: failed to stop all clips", self.surface.statuses
         )
 
-    def test_reserved_analog_events_do_nothing(self):
+    def test_analog_events_on_empty_song_are_safe(self):
         controller = self.make_controller()
         controller.handle(EncoderDelta(delta=3))
         controller.handle(KnobValue(index=0, value=8191))
         controller.handle(FaderValue(index=3, value=0))
-        self.assertEqual(self.surface.statuses, [])
+        # Ticket 23: the encoder and knobs reach the Session layer; on an
+        # empty song they only report safe informational statuses.
+        self.assertIn(
+            "F1: Session window — no tracks or scenes",
+            self.surface.statuses,
+        )
+        self.assertIn("F1: no sends available", self.surface.statuses)
+        self.assertFalse(
+            any(
+                message.startswith("F1HidMain:")
+                for message in self.surface.statuses
+            )
+        )
         self.assertEqual(controller.active_layer, "SESSION")
 
 
