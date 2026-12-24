@@ -43,7 +43,7 @@ from F1HidMain.sequencer_state import (
     TYPE_HOLD_SECONDS,
     TYPE_UNAVAILABLE_MESSAGE,
 )
-from tests.fakes.f1hid import FakeSurfaceOutput
+from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
 from tests.fakes.live import (
     FakeChain,
     FakeClip,
@@ -57,17 +57,6 @@ from tests.fakes.live import (
 from tests.fakes.surface import FakeNoteBridge
 
 OFF_RGB = (0, 0, 0)
-
-
-class FakeClock:
-    def __init__(self, now=0.0):
-        self.now = float(now)
-
-    def __call__(self):
-        return self.now
-
-    def advance(self, seconds):
-        self.now += seconds
 
 
 def make_drum_song(

@@ -70,7 +70,7 @@ from F1HidMain.sequencer_steps import (
     PRESET_ASSIGNMENT_BY_BUTTON,
 )
 from F1HidMain.step_editing import StepParameter
-from tests.fakes.f1hid import FakeSurfaceOutput
+from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
 from tests.fakes.live import (
     FakeDevice,
     FakeDeviceParameter,
@@ -79,17 +79,6 @@ from tests.fakes.live import (
     make_drum_rack,
 )
 from tests.fakes.surface import FakeNoteBridge
-
-
-class FakeClock:
-    def __init__(self, now=0.0):
-        self.now = float(now)
-
-    def __call__(self):
-        return self.now
-
-    def advance(self, seconds):
-        self.now += seconds
 
 
 def make_melodic_song(parameters=8, clip_length=None, notes=None):

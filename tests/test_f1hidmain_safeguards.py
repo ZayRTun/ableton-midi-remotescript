@@ -75,7 +75,13 @@ from F1HidMain.session_layer import (
     CLIP_LAUNCH_FAILED_MESSAGE,
     STOP_TRACK_FAILED_MESSAGE,
 )
-from tests.fakes.f1hid import FakeHidHelper, FakeSurfaceOutput
+from tests.fakes.f1hid import (
+    FakeClock,
+    FakeHidHelper,
+    FakeSurfaceOutput,
+    SpawnedFakeHidHelper as ShellSpawnedHelper,
+    find_control,
+)
 from tests.fakes.framework import (
     FakeCInstance,
     install_fake_framework,
@@ -93,17 +99,6 @@ from tests.fakes.live import (
 from tests.fakes.surface import FakeNoteBridge
 
 install_fake_framework()
-
-
-class FakeClock:
-    def __init__(self, now=0.0):
-        self.now = float(now)
-
-    def __call__(self):
-        return self.now
-
-    def advance(self, seconds):
-        self.now += seconds
 
 
 class TrackingBridge(FakeNoteBridge):
@@ -431,26 +426,12 @@ class ShellBoundaryTestCase(unittest.TestCase):
     def make_main(self):
         return self.create_main(self.c_instance)
 
-    def find_control(self, main, cc):
-        for control in main.controls:
-            if control.message_identifier() == cc:
-                return control
-        raise AssertionError("No registered control for CC %d" % cc)
-
     def send(self, main, cc, value):
-        self.find_control(main, cc).receive_value(value)
+        find_control(main, cc).receive_value(value)
 
     def tap_cc(self, main, cc):
         self.send(main, cc, 127)
         self.send(main, cc, 0)
-
-
-class ShellSpawnedHelper(FakeHidHelper):
-    instances = []
-
-    def __init__(self, helper_path, *args, **kwargs):
-        super(ShellSpawnedHelper, self).__init__(helper_path, *args, **kwargs)
-        ShellSpawnedHelper.instances.append(self)
 
 
 class ListenerRegistrationTests(ShellBoundaryTestCase):
@@ -1699,7 +1680,7 @@ class HelperRestartShellTests(ShellBoundaryTestCase):
             c_instance.messages,
         )
         # Controller still operates safely with no helper feedback.
-        sync = self.find_control(main, control_map.SYNC_CC)
+        sync = find_control(main, control_map.SYNC_CC)
         sync.receive_value(127)
         self.assertTrue(c_instance.song.is_playing)
         main.disconnect()

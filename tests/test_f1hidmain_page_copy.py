@@ -48,20 +48,9 @@ from F1HidMain.sequencer_steps import (
     NO_TARGET_CLIP_MESSAGE,
 )
 from F1HidMain.sequencer_state import NO_TRACK_MODE_MESSAGE
-from tests.fakes.f1hid import FakeSurfaceOutput
+from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
 from tests.fakes.live import FakeDevice, FakeSong, FakeTrack, make_drum_rack
 from tests.fakes.surface import FakeNoteBridge
-
-
-class FakeClock:
-    def __init__(self, now=0.0):
-        self.now = float(now)
-
-    def __call__(self):
-        return self.now
-
-    def advance(self, seconds):
-        self.now += seconds
 
 
 def note(pitch, start, duration=0.25, velocity=100, probability=1.0):

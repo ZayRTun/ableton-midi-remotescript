@@ -147,17 +147,9 @@ class DisplayState:
                 self._display_value = code
                 self._emit(code)
 
-    def clear_error(self) -> None:
-        self._error_code = None
-
     def force_refresh(self) -> None:
         if self._display_value is not None:
             self._emit(self._display_value)
-
-    def clear_transient(self) -> None:
-        self._transient_display_value = None
-        self._transient_expires_at = None
-        self._last_transient_value = None
 
     def refresh(self, transport_step, idle_value=None) -> None:
         self._expire_transient()

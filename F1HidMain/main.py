@@ -258,20 +258,13 @@ class F1HidMain(ControlSurface):
     def _observe_view(self):
         song = self.song()
         view = getattr(song, "view", None)
-        view_owners = tuple(
-            owner
-            for owner in (
-                (view, "Song.view") if view is not None else None,
-                (song, "Song") if song is not None else None,
-            )
-            if owner is not None
+        view_first_owners = (
+            (view, "Song.view"),
+            (song, "Song"),
         )
         song_first_owners = (
             (song, "Song"),
             (view, "Song.view"),
-        )
-        view_first_owners = tuple(
-            (owner, label) for owner, label in view_owners
         )
         self._observe_attribute(
             view_first_owners,
@@ -300,27 +293,43 @@ class F1HidMain(ControlSurface):
         )
 
     def _observe_attribute(self, owners, attribute, callback):
+        add_name = "add_%s_listener" % attribute
+        remove_name = "remove_%s_listener" % attribute
         for owner, label in owners:
             if owner is None:
                 continue
-            add_listener = getattr(
-                owner, "add_%s_listener" % attribute, None
-            )
-            remove_listener = getattr(
-                owner, "remove_%s_listener" % attribute, None
-            )
+            add_listener = getattr(owner, add_name, None)
+            remove_listener = getattr(owner, remove_name, None)
             if not callable(add_listener) or not callable(remove_listener):
                 continue
-            try:
-                add_listener(callback)
-                self._view_listeners.append((remove_listener, callback))
-            except Exception:
-                self.log_message(
-                    "F1HidMain: could not observe %s.%s"
-                    % (label, attribute)
-                )
+            self._add_listener(
+                self._view_listeners,
+                add_listener,
+                remove_listener,
+                callback,
+                "F1HidMain: could not observe %s.%s" % (label, attribute),
+            )
             return True
         return False
+
+    def _add_listener(
+        self, listeners, add_listener, remove_listener, callback,
+        failure_message,
+    ):
+        try:
+            add_listener(callback)
+            listeners.append((remove_listener, callback))
+        except Exception:
+            self.log_message(failure_message)
+
+    @staticmethod
+    def _remove_listeners(listeners):
+        for remove_listener, callback in listeners:
+            try:
+                remove_listener(callback)
+            except Exception:
+                pass
+        listeners.clear()
 
     def _on_highlighted_clip_slot_changed(self, *args):
         try:
@@ -333,12 +342,7 @@ class F1HidMain(ControlSurface):
             self._log_callback_error("highlighted_clip_slot", error)
 
     def _remove_view_listeners(self):
-        for remove_listener, callback in self._view_listeners:
-            try:
-                remove_listener(callback)
-            except Exception:
-                pass
-        self._view_listeners = []
+        self._remove_listeners(self._view_listeners)
 
     def _on_track_list_changed(self, *args):
         try:
@@ -434,13 +438,13 @@ class F1HidMain(ControlSurface):
         )
         if not callable(add_listener) or not callable(remove_listener):
             return
-        try:
-            add_listener(callback)
-            self._song_time_listeners.append((remove_listener, callback))
-        except Exception:
-            self.log_message(
-                "F1HidMain: could not observe Song.current_song_time"
-            )
+        self._add_listener(
+            self._song_time_listeners,
+            add_listener,
+            remove_listener,
+            callback,
+            "F1HidMain: could not observe Song.current_song_time",
+        )
 
     def _on_current_song_time_changed(self, *args):
         try:
@@ -452,12 +456,7 @@ class F1HidMain(ControlSurface):
             self._log_callback_error("song_time", error)
 
     def _remove_song_time_listeners(self):
-        for remove_listener, callback in self._song_time_listeners:
-            try:
-                remove_listener(callback)
-            except Exception:
-                pass
-        self._song_time_listeners = []
+        self._remove_listeners(self._song_time_listeners)
 
     def _observe_transport(self):
         song = self.song()
@@ -468,11 +467,13 @@ class F1HidMain(ControlSurface):
         )
         if not callable(add_listener) or not callable(remove_listener):
             return
-        try:
-            add_listener(callback)
-            self._transport_listeners.append((remove_listener, callback))
-        except Exception:
-            self.log_message("F1HidMain: could not observe Song.is_playing")
+        self._add_listener(
+            self._transport_listeners,
+            add_listener,
+            remove_listener,
+            callback,
+            "F1HidMain: could not observe Song.is_playing",
+        )
 
     def _on_song_is_playing_changed(self, *args):
         try:
@@ -484,12 +485,7 @@ class F1HidMain(ControlSurface):
             self._log_callback_error("transport", error)
 
     def _remove_transport_listeners(self):
-        for remove_listener, callback in self._transport_listeners:
-            try:
-                remove_listener(callback)
-            except Exception:
-                pass
-        self._transport_listeners = []
+        self._remove_listeners(self._transport_listeners)
 
     # -- teardown --------------------------------------------------------------------------
 

@@ -10,11 +10,11 @@ auto-follow, playhead, draft/commit step editing, direct K1-K4 parameters,
 encoder Pitch/Drum voice/page, TYPE+S preset arming, S presets, batch
 toggle, long notes, dim-pad pick and step pad feedback.
 
-Modifier roles: TYPE (tap Notes/Chords, hold Scale/Key overlay), S1/S3/S4
-(Steps combos and Keys S-button modifiers), and SIZE (Steps batch toggle).
-S2 stays a non-modifier (page select in Steps, inversion in Keys);
-BROWSE is a non-modifier toggle. S1/S2/S3/S4 all fire their tap on release
-because S1/S3/S4 are modifiers; S2 fires on press.
+Modifier roles: TYPE (tap Notes/Chords, hold Scale/Key overlay), SIZE
+(Steps batch toggle), and S1/S3/S4 (Steps combos and Keys S-button
+modifiers); their taps fire on release unless consumed. S2 and BROWSE stay
+non-modifiers: S2 selects the Steps page / inverts the Keys chord on press,
+and BROWSE toggles Keys/Steps on press.
 
 Controls whose jobs are shared across layers keep their canonical buttons:
 SYNC transport, QUANT record quantization, CAPTURE record, REVERSE undo,

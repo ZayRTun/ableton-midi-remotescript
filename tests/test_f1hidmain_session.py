@@ -31,19 +31,11 @@ from F1HidMain.session_layer import (
     TRACK_VOLUME_FADER_MAX_CC,
     TRACK_VOLUME_FADER_MAX_NORM,
 )
-from tests.fakes.f1hid import FakeSurfaceOutput
+from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
 from tests.fakes.live import FakeClip, FakeScene, FakeSong, FakeTrack
 
 WINDOW_WIDTH = 4
 WINDOW_HEIGHT = 4
-
-
-class FakeClock:
-    def __init__(self, now=0.0):
-        self.now = now
-
-    def __call__(self):
-        return self.now
 
 
 def value_scaling_step(parameter_norm, previous_cc, cc):

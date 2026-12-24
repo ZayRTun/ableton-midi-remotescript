@@ -71,7 +71,7 @@ from F1HidMain.sequencer_state import (
     TYPE_HOLD_SECONDS,
     TYPE_UNAVAILABLE_MESSAGE,
 )
-from tests.fakes.f1hid import FakeSurfaceOutput
+from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
 from tests.fakes.live import (
     FakeClip,
     FakeDevice,
@@ -114,17 +114,6 @@ FALLBACK_INTERVALS = {
     "Whole-half Dim.": (0, 2, 3, 5, 6, 8, 9, 11),
     "Chromatic": tuple(range(12)),
 }
-
-
-class FakeClock:
-    def __init__(self, now=0.0):
-        self.now = float(now)
-
-    def __call__(self):
-        return self.now
-
-    def advance(self, seconds):
-        self.now += seconds
 
 
 def make_song(

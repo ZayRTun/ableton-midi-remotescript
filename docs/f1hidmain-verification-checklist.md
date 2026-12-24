@@ -51,6 +51,12 @@ on branch `ticket/34`.
 | `cd F1HidMain/helper && cargo test` | `15 passed; 0 failed` (includes new `loop_wait_hits_frame_and_keepalive_deadlines` test; 14 prior helper tests). |
 | `python3 -m unittest discover -s tests -q` | `Ran 1374 tests ... OK`. |
 
+Review-fixes pass on branch `ticket/f1hidmain-review-fixes`: `cargo test`
+reported `17 passed; 0 failed` (adds the watch-mode pure-observation tests)
+and `python3 -m unittest discover -s tests -q` reported `Ran 1387 tests ...
+OK` (adds Device BROWSE-hold, Mixer lane-scaling reset and helper startup
+failure regression tests). `bash F1HidMain/build_helper.sh` also succeeded.
+
 ### A2. Device detection/enumeration
 
 ```text
@@ -241,7 +247,8 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
 - [ ] `--watch --verbose`: pressing each pad/button and turning knobs,
   faders and encoder prints the expected decoded lines and CCs (pads 0-15
   row-major, buttons, 14-bit pairs, relative encoder, SHIFT as CC 47); no
-  MIDI is sent in watch mode.
+  MIDI is sent and no HID output frames/keepalive/exit clear are written in
+  watch mode.
 - [ ] Bridge mode manual: `READY midi=IAC Driver Bus 1`, `ping` -> `PONG`,
   scripted `pad`/`btn`/`bottom`/`disp` commands change the F1, `quit` and
   stdin close clear all lights; SIGINT/SIGTERM clear all lights.
@@ -315,11 +322,11 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
 ### B4. Mixer/Track layer
 
 - [ ] Pads form four lane columns; physical rows bottom-to-top are Arm
-  (red), Solo (blue), Activator/Mute (amber), Select Track (white); engaged/
+  (red), Solo (blue), Track Activator (amber), Select Track (white); engaged/
   selected pads bright, other populated pads dim, empty lanes off/inert with
   `F1: no track in this lane`.
-- [ ] Tapping Arm/Solo/Activator toggles the Live track state on the correct
-  lane; status `F1: <Track> Arm/Solo/Track Activator ON/OFF`; Select Track
+- [ ] Tapping Arm/Solo/Track Activator toggles the Live track state on the
+  correct lane; status `F1: <Track> Arm/Solo/Track Activator ON/OFF`; Select Track
   selects the Live track/context without recentering the window.
 - [ ] Faders control lane volumes (108/127 ceiling, value scaling); knobs
   control lane pans (0-127 uncapped, value scaling); status/display show

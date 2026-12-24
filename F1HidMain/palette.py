@@ -63,7 +63,7 @@ CLIP_STOPPED_BRIGHTNESS = 0.25
 
 # Mixer/Track track-control pad colours: four lane columns
 # with physical rows bottom-to-top Arm (red), Solo (blue),
-# Activator/Mute (amber) and Select Track (white); bright engaged or
+# Track Activator (amber) and Select Track (white); bright engaged or
 # selected, dim otherwise (dim via ``dim_rgb``).
 MIXER_ARM_RGB = RED_RGB
 MIXER_SOLO_RGB = (0, 0, 127)

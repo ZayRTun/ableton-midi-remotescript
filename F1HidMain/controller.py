@@ -457,12 +457,12 @@ class HidController:
             self._consume_modifier(modifier)
 
     def _dispatch_knob(self, index, value):
-        self._dispatch_analog(index, value, "knob", knob_control)
+        self._dispatch_analog(index, value, knob_control, "handle_knob")
 
     def _dispatch_fader(self, index, value):
-        self._dispatch_analog(index, value, "fader", fader_control)
+        self._dispatch_analog(index, value, fader_control, "handle_fader")
 
-    def _dispatch_analog(self, index, value, kind, control_for):
+    def _dispatch_analog(self, index, value, control_for, handler_method):
         if not 0 <= index < 4:
             return
         if self._shift_held:
@@ -475,11 +475,9 @@ class HidController:
         ):
             return
         modifier = self._active_modifier
-        handler = self._active_handler()
-        if kind == "knob":
-            handler.handle_knob(index, value, modifier)
-        else:
-            handler.handle_fader(index, value, modifier)
+        getattr(self._active_handler(), handler_method)(
+            index, value, modifier
+        )
         if modifier is not None:
             self._consume_modifier(modifier)
 
@@ -913,7 +911,11 @@ class HidController:
             return ERROR_CODE_BRIDGE
         if message == STALE_INPUT_MESSAGE:
             return ERROR_CODE_STALE_INPUT
-        if message in (COPY_RECORDING_MESSAGE, LOOP_RECORDING_MESSAGE):
+        if message in (
+            COPY_FAILED_MESSAGE,
+            COPY_RECORDING_MESSAGE,
+            LOOP_RECORDING_MESSAGE,
+        ):
             return ERROR_CODE_CLIP
         if message in (
             PARAMETER_WRITE_FAILED_MESSAGE,
@@ -922,8 +924,6 @@ class HidController:
             LOOP_WRITE_FAILED_MESSAGE,
         ):
             return ERROR_CODE_PARAMETER
-        if message in (COPY_FAILED_MESSAGE, COPY_RECORDING_MESSAGE):
-            return ERROR_CODE_CLIP
         if message == RECORD_FAILED_MESSAGE:
             return ERROR_CODE_RECORD
         if message in (TRANSPORT_FAILED_MESSAGE, UNDO_FAILED_MESSAGE,

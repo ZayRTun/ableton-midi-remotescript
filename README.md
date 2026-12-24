@@ -96,7 +96,8 @@ macOS.
   step through options with display option number and status name.
 - **Live status feedback**: short `F1: ...` informational messages, including
   pending page-copy hints and SIZE/Gate/step edit feedback; errors/blocked
-  controls use `F1Main: ...`.
+  controls use the package-prefixed error status (`F1HidMain: ...` in the
+  HID-native package; the legacy `F1Main` package keeps its own prefix).
 - **F1Bridge**: small note bridge using a bundled Swift CoreMIDI child helper
   to send audition and recording notes to IAC `from_python` with valid
   timestamps (Live ignores timestamp-0 control-surface output on IAC and its

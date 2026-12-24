@@ -4,13 +4,17 @@ from dataclasses import dataclass
 
 from .backend import DeviceParameter, TrackMode
 from .device_banks import PARAMETER_BANK_SIZE, resolve_device_banks
+from .layer_helpers import (
+    MIDI_CC_MAX,
+    VALUE_SCALING_LATCH_TOLERANCE,
+    VALUE_SCALING_LATCH_TOLERANCE_CC,
+    live_object_identity as _object_identity,
+    value_scaling_norm as _value_scaling_norm,
+)
 from .safety import safe_bool, safe_call
 
 KNOB_INDEX_COUNT = 4
 CONTROL_COUNT = PARAMETER_BANK_SIZE
-MIDI_CC_MAX = 127
-VALUE_SCALING_LATCH_TOLERANCE_CC = 1.5
-VALUE_SCALING_LATCH_TOLERANCE = VALUE_SCALING_LATCH_TOLERANCE_CC / MIDI_CC_MAX
 PARAMETER_WRITE_FAILED_MESSAGE = "F1HidMain: failed to set device parameter"
 NO_CONTEXT_DEVICE_MESSAGE = "F1HidMain: no context device parameter available"
 
@@ -32,18 +36,6 @@ class ControlFeedback:
     display_value: int
     parameter_name: str
     value_label: str
-
-
-def _object_identity(obj):
-    if obj is None:
-        return None
-    ptr = getattr(obj, "_live_ptr", None)
-    if ptr is not None:
-        try:
-            return ("ptr", int(ptr))
-        except (TypeError, ValueError):
-            pass
-    return ("obj", id(obj))
 
 
 def _parameter_display_name(parameter: DeviceParameter) -> str:
@@ -552,22 +544,6 @@ class DeviceControls:
         if not written:
             report_status(PARAMETER_WRITE_FAILED_MESSAGE)
         return written
-
-
-def _value_scaling_norm(
-    parameter_norm: float, previous_norm: float, delta: float
-) -> float:
-    if delta > 0:
-        remaining = max(1.0 - previous_norm, 1.0 / MIDI_CC_MAX)
-        target_norm = parameter_norm + (
-            delta * (1.0 - parameter_norm) / remaining
-        )
-    else:
-        remaining = max(previous_norm, 1.0 / MIDI_CC_MAX)
-        target_norm = parameter_norm + (
-            delta * parameter_norm / remaining
-        )
-    return max(0.0, min(1.0, target_norm))
 
 
 def _parameter_range(parameter: DeviceParameter) -> tuple[float, float]:

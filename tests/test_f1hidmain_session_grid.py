@@ -21,19 +21,11 @@ from F1HidMain.palette import (
     LIVE_COLOR_INDEX_RGB,
     dim_rgb,
 )
-from tests.fakes.f1hid import FakeSurfaceOutput
+from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
 from tests.fakes.live import FakeClip, FakeScene, FakeSong, FakeTrack
 
 WINDOW_WIDTH = 4
 WINDOW_HEIGHT = 4
-
-
-class FakeClock:
-    def __init__(self, now=0.0):
-        self.now = now
-
-    def __call__(self):
-        return self.now
 
 
 class FailingLaunchBackend(LomLiveBackend):
