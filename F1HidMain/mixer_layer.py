@@ -14,7 +14,9 @@ clips through the shared controller action.
 
 SYNC, QUANT, CAPTURE, REVERSE and TYPE keep their Session jobs; BROWSE
 (its tap is reserved, it stays the scene-scroll modifier) and SIZE taps
-do nothing. Live external state changes update the pad and S-LED
+do nothing. A consumed BROWSE stays functional for further combos while
+physically held (V2 pressed-button semantics); its release tap stays
+suppressed. Live external state changes update the pad and S-LED
 feedback on Refresh/tick.
 """
 
@@ -46,6 +48,9 @@ WINDOW_WIDTH = 4
 WINDOW_HEIGHT = 4
 LANE_COUNT = 4
 S_BUTTONS = ("S1", "S2", "S3", "S4")
+# Buttons that act as Mixer modifiers (encoder scene scroll, reserved
+# pad/S combos).
+MIXER_MODIFIER_BUTTONS = ("BROWSE",)
 
 MIDI_CC_MAX = 127
 VALUE_SCALING_LATCH_TOLERANCE_CC = 1.5
@@ -153,7 +158,7 @@ def _mixer_bindings():
 DECLARATION = LayerDeclaration(
     name="MIXER",
     bindings=_mixer_bindings(),
-    modifier_buttons=("BROWSE",),
+    modifier_buttons=MIXER_MODIFIER_BUTTONS,
 )
 
 
@@ -207,7 +212,7 @@ class MixerLayerHandler(LayerHandler):
     # -- input -------------------------------------------------------------
 
     def handle_pad_press(self, index, modifier):
-        if modifier is not None:
+        if self._effective_modifier(modifier) is not None:
             # No modifier+pad gestures exist in this layer; the
             # combination is reserved and consumes the modifier.
             return False
@@ -216,7 +221,7 @@ class MixerLayerHandler(LayerHandler):
 
     def handle_button_action(self, action, name, modifier):
         if action.startswith("lane.stop."):
-            if modifier is not None:
+            if self._effective_modifier(modifier) is not None:
                 # BROWSE+S is not a defined gesture; it stays inert.
                 return False
             self._stop_lane_clip(S_BUTTONS.index(name))
@@ -230,7 +235,7 @@ class MixerLayerHandler(LayerHandler):
             return False
         if delta == 0:
             return True
-        if modifier == "BROWSE":
+        if self._effective_modifier(modifier) == "BROWSE":
             self._move_scene(delta)
         else:
             self._move_track(delta)
@@ -557,6 +562,29 @@ class MixerLayerHandler(LayerHandler):
         return None
 
     # -- helpers ---------------------------------------------------------------
+
+    def _held_modifiers(self):
+        held = self._context.held_buttons()
+        if not held:
+            return []
+        return [
+            name for name in MIXER_MODIFIER_BUTTONS if name in held
+        ]
+
+    def _effective_modifier(self, modifier):
+        """Active Mixer modifier across a physically held press.
+
+        A consumed modifier stays functional while physically held (V2
+        pressed-button semantics); consumption only suppresses its
+        release-time tap. Once released, only a still-held modifier
+        applies.
+        """
+        held = self._held_modifiers()
+        if modifier is not None and modifier not in held:
+            held = held + [modifier]
+        return modifier if modifier is not None else (
+            held[0] if held else None
+        )
 
     def _refresh_window(self):
         backend = self._context.backend
