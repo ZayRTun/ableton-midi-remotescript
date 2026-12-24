@@ -12,9 +12,7 @@ from enum import Enum
 
 from F1HidMain.backend import (
     BAR_BEATS,
-    STEP_BEATS,
     ClipKind,
-    ClipNote,
     ClipNoteUpdate,
     LomLiveBackend,
     RecordQuantization,
@@ -1377,6 +1375,68 @@ class ClipNoteFieldPreservationTests(RecordingPlaybackTestCase):
         self.assertTrue(first.mute)
         self.assertAlmostEqual(first.velocity_deviation, 12.0)
         self.assertAlmostEqual(first.release_velocity, 80.0)
+
+    def test_page_copy_preserves_non_f1_note_fields(self):
+        song, track, _, _ = make_melodic_song(clip_length=4.0)
+        slot = track.clip_slots[0]
+        clip = slot.clip
+        clip.add_new_notes(
+            {
+                "notes": [
+                    note(
+                        60,
+                        0.0,
+                        mute=True,
+                        probability=0.4,
+                        velocity_deviation=9.0,
+                        release_velocity=70.0,
+                    ),
+                    note(
+                        64,
+                        1.0,
+                        velocity=88,
+                        mute=False,
+                        probability=0.7,
+                        velocity_deviation=-2.0,
+                        release_velocity=35.0,
+                    ),
+                ]
+            }
+        )
+        self.make_controller(song=song)
+        self.enter_steps()
+        self.press("S1")
+        self.encoder(1)  # extend to 32 steps (pending copy P1 -> P2)
+        self.release("S1")
+        self.assertEqual(self.steps.sequence_steps, 32)
+        self.press("S1")
+        self.tap("ENCODER_PUSH")
+        self.release("S1")
+        self.assertIn("F1: Copied P1 into P2", self.surface.statuses)
+        copied = sorted(clip.notes, key=lambda item: item.start_time)
+        self.assertEqual(len(copied), 4)
+        source = [item for item in copied if item.start_time < 4.0]
+        target = [item for item in copied if item.start_time >= 4.0]
+        self.assertEqual(
+            [(item.pitch, round(item.start_time, 3)) for item in target],
+            [(60, 4.0), (64, 5.0)],
+        )
+        for original, copy in ((source[0], target[0]), (source[1], target[1])):
+            self.assertEqual(copy.mute, original.mute)
+            self.assertAlmostEqual(copy.probability, original.probability)
+            self.assertAlmostEqual(
+                copy.velocity_deviation, original.velocity_deviation
+            )
+            self.assertAlmostEqual(
+                copy.release_velocity, original.release_velocity
+            )
+        self.assertTrue(target[0].mute)
+        self.assertAlmostEqual(target[0].probability, 0.4)
+        self.assertAlmostEqual(target[0].velocity_deviation, 9.0)
+        self.assertAlmostEqual(target[0].release_velocity, 70.0)
+        self.assertAlmostEqual(target[1].probability, 0.7)
+        self.assertAlmostEqual(target[1].velocity_deviation, -2.0)
+        self.assertAlmostEqual(target[1].release_velocity, 35.0)
 
     def test_duplicate_session_clip_preserves_note_fields(self):
         # Build a scene-backed session song with two slots.

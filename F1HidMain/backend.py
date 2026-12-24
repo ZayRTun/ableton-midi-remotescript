@@ -111,6 +111,10 @@ class ClipNote:
     velocity: int = 100
     probability: float = 1.0
     note_id: int | None = None
+    # Live note fields F1 never edits; carried so copies/rollbacks keep them.
+    mute: bool = False
+    velocity_deviation: float = 0.0
+    release_velocity: float = 64.0
 
 
 @dataclass(frozen=True)
@@ -739,6 +743,25 @@ def _note_probability(raw) -> float:
     return max(0.0, min(1.0, probability))
 
 
+def _note_preserved_fields(raw):
+    mute = bool(_note_attribute(raw, "mute", False))
+    deviation = _note_attribute(raw, "velocity_deviation", 0.0)
+    try:
+        deviation = float(deviation)
+    except (TypeError, ValueError):
+        deviation = 0.0
+    if deviation != deviation:
+        deviation = 0.0
+    release = _note_attribute(raw, "release_velocity", 64.0)
+    try:
+        release = float(release)
+    except (TypeError, ValueError):
+        release = 64.0
+    if release != release:
+        release = 64.0
+    return mute, deviation, release
+
+
 def _note_target_values(raw, update: ClipNoteUpdate):
     pitch = (
         update.pitch
@@ -1346,6 +1369,9 @@ class LomLiveBackend:
                 continue
             duration = _note_attribute(raw, "duration", 0.0)
             velocity = _note_attribute(raw, "velocity", 100)
+            mute, velocity_deviation, release_velocity = (
+                _note_preserved_fields(raw)
+            )
             notes.append(
                 ClipNote(
                     pitch=int(pitch),
@@ -1354,6 +1380,9 @@ class LomLiveBackend:
                     velocity=int(velocity),
                     probability=_note_probability(raw),
                     note_id=_note_id(raw),
+                    mute=mute,
+                    velocity_deviation=velocity_deviation,
+                    release_velocity=release_velocity,
                 )
             )
         return tuple(notes)
@@ -1816,21 +1845,50 @@ class LomLiveBackend:
         spec_class = self._midi_note_specification_class()
         if spec_class is not None:
             try:
-                specification_objects = tuple(
-                    spec_class(
-                        pitch=int(note.pitch),
-                        start_time=float(note.start_time),
-                        duration=float(note.duration),
-                        velocity=int(note.velocity),
-                        mute=False,
-                        probability=max(
-                            0.0, min(1.0, float(note.probability))
-                        ),
-                    )
+                has_preserved = any(
+                    bool(getattr(note, "mute", False))
+                    or float(getattr(note, "velocity_deviation", 0.0))
+                    != 0.0
+                    or float(getattr(note, "release_velocity", 64.0))
+                    != 64.0
                     for note in notes
                 )
-                add_new_notes(specification_objects)
-                return True
+                specification_objects = []
+                for note in notes:
+                    kwargs = {
+                        "pitch": int(note.pitch),
+                        "start_time": float(note.start_time),
+                        "duration": float(note.duration),
+                        "velocity": int(note.velocity),
+                        "mute": bool(getattr(note, "mute", False)),
+                        "probability": max(
+                            0.0, min(1.0, float(note.probability))
+                        ),
+                    }
+                    if has_preserved:
+                        try:
+                            specification = spec_class(
+                                velocity_deviation=float(
+                                    getattr(
+                                        note, "velocity_deviation", 0.0
+                                    )
+                                ),
+                                release_velocity=float(
+                                    getattr(
+                                        note, "release_velocity", 64.0
+                                    )
+                                ),
+                                **kwargs
+                            )
+                        except TypeError:
+                            specification_objects = None
+                            break
+                    else:
+                        specification = spec_class(**kwargs)
+                    specification_objects.append(specification)
+                if specification_objects is not None:
+                    add_new_notes(tuple(specification_objects))
+                    return True
             except Exception:
                 pass
         specs = [
@@ -1839,12 +1897,16 @@ class LomLiveBackend:
                 "start_time": float(note.start_time),
                 "duration": float(note.duration),
                 "velocity": int(note.velocity),
-                "mute": False,
+                "mute": bool(getattr(note, "mute", False)),
                 "probability": max(
                     0.0, min(1.0, float(note.probability))
                 ),
-                "velocity_deviation": 0.0,
-                "release_velocity": 64.0,
+                "velocity_deviation": float(
+                    getattr(note, "velocity_deviation", 0.0)
+                ),
+                "release_velocity": float(
+                    getattr(note, "release_velocity", 64.0)
+                ),
             }
             for note in notes
         ]
@@ -1958,16 +2020,25 @@ class LomLiveBackend:
 
     def _fallback_update_notes(self, clip, matched, tolerance: float) -> bool:
         old_ids = [_note_id(raw) for raw, _ in matched]
-        old_notes = [
-            ClipNote(
-                pitch=int(_note_attribute(raw, "pitch", 0)),
-                start_time=float(_note_attribute(raw, "start_time", 0.0)),
-                duration=float(_note_attribute(raw, "duration", 0.0)),
-                velocity=int(_note_attribute(raw, "velocity", 100)),
-                probability=_note_probability(raw),
+        old_notes = []
+        for raw, _ in matched:
+            mute, deviation, release = _note_preserved_fields(raw)
+            old_notes.append(
+                ClipNote(
+                    pitch=int(_note_attribute(raw, "pitch", 0)),
+                    start_time=float(
+                        _note_attribute(raw, "start_time", 0.0)
+                    ),
+                    duration=float(
+                        _note_attribute(raw, "duration", 0.0)
+                    ),
+                    velocity=int(_note_attribute(raw, "velocity", 100)),
+                    probability=_note_probability(raw),
+                    mute=mute,
+                    velocity_deviation=deviation,
+                    release_velocity=release,
+                )
             )
-            for raw, _ in matched
-        ]
         remove_by_id = getattr(clip, "remove_notes_by_id", None)
         try:
             if remove_by_id is not None and all(
@@ -1995,6 +2066,7 @@ class LomLiveBackend:
                 velocity,
                 probability,
             ) = _note_target_values(raw, update)
+            mute, deviation, release = _note_preserved_fields(raw)
             new_notes.append(
                 ClipNote(
                     pitch=pitch,
@@ -2002,6 +2074,9 @@ class LomLiveBackend:
                     duration=duration,
                     velocity=velocity,
                     probability=probability,
+                    mute=mute,
+                    velocity_deviation=deviation,
+                    release_velocity=release,
                 )
             )
         if self.add_clip_notes(new_notes):
