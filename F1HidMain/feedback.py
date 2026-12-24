@@ -9,7 +9,9 @@ from enum import Enum
 from typing import Protocol
 
 from .palette import (
+    DEVICE_BANK_RGB,
     DEVICE_LAYER_RGB,
+    DEVICE_SLOT_RGB,
     DIM_WHITE_RGB,
     MIXER_LAYER_RGB,
     OFF_RGB,
@@ -36,6 +38,8 @@ class PadColour(Enum):
     LAYER_DEVICE_DIM = dim_rgb(DEVICE_LAYER_RGB)
     LAYER_SEQUENCER = SEQUENCER_LAYER_RGB
     LAYER_SEQUENCER_DIM = dim_rgb(SEQUENCER_LAYER_RGB)
+    DEVICE_SLOT_DIM = dim_rgb(DEVICE_SLOT_RGB)
+    DEVICE_BANK_DIM = dim_rgb(DEVICE_BANK_RGB)
 
     @property
     def rgb(self):
