@@ -323,7 +323,8 @@ class LayerHandler:
 
     Extension points for later tickets (override additively):
     ``handle_button_press``/``handle_button_release`` raw gesture
-    notifications for hold timers, ``release_holds`` for draft/audition
+    notifications for hold timers, ``before_undo``/``after_undo`` for
+    undo-linked metadata, ``release_holds`` for draft/audition
     cleanup on layer changes, ``on_layer_deactivated`` for teardown such
     as hiding the session highlight.
     """
@@ -364,6 +365,19 @@ class LayerHandler:
 
     def handle_button_release(self, name, action):
         """Raw release notification for a layer-owned button action."""
+        pass
+
+    def before_undo(self):
+        """Prepare layer undo metadata before the shared REVERSE job.
+
+        Return an opaque token that is passed back to ``after_undo``;
+        layers with undo-linked state (Steps page copy) validate and claim
+        it here so stale metadata is dropped before Live undoes.
+        """
+        return None
+
+    def after_undo(self, token, succeeded):
+        """Restore or refresh layer state after the shared REVERSE job."""
         pass
 
     def handle_encoder(self, delta, modifier):
