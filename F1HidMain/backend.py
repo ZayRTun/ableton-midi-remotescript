@@ -12,6 +12,11 @@ DRUM_PAD_COUNT = 16
 NON_CONTROL_DEVICE_PARAMETER_NAMES = frozenset(
     ("device on", "device active")
 )
+# Raw parameter names accepted by ``toggle_device_active`` as the on/off
+# switch when a device has no settable ``is_active`` flag.
+DEVICE_TOGGLE_PARAMETER_NAMES = frozenset(
+    ("device on", "device active", "activator")
+)
 STEP_BEATS = 0.25
 STEPS_PER_BAR = 16
 BAR_BEATS = STEP_BEATS * STEPS_PER_BAR
@@ -259,6 +264,8 @@ class LiveBackend(Protocol):
     def device_parameters(self, device) -> tuple[DeviceParameter, ...]: ...
 
     def set_device_parameter(self, device, index: int, value: float) -> bool: ...
+
+    def toggle_device_active(self, device) -> bool | None: ...
 
     def song_root_note(self) -> int: ...
 
@@ -1186,7 +1193,54 @@ class LomLiveBackend:
             return False
         return True
 
-    def _slot_scene_index(self, slot):
+    def toggle_device_active(self, device) -> bool | None:
+        """Toggle ``device`` on/off; returns the new on state or ``None``.
+
+        Devices that expose a settable ``is_active`` flag are toggled
+        directly (read the flag, write the opposite, verify). Devices
+        without one fall back to their Device On / Device Active /
+        Activator parameter, which receives the opposite normalized value
+        (above half = on). ``None`` means neither path worked.
+        """
+        if device is None:
+            return None
+        current = _safe_attribute(device, "is_active", None)
+        if isinstance(current, bool):
+            target = not current
+            try:
+                device.is_active = target
+            except Exception:
+                pass
+            else:
+                if _safe_attribute(device, "is_active", None) is target:
+                    return target
+        try:
+            raw_parameters = list(getattr(device, "parameters", None) or ())
+        except Exception:
+            return None
+        for index, raw in enumerate(raw_parameters):
+            try:
+                name = str(getattr(raw, "name", "") or "")
+            except Exception:
+                continue
+            normalized_name = " ".join(name.strip().casefold().split())
+            if normalized_name not in DEVICE_TOGGLE_PARAMETER_NAMES:
+                continue
+            minimum = _float_attribute(raw, "min", 0.0)
+            maximum = _float_attribute(raw, "max", 1.0)
+            value = _float_attribute(raw, "value", minimum)
+            low = min(minimum, maximum)
+            high = max(minimum, maximum)
+            if high <= low:
+                continue
+            normalized = max(0.0, min(1.0, (value - low) / (high - low)))
+            if normalized > 0.5:
+                target, on = low, False
+            else:
+                target, on = high, True
+            if self.set_device_parameter(device, index, target):
+                return on
+        return None
         track = self._clip_slot_track(slot)
         if track is None:
             return None
