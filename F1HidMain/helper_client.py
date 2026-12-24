@@ -1,0 +1,433 @@
+"""Helper subprocess client and frame-command surface for F1HidMain.
+
+``F1HidHelper`` owns the dumb Rust HID helper process: it launches the
+binary (no ``--midi``; the helper sends input to the fixed IAC destination
+by default), waits for the ``READY midi=<destination>`` handshake on
+stdout, and forwards frame commands over stdin.
+
+``F1HidSurface`` implements the ``SurfaceOutput`` protocol by encoding
+frame commands, and owns helper restart rate limiting: ``poll()`` returns
+True after a successful restart so the controller can resend full
+feedback.
+"""
+
+from __future__ import absolute_import
+
+import os
+import select
+import subprocess
+import time
+from collections import deque
+
+from .display import glyph_mask
+from .feedback import BUTTON_LED_BRIGHTNESS, LedState
+
+DEFAULT_DESTINATION = "IAC Driver Bus 1"
+HELPER_FILENAME = "f1-hid-helper"
+HELPER_STARTUP_TIMEOUT_SECONDS = 5.0
+HELPER_RESTART_INTERVAL_SECONDS = 2.0
+HELPER_PING_TIMEOUT_SECONDS = 1.0
+
+# Button LED names accepted by the helper's ``btn`` command.
+BUTTON_LED_NAMES = frozenset(
+    (
+        "browse",
+        "size",
+        "type",
+        "reverse",
+        "shift",
+        "capture",
+        "quant",
+        "sync",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+    )
+)
+
+PAD_COUNT = 16
+OUTPUT_REPORT_BYTES = 80
+
+
+def _clamp7(value):
+    return max(0, min(127, int(value)))
+
+
+def _display_token_mask(token):
+    if isinstance(token, int):
+        token = str(token)
+    if len(token) != 1:
+        raise ValueError("display token must be one character")
+    return glyph_mask(token)
+
+
+class F1HidHelper:
+    """Owns the helper subprocess and its stdin/stdout pipes."""
+
+    def __init__(
+        self,
+        helper_path,
+        log_message=None,
+        startup_timeout=HELPER_STARTUP_TIMEOUT_SECONDS,
+        restart_interval=HELPER_RESTART_INTERVAL_SECONDS,
+        args=None,
+    ):
+        self._helper_path = helper_path
+        self._log_message = (
+            log_message if log_message is not None else (lambda message: None)
+        )
+        self._startup_timeout = startup_timeout
+        self.restart_interval = restart_interval
+        self._args = list(args) if args else []
+        self._process = None
+        self._destination_name = DEFAULT_DESTINATION
+        self._read_buffer = b""
+        self._lines = deque()
+        self._stdout_open = False
+
+    @property
+    def destination_name(self):
+        return self._destination_name
+
+    def is_running(self):
+        process = self._process
+        if process is None:
+            return False
+        if process.poll() is None:
+            return True
+        # The helper died: reap it and release its pipes.
+        self._stop_process(process)
+        if self._process is process:
+            self._process = None
+        return False
+
+    def start(self):
+        """Launch the helper and wait for its READY handshake."""
+        if self.is_running():
+            return True
+        previous = self._process
+        self._process = None
+        if previous is not None:
+            self._stop_process(previous)
+        if not os.path.isfile(self._helper_path):
+            self._log_message(
+                "F1HidMain: HID helper not found at %s" % self._helper_path
+            )
+            return False
+        try:
+            process = subprocess.Popen(
+                [self._helper_path] + self._args,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=0,
+            )
+        except Exception as error:
+            self._log_message("F1HidMain: helper launch failed: %s" % error)
+            return False
+        self._process = process
+        self._read_buffer = b""
+        self._lines = deque()
+        self._stdout_open = True
+        line = self._wait_line(self._startup_timeout)
+        if line is None:
+            self._stop_process(process)
+            self._process = None
+            self._log_message("F1HidMain: helper startup timed out")
+            return False
+        if not line.startswith("READY"):
+            self._stop_process(process)
+            self._process = None
+            error = self._read_stderr(process)
+            self._log_message(
+                "F1HidMain: helper startup failed: %s %s" % (line, error)
+            )
+            return False
+        if "midi=" in line:
+            parsed = line.split("midi=", 1)[1].strip()
+            if parsed and parsed != "none":
+                self._destination_name = parsed
+        return True
+
+    def send_line(self, line):
+        process = self._process
+        if process is None or process.poll() is not None:
+            return False
+        data = (line + "\n").encode("ascii", "replace")
+        try:
+            process.stdin.write(data)
+            process.stdin.flush()
+            return True
+        except Exception:
+            self._stop_process(process)
+            if self._process is process:
+                self._process = None
+            return False
+
+    def read_line(self, timeout=0.0):
+        """Return the next stdout line, waiting up to ``timeout`` seconds."""
+        return self._wait_line(timeout)
+
+    def close(self):
+        process = self._process
+        self._process = None
+        self._stop_process(process)
+
+    def _wait_line(self, timeout):
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            self._drain_stdout()
+            if self._lines:
+                return self._lines.popleft()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            self._select_stdout(min(remaining, 0.05))
+
+    def _select_stdout(self, timeout):
+        process = self._process
+        if process is None or not self._stdout_open:
+            time.sleep(min(timeout, 0.01))
+            return
+        try:
+            ready, _, _ = select.select(
+                [process.stdout], [], [], timeout
+            )
+        except Exception:
+            self._stdout_open = False
+            return
+        if ready:
+            self._drain_stdout()
+
+    def _drain_stdout(self):
+        process = self._process
+        if process is None or not self._stdout_open:
+            return
+        while True:
+            try:
+                ready, _, _ = select.select([process.stdout], [], [], 0)
+                if not ready:
+                    return
+                chunk = os.read(process.stdout.fileno(), 4096)
+            except (OSError, ValueError, TypeError):
+                self._stdout_open = False
+                return
+            if not chunk:
+                # EOF: the helper exited.
+                self._stdout_open = False
+                return
+            self._read_buffer += chunk
+            self._split_lines()
+
+    def _split_lines(self):
+        while b"\n" in self._read_buffer:
+            line, _, rest = self._read_buffer.partition(b"\n")
+            self._read_buffer = rest
+            text = line.decode("utf-8", "replace").strip()
+            if text:
+                self._lines.append(text)
+
+    def _read_stderr(self, process):
+        if process is None or process.stderr is None:
+            return ""
+        try:
+            ready, _, _ = select.select([process.stderr], [], [], 0.2)
+            if not ready:
+                return ""
+            data = os.read(process.stderr.fileno(), 4096)
+            return data.decode("utf-8", "replace").strip()
+        except Exception:
+            return ""
+
+    def _stop_process(self, process):
+        if process is None:
+            return
+        for stream_name in ("stdin", "stdout", "stderr"):
+            try:
+                stream = getattr(process, stream_name, None)
+                if stream is not None:
+                    stream.close()
+            except Exception:
+                pass
+        try:
+            process.wait(timeout=0.5)
+        except Exception:
+            try:
+                process.terminate()
+                process.wait(timeout=0.5)
+            except Exception:
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+        self._stdout_open = False
+
+
+class F1HidSurface:
+    """SurfaceOutput implementation that sends frame commands to the helper."""
+
+    __module__ = __name__
+
+    def __init__(
+        self,
+        helper,
+        show_status=None,
+        log_message=None,
+        restart_interval=None,
+        ping_timeout=HELPER_PING_TIMEOUT_SECONDS,
+    ):
+        self._helper = helper
+        self._show_status = (
+            show_status if show_status is not None else (lambda message: None)
+        )
+        self._log_message = (
+            log_message if log_message is not None else (lambda message: None)
+        )
+        if restart_interval is None:
+            restart_interval = getattr(
+                helper, "restart_interval", HELPER_RESTART_INTERVAL_SECONDS
+            )
+        self._restart_interval = restart_interval
+        self._ping_timeout = ping_timeout
+        self._last_restart_attempt = -restart_interval
+        self._down = False
+
+    def _send(self, line):
+        if self._helper is None or self._down:
+            return False
+        if not self._helper.send_line(line):
+            self._down = True
+            try:
+                self._helper.close()
+            except Exception:
+                pass
+            self._log_message(
+                "F1HidMain: HID helper send failed; restart pending"
+            )
+            return False
+        return True
+
+    # -- SurfaceOutput protocol -------------------------------------------
+
+    def set_pad_colour(self, index, colour):
+        if not 0 <= index < PAD_COUNT:
+            return False
+        rgb = colour.rgb if hasattr(colour, "rgb") else tuple(colour)
+        if len(rgb) != 3:
+            return False
+        red, green, blue = (_clamp7(channel) for channel in rgb)
+        return self._send(
+            "pad %d %d %d %d" % (index, red, green, blue)
+        )
+
+    def set_button_led(self, name, state):
+        token = str(name).lower()
+        if token not in BUTTON_LED_NAMES:
+            return False
+        value = BUTTON_LED_BRIGHTNESS.get(state)
+        if value is None:
+            return False
+        return self._send("btn %s %d" % (token, value))
+
+    def set_bottom_leds(self, index, a, b):
+        if not 1 <= index <= 4:
+            return False
+        first = BUTTON_LED_BRIGHTNESS.get(a)
+        second = BUTTON_LED_BRIGHTNESS.get(b)
+        if first is None or second is None:
+            return False
+        return self._send("bottom %d %d %d" % (index, first, second))
+
+    def show_display(
+        self,
+        left,
+        right,
+        left_dot=False,
+        right_dot=False,
+        brightness=127,
+    ):
+        try:
+            left_mask = _display_token_mask(left)
+            right_mask = _display_token_mask(right)
+        except (KeyError, ValueError):
+            return False
+        return self._send(
+            "disp %d %d %d %d %d"
+            % (
+                left_mask,
+                right_mask,
+                1 if left_dot else 0,
+                1 if right_dot else 0,
+                _clamp7(brightness),
+            )
+        )
+
+    def show_status(self, message):
+        self._show_status(message)
+
+    def clear(self):
+        return self._send("clear")
+
+    def resend(self):
+        return self._send("resend")
+
+    def ping(self):
+        """Send ``ping`` and wait for the helper's ``PONG`` reply."""
+        if self._helper is None:
+            return False
+        if not self._helper.send_line("ping"):
+            return False
+        deadline = time.monotonic() + self._ping_timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            line = self._helper.read_line(remaining)
+            if line is None:
+                return False
+            if line == "PONG":
+                return True
+
+    # -- helper lifecycle --------------------------------------------------
+
+    def poke_raw(self, offset, value):
+        """Poke one output report byte (1-80) for calibration."""
+        if not 1 <= offset <= OUTPUT_REPORT_BYTES:
+            return False
+        if not 0 <= value <= 127:
+            return False
+        return self._send("raw %d %d" % (offset, int(value)))
+
+    def poll(self):
+        """Restart a dead helper (rate-limited).
+
+        Returns True after a successful restart so the caller can resend
+        the full feedback state.
+        """
+        if self._helper is None:
+            return False
+        if self._helper.is_running():
+            return False
+        now = time.monotonic()
+        if now - self._last_restart_attempt < self._restart_interval:
+            return False
+        self._last_restart_attempt = now
+        if self._helper.start():
+            self._down = False
+            self._log_message("F1HidMain: HID helper restarted")
+            return True
+        return False
+
+    def close(self):
+        """Ask the helper to clear its lights and exit, then close it."""
+        if self._helper is None:
+            return
+        try:
+            self._helper.send_line("quit")
+        except Exception:
+            pass
+        try:
+            self._helper.close()
+        except Exception:
+            pass
