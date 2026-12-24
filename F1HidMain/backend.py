@@ -1241,6 +1241,8 @@ class LomLiveBackend:
             if self.set_device_parameter(device, index, target):
                 return on
         return None
+
+    def _slot_scene_index(self, slot):
         track = self._clip_slot_track(slot)
         if track is None:
             return None

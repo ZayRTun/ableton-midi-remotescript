@@ -23,7 +23,7 @@ from F1HidMain.events import (
     PadRelease,
     Refresh,
 )
-from F1HidMain.feedback import LedState, PadColour
+from F1HidMain.feedback import LedState
 from tests.fakes.f1hid import FakeSurfaceOutput
 from tests.fakes.live import FakeDevice, FakeDeviceParameter, FakeSong, FakeTrack
 
