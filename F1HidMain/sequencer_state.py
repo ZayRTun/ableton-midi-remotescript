@@ -20,6 +20,7 @@ from enum import Enum
 
 from .backend import (
     BAR_BEATS,
+    DRUM_PAD_FIRST_NOTE,
     MAX_SEQUENCE_STEPS,
     STEP_BEATS,
     STEPS_PER_BAR,
@@ -50,6 +51,9 @@ from .scale import (
 PAD_VELOCITY = 100
 STEP_AUDITION_DURATION = 0.25
 TYPE_HOLD_SECONDS = 0.5
+DEFAULT_DRUM_NOTE = DRUM_PAD_FIRST_NOTE
+DRUM_PAGE_SIZE = 16
+DRUM_OCTAVE_SEMITONES = 12
 OVERLAY_ROOT_PAD_COUNT = 12
 OVERLAY_BLOCKED_BUTTONS = frozenset(
     ("BROWSE", "SIZE", "S1", "S2", "ENCODER_PUSH")
@@ -64,6 +68,7 @@ NO_TRACK_MODE_MESSAGE = (
     "F1HidMain: selected track has no MIDI instrument (audio or empty track)"
 )
 NO_ACTIVE_SELECTION_MESSAGE = "F1HidMain: no active selection"
+EMPTY_DRUM_PAD_MESSAGE = "F1HidMain: drum pad is empty"
 TYPE_UNAVAILABLE_MESSAGE = "F1HidMain: TYPE requires Melodic Keys mode"
 OVERLAY_ACTIVE_MESSAGE = (
     "F1HidMain: Scale/Key overlay is active; tap TYPE to exit"
@@ -152,6 +157,9 @@ class SequencerEngine:
         self._melodic_window_start = 0
         self._melodic_min_degree = 0
         self._melodic_max_degree = 0
+        self._drum_window_start = DEFAULT_DRUM_NOTE
+        self._drum_pad_by_note = {}
+        self._drum_page_display_override = None
         self._active_selection = None
         self._refresh_track = None
         self._refresh_slot = None
@@ -216,6 +224,14 @@ class SequencerEngine:
         return self._melodic_window_start
 
     @property
+    def drum_window_start(self):
+        return self._drum_window_start
+
+    @property
+    def drum_page_display_override(self):
+        return self._drum_page_display_override
+
+    @property
     def clip_kind(self):
         return self._clip_state.kind
 
@@ -277,6 +293,7 @@ class SequencerEngine:
         self._track_mode = mode
         mode_changed = mode is not mode_before
         self._refresh_clip_state()
+        self._refresh_drum_pads()
         scale_changed = False
         if self._track_mode is TrackMode.MELODIC:
             scale_changed = self._refresh_scale(
@@ -288,7 +305,9 @@ class SequencerEngine:
             self._clear_scale_state()
         reset_selection = track_changed or mode_changed or scale_changed
         if reset_selection:
-            if self._track_mode is TrackMode.MELODIC:
+            if self._track_mode is TrackMode.DRUM:
+                self._drum_window_start = DEFAULT_DRUM_NOTE
+            elif self._track_mode is TrackMode.MELODIC:
                 self._melodic_window_start = self._clamp_melodic_window(
                     self._base_melodic_degree()
                 )
@@ -299,6 +318,8 @@ class SequencerEngine:
             )
         else:
             self._active_selection = self._preserved_selection()
+        if track_changed or mode_changed:
+            self._drum_page_display_override = None
         self._refresh_context()
         self._refresh_clip_kind = self._clip_state.kind
         self._refresh_track = current_track
@@ -365,6 +386,155 @@ class SequencerEngine:
             value = BAR_BEATS
         steps = int(round(value / STEP_BEATS))
         return max(1, min(MAX_SEQUENCE_STEPS, steps))
+
+    # -- drum window / selection -------------------------------------------
+
+    def _refresh_drum_pads(self):
+        if self._track_mode is not TrackMode.DRUM:
+            self._drum_pad_by_note = {}
+            return
+        pads = safe_call(
+            lambda: tuple(self._backend.all_drum_pads() or ()),
+            default=(),
+        )
+        by_note = {}
+        for pad in pads or ():
+            note = getattr(pad, "note", None)
+            if note is None:
+                continue
+            try:
+                by_note[int(note)] = pad
+            except (TypeError, ValueError):
+                continue
+        self._drum_pad_by_note = by_note
+
+    def drum_pad_for_note(self, note):
+        try:
+            return self._drum_pad_by_note.get(int(note))
+        except (TypeError, ValueError):
+            return None
+
+    def drum_note_populated(self, note):
+        pad = self.drum_pad_for_note(note)
+        return bool(pad is not None and getattr(pad, "populated", False))
+
+    def drum_note_for_pad(self, index):
+        return (int(self._drum_window_start) + int(index)) % 128
+
+    def drum_selection_for_pad_index(self, index):
+        local_index = max(0, min(DRUM_PAGE_SIZE - 1, int(index)))
+        note = self.drum_note_for_pad(local_index)
+        populated = self.drum_note_populated(note)
+        return ActiveSelection(
+            notes=(note,) if populated else (),
+            pad_index=local_index,
+            display_code=local_index + 1,
+            drum_note=note,
+        )
+
+    def clear_drum_page_display_override(self):
+        self._drum_page_display_override = None
+
+    def cycle_drum_selection(self, delta):
+        if self._track_mode is not TrackMode.DRUM:
+            self._context.report_error(NO_TRACK_MODE_MESSAGE)
+            return None
+        try:
+            delta = int(delta)
+        except (TypeError, ValueError):
+            return None
+        if delta == 0:
+            return self._active_selection
+        selection = self._active_selection
+        if (
+            selection is not None
+            and 0 <= int(selection.pad_index) < DRUM_PAGE_SIZE
+        ):
+            local_index = (
+                int(selection.pad_index) + delta
+            ) % DRUM_PAGE_SIZE
+        else:
+            local_index = delta % DRUM_PAGE_SIZE
+        next_selection = self.drum_selection_for_pad_index(local_index)
+        self._active_selection = next_selection
+        self._drum_page_display_override = None
+        self._refresh_context()
+        self._context.display.show(next_selection.display_code)
+        return next_selection
+
+    def jump_drum_page(self, delta):
+        if self._track_mode is not TrackMode.DRUM:
+            self._context.report_error(NO_TRACK_MODE_MESSAGE)
+            return None
+        try:
+            delta = int(delta)
+        except (TypeError, ValueError):
+            return None
+        if delta == 0:
+            return self._active_selection
+        selection = self._active_selection
+        local_index = (
+            int(selection.pad_index)
+            if selection is not None
+            and 0 <= int(selection.pad_index) < DRUM_PAGE_SIZE
+            else 0
+        )
+        new_start = (
+            int(self._drum_window_start) + delta * DRUM_PAGE_SIZE
+        ) % 128
+        self._drum_window_start = new_start
+        next_selection = self.drum_selection_for_pad_index(local_index)
+        self._active_selection = next_selection
+        self._drum_page_display_override = new_start
+        self._refresh_context()
+        self._context.display.show(new_start)
+        return next_selection
+
+    def jump_drum_octave(self, direction):
+        if self._track_mode is not TrackMode.DRUM:
+            self._context.report_error(OCTAVE_UNAVAILABLE_MESSAGE)
+            return None
+        try:
+            direction = int(direction)
+        except (TypeError, ValueError):
+            return None
+        if direction == 0:
+            return self._active_selection
+        selection = self._active_selection
+        local_index = (
+            int(selection.pad_index)
+            if selection is not None
+            and 0 <= int(selection.pad_index) < DRUM_PAGE_SIZE
+            else 0
+        )
+        offset = (
+            DRUM_OCTAVE_SEMITONES
+            if direction > 0
+            else -DRUM_OCTAVE_SEMITONES
+        )
+        new_start = (int(self._drum_window_start) + offset) % 128
+        self._drum_window_start = new_start
+        next_selection = self.drum_selection_for_pad_index(local_index)
+        self._active_selection = next_selection
+        self._drum_page_display_override = new_start
+        self._refresh_context()
+        self._context.display.show(new_start)
+        self._context.show_info(
+            "F1: Octave %s — %s"
+            % (
+                "up" if direction > 0 else "down",
+                self.selection_label(next_selection),
+            )
+        )
+        return next_selection
+
+    def cycle_selection(self, delta):
+        if self._track_mode is TrackMode.DRUM:
+            return self.cycle_drum_selection(delta)
+        if self._track_mode is TrackMode.MELODIC:
+            return self.cycle_melodic_selection(delta)
+        self._context.report_error(NO_TRACK_MODE_MESSAGE)
+        return None
 
     # -- scale catalog / pending working scale -----------------------------
 
@@ -706,11 +876,9 @@ class SequencerEngine:
             note = (
                 selection.drum_note
                 if selection.drum_note is not None
-                else None
+                else self.drum_note_for_pad(selection.pad_index)
             )
-            if note is not None:
-                return "Drum %s" % self.note_name(note)
-            return "Drum"
+            return "Drum %s" % self.note_name(int(note))
         if self._track_mode is TrackMode.MELODIC:
             if (
                 self._picker_mode is PickerMode.CHORDS
@@ -904,6 +1072,8 @@ class SequencerEngine:
         )
 
     def selection_at(self, index):
+        if self._track_mode is TrackMode.DRUM:
+            return self.drum_selection_for_pad_index(index)
         if self._picker_mode is PickerMode.CHORDS:
             return self.chord_selection(index)
         return self.melodic_selection(index)
@@ -917,6 +1087,8 @@ class SequencerEngine:
         return MIDI_MIN_NOTE <= note <= MIDI_MAX_NOTE
 
     def _default_selection(self, track_mode):
+        if track_mode is TrackMode.DRUM:
+            return self.drum_selection_for_pad_index(0)
         if track_mode is TrackMode.MELODIC:
             return self._selection_at(0)
         return None
@@ -926,6 +1098,12 @@ class SequencerEngine:
         if self._track_mode is TrackMode.NONE:
             return None
         if current is None:
+            return self._default_selection(self._track_mode)
+        if self._track_mode is TrackMode.DRUM:
+            if 0 <= current.pad_index < DRUM_PAGE_SIZE:
+                return self.drum_selection_for_pad_index(
+                    current.pad_index
+                )
             return self._default_selection(self._track_mode)
         if self._track_mode is TrackMode.MELODIC:
             if 0 <= current.pad_index < PICKER_NOTE_COUNT:
@@ -1004,6 +1182,8 @@ class SequencerEngine:
         return selection
 
     def select_octave(self, direction):
+        if self._track_mode is TrackMode.DRUM:
+            return self.jump_drum_octave(direction)
         if self._track_mode is not TrackMode.MELODIC:
             self._context.report_error(OCTAVE_UNAVAILABLE_MESSAGE)
             return None
@@ -1231,7 +1411,22 @@ class SequencerEngine:
             return PadColour.KEY_ROOT
         return PadColour.KEY_DIM_BLUE
 
+    def drum_pad_colour(self, index):
+        if not 0 <= index < DRUM_PAGE_SIZE:
+            return PadColour.OFF
+        note = self.drum_note_for_pad(index)
+        if not self.drum_note_populated(note):
+            return PadColour.OFF
+        active = self._active_selection
+        if active is not None and active.drum_note == note:
+            return PadColour.WHITE
+        if note in self._clip_pitches:
+            return PadColour.DRUM_DIM_GREEN
+        return PadColour.KEY_DIM_BLUE
+
     def pad_colour(self, local_index):
+        if self._track_mode is TrackMode.DRUM:
+            return self.drum_pad_colour(local_index)
         if self._track_mode is not TrackMode.MELODIC:
             return PadColour.OFF
         if self._picker_mode is PickerMode.CHORDS:
@@ -1285,8 +1480,14 @@ class SequencerEngine:
             return False
 
     def audition_selection(self, selection):
-        if selection is None or not selection.notes:
+        if selection is None:
             self._context.report_error(NO_ACTIVE_SELECTION_MESSAGE)
+            return False
+        if not selection.notes:
+            if self._track_mode is TrackMode.DRUM:
+                self._context.report_error(EMPTY_DRUM_PAD_MESSAGE)
+            else:
+                self._context.report_error(NO_ACTIVE_SELECTION_MESSAGE)
             return False
         if not self.bridge_available():
             self._context.report_error(MISSING_BRIDGE_MESSAGE)

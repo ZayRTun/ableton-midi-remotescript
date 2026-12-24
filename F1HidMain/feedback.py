@@ -13,6 +13,7 @@ from .palette import (
     DEVICE_LAYER_RGB,
     DEVICE_SLOT_RGB,
     DIM_WHITE_RGB,
+    DRUM_DIM_GREEN_RGB,
     KEY_DIM_BLUE_RGB,
     KEY_FIFTH_DIM_RGB,
     KEY_FIFTH_RGB,
@@ -58,6 +59,7 @@ class PadColour(Enum):
     KEY_SEVENTH = KEY_SEVENTH_RGB
     KEY_SEVENTH_DIM = KEY_SEVENTH_DIM_RGB
     KEY_DIM_BLUE = KEY_DIM_BLUE_RGB
+    DRUM_DIM_GREEN = DRUM_DIM_GREEN_RGB
 
     @property
     def rgb(self):

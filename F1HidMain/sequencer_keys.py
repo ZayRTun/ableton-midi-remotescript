@@ -1,4 +1,4 @@
-"""Sequencer Keys view (ticket 27 Melodic; ticket 28 adds Drum).
+"""Sequencer Keys view (ticket 27 Melodic; ticket 28 Drum).
 
 The 16 physical pads are mapped from the helper's canonical top-left
 row-major hardware order to the musical Keys order (local pad 0 = bottom-left
@@ -7,15 +7,19 @@ back to the same hardware indices.
 
 Melodic Keys uses the shared ``SequencerEngine`` for the scale catalog,
 pending clip inheritance, chord formulas/inversion, window scrolling, octave
-jumps and pad colours. This module owns the Keys-only gestures: TYPE tap/hold
-and the Scale/Key overlay, S1/S2 chord modifiers, S3/S4 octave jumps,
-pad selection/audition with held-note tracking, and encoder push audition.
+jumps and pad colours. Drum Keys uses the same engine for the cyclic
+16-note drum window anchored at C1/MIDI 36, local pad numbers 1-16, empty
+selectable pads, octave jumps and S3/S4+encoder page jumps. This module owns
+the Keys-only gestures: TYPE tap/hold and the Scale/Key overlay, S1/S2 chord
+modifiers, S3/S4 octave jumps, pad selection/audition with held-note
+tracking, and encoder push audition.
 """
 
 from .backend import ClipKind, TrackMode
 from .feedback import LedState
 from .safety import finite_float, safe_bool, safe_call
 from .sequencer_state import (
+    EMPTY_DRUM_PAD_MESSAGE,
     MISSING_BRIDGE_MESSAGE,
     NO_ACTIVE_SELECTION_MESSAGE,
     OVERLAY_ACTIVE_MESSAGE,
@@ -45,7 +49,7 @@ def keys_pad_index(local_index):
 
 
 class KeysSubMode:
-    """Melodic Keys view handler (Drum support lands with ticket 28)."""
+    """Melodic and Drum Keys view handler (tickets 27-28)."""
 
     __module__ = __name__
 
@@ -96,6 +100,7 @@ class KeysSubMode:
     def release_holds(self):
         self._release_held_pads()
         self.cancel_type_gesture()
+        self._model.clear_drum_page_display_override()
 
     def on_deactivated(self):
         self.release_holds()
@@ -127,6 +132,8 @@ class KeysSubMode:
         if self._overlay_active:
             self._press_overlay_pad(local_index)
             return True
+        if self._in_drum_keys():
+            self._model.clear_drum_page_display_override()
         self._press_selection_pad(local_index)
         return True
 
@@ -148,18 +155,30 @@ class KeysSubMode:
         if selection is None:
             self._context.report_error(NO_ACTIVE_SELECTION_MESSAGE)
             return
+        if self._in_drum_keys() and not selection.notes:
+            self._context.report_error(EMPTY_DRUM_PAD_MESSAGE)
+            return
         self._release_held_pads()
         self._model.set_selection(selection)
         self._context.refresh_feedback()
         if selection.display_code is not None:
             self._context.display.show(selection.display_code)
-        self._context.show_info(
-            "F1: %s — %s"
-            % (
-                self._model.selection_label(selection),
-                self._model.scale_summary(),
+        if self._in_drum_keys():
+            self._context.show_info(
+                "F1: %s — local pad %d"
+                % (
+                    self._model.selection_label(selection),
+                    int(selection.pad_index) + 1,
+                )
             )
-        )
+        else:
+            self._context.show_info(
+                "F1: %s — %s"
+                % (
+                    self._model.selection_label(selection),
+                    self._model.scale_summary(),
+                )
+            )
         if not self._model.bridge_available():
             self._context.report_error(MISSING_BRIDGE_MESSAGE)
             return
@@ -195,6 +214,8 @@ class KeysSubMode:
             return True
         if self._type_pressed_at is not None:
             self.cancel_type_gesture()
+        if self._in_drum_keys() and name in ("ENCODER_PUSH", "BROWSE"):
+            self._model.clear_drum_page_display_override()
         return False
 
     def handle_button_action(self, action, name, modifier):
@@ -220,6 +241,9 @@ class KeysSubMode:
                 return True
             return True
         if modifier is not None:
+            return True
+        if self._in_drum_keys() and name in ("S1", "S2"):
+            # S1/S2 are reserved in Drum Keys (no chord formula/inversion).
             return True
         if name == "S1":
             previous = self._model.active_selection
@@ -276,16 +300,41 @@ class KeysSubMode:
                 return True
             self._overlay_encoder_turn(delta)
             return True
+        if self._in_drum_keys():
+            if delta == 0:
+                return True
+            if self._drum_page_modifier_active(modifier):
+                previous = self._model.active_selection
+                selection = self._model.jump_drum_page(delta)
+                if selection is not None and selection != previous:
+                    self._release_held_pads()
+                self._context.refresh_feedback()
+                return True
         if modifier is not None:
             return True
         if delta == 0:
             return True
         previous = self._model.active_selection
-        selection = self._model.cycle_melodic_selection(delta)
+        selection = self._model.cycle_selection(delta)
         if selection is not None and selection != previous:
             self._release_held_pads()
         self._context.refresh_feedback()
         return True
+
+    def _drum_page_modifier_active(self, modifier):
+        if modifier is not None:
+            return modifier in ("S3", "S4")
+        getter = getattr(self._context, "held_buttons", None)
+        if not callable(getter):
+            return False
+        try:
+            held = getter() or frozenset()
+        except Exception:
+            return False
+        return "S3" in held or "S4" in held
+
+    def _in_drum_keys(self):
+        return self._model.track_mode is TrackMode.DRUM
 
     # -- TYPE tap/hold and Scale/Key overlay -------------------------------
 
@@ -512,6 +561,10 @@ class KeysSubMode:
     def display_idle_value(self):
         if self._overlay_active:
             return self._model.current_root_pitch_class() + 1
+        if self._in_drum_keys():
+            override = self._model.drum_page_display_override
+            if override is not None:
+                return override
         selection = self._model.active_selection
         if selection is not None and selection.display_code is not None:
             return selection.display_code
