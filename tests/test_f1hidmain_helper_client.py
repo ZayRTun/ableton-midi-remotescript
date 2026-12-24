@@ -62,6 +62,7 @@ def read_log_lines(log_path, minimum=1, timeout=2.0):
 class FrameCommandTests(unittest.TestCase):
     def setUp(self):
         self.helper = FakeHidHelper("/fake/f1-hid-helper")
+        self.helper.running = True
         self.statuses = []
         self.logs = []
         self.surface = F1HidSurface(
@@ -157,6 +158,7 @@ class FrameCommandTests(unittest.TestCase):
 class SurfaceRestartTests(unittest.TestCase):
     def setUp(self):
         self.helper = FakeHidHelper("/fake/f1-hid-helper")
+        self.helper.running = True
         self.logs = []
         self.surface = F1HidSurface(
             self.helper, log_message=self.logs.append

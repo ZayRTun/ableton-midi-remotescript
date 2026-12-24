@@ -93,7 +93,7 @@ class FakeHidHelper:
         )
         self.destination_name = "IAC Driver Bus 1"
         self.lines = []
-        self.running = True
+        self.running = False
         self.starts = 0
         self.closed = 0
         self.fail_start = False
