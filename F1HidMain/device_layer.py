@@ -27,6 +27,10 @@ from .device_controls import (
     parameter_bank_status_message,
 )
 from .feedback import PadColour
+from .layer_helpers import (
+    effective_held_modifier,
+    live_object_identity,
+)
 from .layers import (
     ACTION_DETAIL_VIEW_TOGGLE,
     ACTION_LAYER_MENU,
@@ -46,27 +50,13 @@ BANK_WINDOW_SIZE = 8
 # Knob/fader events are 14-bit (0-16383); DeviceControls uses 0-127 CCs.
 CONTROL_VALUE_SHIFT = 7
 
+DEVICE_MODIFIER_BUTTONS = ("BROWSE",)
+
 NO_TRACK_DEVICES_MESSAGE = "F1: selected track has no devices"
 NO_DEVICE_SLOT_MESSAGE = "F1: no device at this slot"
 NO_BANK_SLOT_MESSAGE = "F1: no parameter bank at this slot"
 DEVICE_SELECT_FAILED_MESSAGE = "F1HidMain: failed to select device"
 DEVICE_TOGGLE_FAILED_MESSAGE = "F1HidMain: failed to toggle device"
-
-
-def _device_identity(device):
-    """Stable identity for a LOM device (live pointer, else object id)."""
-    if device is None:
-        return None
-    try:
-        ptr = getattr(device, "_live_ptr", None)
-    except Exception:
-        ptr = None
-    if ptr is not None:
-        try:
-            return ("ptr", int(ptr))
-        except (TypeError, ValueError):
-            pass
-    return ("obj", id(device))
 
 
 def _device_name(device):
@@ -193,7 +183,7 @@ class DeviceLayerHandler(LayerHandler):
     # -- input -------------------------------------------------------------
 
     def handle_pad_press(self, index, modifier):
-        if modifier is not None:
+        if self._effective_modifier(modifier) is not None:
             # Modifier + pad gestures are reserved in the Device layer;
             # the controller consumes the modifier without acting.
             return False
@@ -204,14 +194,12 @@ class DeviceLayerHandler(LayerHandler):
         return True
 
     def handle_button_action(self, action, name, modifier):
+        if self._effective_modifier(modifier) is not None:
+            return False
         if name == "SIZE":
-            if modifier is not None:
-                return False
             self._cycle_bank()
             return True
         if name == "ENCODER_PUSH":
-            if modifier is not None:
-                return False
             self._toggle_selected_device()
             return True
         return False
@@ -223,9 +211,10 @@ class DeviceLayerHandler(LayerHandler):
             return True
         if delta == 0:
             return True
-        if modifier == "BROWSE":
+        effective = self._effective_modifier(modifier)
+        if effective == "BROWSE":
             self._scroll_bank_window(delta)
-        elif modifier is None:
+        elif effective is None:
             self._scroll_device_window(delta)
         else:
             # Unknown modifier + encoder combinations are reserved.
@@ -233,12 +222,12 @@ class DeviceLayerHandler(LayerHandler):
         return True
 
     def handle_knob(self, index, value, modifier):
-        if modifier is not None:
+        if self._effective_modifier(modifier) is not None:
             return False
         self._handle_device_control(index, value, False)
 
     def handle_fader(self, index, value, modifier):
-        if modifier is not None:
+        if self._effective_modifier(modifier) is not None:
             return False
         self._handle_device_control(index, value, True)
 
@@ -435,7 +424,7 @@ class DeviceLayerHandler(LayerHandler):
 
     def render_pads(self, surface):
         devices = self._devices
-        selected_identity = _device_identity(
+        selected_identity = live_object_identity(
             self._safe_call(
                 self._context.backend.selected_device, default=None
             )
@@ -457,7 +446,7 @@ class DeviceLayerHandler(LayerHandler):
         slot = self._device_offset + index
         if slot >= len(devices):
             return PadColour.OFF
-        if _device_identity(devices[slot]) == selected_identity:
+        if live_object_identity(devices[slot]) == selected_identity:
             return PadColour.WHITE
         return PadColour.DEVICE_SLOT_DIM
 
@@ -477,6 +466,14 @@ class DeviceLayerHandler(LayerHandler):
         return number if number > 0 else None
 
     # -- helpers ---------------------------------------------------------------
+
+    def _effective_modifier(self, modifier):
+        """Active Device modifier across a physically held press."""
+        return effective_held_modifier(
+            self._context.held_buttons(),
+            modifier,
+            DEVICE_MODIFIER_BUTTONS,
+        )
 
     @staticmethod
     def _safe_call(callable_, *args, **kwargs):
