@@ -10,8 +10,8 @@ feedback renderer (pads, button LEDs, bottom LED halves, display).
 
 Layer-specific controls are delegated to the layer handlers declared in
 ``session_layer``, ``mixer_layer``, ``device_layer`` and
-``sequencer_layer``; their tables mark anything the owning ticket has
-not delivered as ``RESERVED`` (no action, normal LED state).
+``sequencer_layer``; their tables mark controls that intentionally have no
+action in a layer as ``RESERVED`` (no action, normal LED state).
 
 Input policy (architecture contract): non-pad buttons with a modifier
 role fire their tap action on release unless the modifier was consumed;
@@ -141,7 +141,7 @@ class HidController:
         self._layer = LAYERS[0]
         self._shift_held = False
         self._bridge = None
-        # Input tracking (ticket 33 adds the watchdog on top of these).
+        # Input tracking used by the stale-input watchdog.
         self._input_started = False
         self._handling_event = False
         self._in_refresh_state = False

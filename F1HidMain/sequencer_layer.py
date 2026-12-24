@@ -1,15 +1,14 @@
-"""Sequencer layer: SHIFT-menu layer 4 (tickets 27-32 own the content).
+"""Sequencer layer: SHIFT-menu layer 4 (Keys and Steps).
 
-Ticket 27 delivers the Sequencer sub-mode shell and the Melodic Keys view:
-Keys is the default sub-mode on entering the layer, BROWSE tap toggles
-Keys/Steps (display ``KE``/``St``), Keys owns the Melodic 16-pad window,
-scale catalog/banks/pending inheritance, chord formulas/inversion, octave
-jumps, TYPE tap/hold and the Scale/Key overlay, encoder push audition via
-F1Bridge, retuned role colours and live context device controls on K1-K4 /
-F1-F4. Steps (ticket 29 core; tickets 30-32 extend it) owns the 64-step
-grid, pages, loop length, auto-follow, playhead, draft/commit step editing,
-direct K1-K4 parameters, encoder Pitch/Drum voice/page, TYPE+S preset
-arming, S presets, batch toggle and step pad feedback.
+Keys is the default sub-mode on entering the layer and BROWSE tap toggles
+Keys/Steps (display ``KE``/``St``). Keys owns the Melodic and Drum 16-pad
+windows, scale catalog/banks/pending inheritance, chord formulas/inversion,
+octave jumps, TYPE tap/hold and the Scale/Key overlay, encoder push
+audition via F1Bridge, retuned role colours and live context device
+controls on K1-K4 / F1-F4. Steps owns the 64-step grid, pages, loop length,
+auto-follow, playhead, draft/commit step editing, direct K1-K4 parameters,
+encoder Pitch/Drum voice/page, TYPE+S preset arming, S presets, batch
+toggle, long notes, dim-pad pick and step pad feedback.
 
 Modifier roles: TYPE (tap Notes/Chords, hold Scale/Key overlay), S1/S3/S4
 (Steps combos and Keys S-button modifiers), and SIZE (Steps batch toggle).
@@ -133,7 +132,7 @@ class SequencerLayerHandler(LayerHandler):
         else:
             self._steps.tick()
 
-    # -- shared recording seams (ticket 32) --------------------------------
+    # -- shared recording seams --------------------------------------------
 
     def recording_available(self):
         # CAPTURE record is only available outside Steps (V2 Select mode).

@@ -1,17 +1,18 @@
 """Device layer: SHIFT-menu layer 3, device selection and parameter banks.
 
-Ticket 25 scope: the top two pad rows (pads 0-7) select up to eight devices
-on the selected track (populated dim blue, selected bright white, empty
-off); the bottom two rows (pads 8-15) select up to eight parameter banks
-of the selected device (populated dim amber, selected bright white, empty
-off). K1-K4/F1-F4 drive the eight parameters of the current bank through
-the ported ``DeviceControls`` with value-scaling takeover. A plain
-encoder turn scrolls the device window when there are more than eight
-devices, BROWSE+encoder scrolls the bank window when there are more than
-eight banks, the encoder push toggles the selected device on/off, SIZE
-taps cycle the parameter bank, TYPE toggles the Clip/Device detail view
-and BROWSE tap / S1-S4 stay reserved. Ticket 26 extends the bank and
-selection parity on top of this layer.
+The top two pad rows (pads 0-7) select up to eight devices on the selected
+track (populated dim blue, selected bright white, empty off); the bottom
+two rows (pads 8-15) select up to eight parameter banks of the selected
+device (populated dim amber, selected bright white, empty off). K1-K4 and
+F1-F4 drive the eight parameters of the current bank through
+``DeviceControls`` with value-scaling takeover. A plain encoder turn
+scrolls the device window when there are more than eight devices,
+BROWSE+encoder scrolls the bank window when there are more than eight
+banks, the encoder push toggles the selected device on/off, SIZE taps
+cycle the parameter bank, TYPE toggles the Clip/Device detail view and
+BROWSE tap / S1-S4 are intentionally reserved. Drift curated banks,
+automatic default banks, selected/blue-hand device following and
+per-track/device bank memory follow the V2 parity rules.
 
 Knob/fader events carry 14-bit values (0-16383) while ``DeviceControls``
 works on the 0-127 CC scale, so the layer converts with ``value >> 7``
@@ -100,8 +101,8 @@ def _device_bindings():
     bindings["ENCODER_TURN"] = "device.window.scroll"
     bindings["ENCODER_PUSH"] = "device.toggle"
     # K1-K4 = parameter positions 1-4, F1-F4 = positions 5-8 of the
-    # current bank (ticket 27's sequencer layer reuses these action IDs
-    # for its live device controls).
+    # current bank (the Sequencer layer reuses these action IDs for its
+    # live device controls).
     for index in range(4):
         bindings["K%d" % (index + 1)] = "device.parameter.%d" % (index + 1)
     for index in range(4):

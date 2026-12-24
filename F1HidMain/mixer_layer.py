@@ -136,7 +136,7 @@ def _mixer_bindings():
     bindings["ENCODER_PUSH"] = ACTION_STOP_ALL_CLIPS
     bindings["SHIFT"] = ACTION_LAYER_MENU
     # S1-S4 stop lane clips under the same canonical action IDs the
-    # Session layer (ticket 23) binds on these buttons.
+    # Session layer binds on these buttons.
     for lane in range(1, LANE_COUNT + 1):
         bindings["S%d" % lane] = "lane.stop.%d" % lane
     # Encoder turn scrolls the track window, BROWSE+encoder the scene

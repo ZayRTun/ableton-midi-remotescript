@@ -6,15 +6,16 @@ layer's own module (``session_layer.py``, ``mixer_layer.py``,
 ``device_layer.py``, ``sequencer_layer.py``). A binding is either a
 canonical action ID (dotted lowercase string, unique within the layer and
 pinned to one physical control across all layers) or the explicit
-``RESERVED`` marker for controls the owning ticket has not implemented.
+``RESERVED`` marker for controls that intentionally have no action in the
+layer.
 
 ``validate_layers`` enforces the four table rules from the architecture
 contract: complete control coverage, unique bindings within a layer,
 explicit reserved controls, and the same-action-same-button rule across
 layers.
 
-This module also defines ``LayerHandler`` (the reserved-default handler
-base class later tickets override) and ``LayerContext`` (the services the
+This module also defines ``LayerHandler`` (the inert-default handler base
+class concrete layers override) and ``LayerContext`` (the services the
 controller hands to handlers). None of them import Live APIs.
 """
 
@@ -23,7 +24,7 @@ from typing import Callable, Optional, Sequence
 from .feedback import LedState, PadColour
 
 # Marker binding for controls with no action in a layer. Explicit in every
-# table so unimplemented controls are a declaration, not an accident.
+# table so reserved controls are a declaration, not an accident.
 RESERVED = "RESERVED"
 
 # Layer names in SHIFT menu order (top-row pads 0-3, left to right).
@@ -268,16 +269,16 @@ class LayerContext:
         self.session_highlight: Optional[
             Callable[[int, int, int, int, bool], None]
         ] = None
-        # Currently held button names (ticket 23: layers detect how many
-        # modifier buttons are held for combo gestures).
+        # Currently held button names (layers detect how many modifier
+        # buttons are held for combo gestures).
         self.held_buttons: Callable[[], frozenset] = frozenset
-        # Ticket 27: bridge access for Sequencer audition notes; returns
-        # the available F1Bridge or None. Log callback for diagnostics.
+        # F1Bridge access for Sequencer audition notes; returns the
+        # available F1Bridge or None. Log callback for diagnostics.
         self.bridge: Callable[[], object] = lambda: None
         self.log_message: Callable[[str], None] = lambda message: None
-        # Ticket 29: layers may consume the active modifier themselves for
-        # combo gestures that the controller dispatch does not infer (e.g.
-        # Steps TYPE + S preset-parameter assignment). Suppresses only the
+        # Layers may consume the active modifier themselves for combo
+        # gestures that controller dispatch does not infer (e.g. Steps
+        # TYPE + S preset-parameter assignment). Suppresses only the
         # modifier's release-time tap.
         self.consume_modifier: Callable[[str], None] = lambda name: None
 
@@ -310,23 +311,22 @@ class LayerContext:
 
 
 class LayerHandler:
-    """Reserved-default layer handler.
+    """Base layer handler with inert defaults.
 
-    Every method is the reserved behavior for controls the owning ticket
-    has not implemented yet: events are not handled (``False`` return),
-    pads render off and the S button LEDs stay off. Concrete layer
-    handlers override exactly what their ticket delivers.
+    Methods default to reserved behavior for a control with no action in
+    the layer: events are not handled (``False`` return), pads render off
+    and the S button LEDs stay off. Concrete layer handlers override the
+    behavior their layer provides.
 
     Boolean returns mean "this event was handled"; ``False`` marks the
     control (or modifier combination) reserved so the controller can
     consume an active modifier without acting.
 
-    Extension points for later tickets (override additively):
-    ``handle_button_press``/``handle_button_release`` raw gesture
-    notifications for hold timers, ``before_undo``/``after_undo`` for
-    undo-linked metadata, ``release_holds`` for draft/audition
-    cleanup on layer changes, ``on_layer_deactivated`` for teardown such
-    as hiding the session highlight.
+    Lifecycle hooks: ``handle_button_press``/``handle_button_release`` raw
+    gesture notifications for hold timers, ``before_undo``/``after_undo``
+    for undo-linked metadata, ``release_holds`` for draft/audition cleanup
+    on layer changes, ``on_layer_deactivated`` for teardown such as hiding
+    the session highlight.
     """
 
     __module__ = __name__
@@ -410,7 +410,7 @@ class LayerHandler:
         """Optional layer override for a top button LED (``None`` = default)."""
         return None
 
-    # -- shared recording seams (ticket 32) --------------------------------
+    # -- shared recording seams --------------------------------------------
 
     def recording_available(self):
         """Whether CAPTURE recording is available in the layer's current state."""

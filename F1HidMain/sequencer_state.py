@@ -1,9 +1,9 @@
 """Shared Sequencer state: clip/scale context, selection, chords, device controls.
 
-Ticket 27 introduces this shared model for the Sequencer layer so the Keys
-view (ticket 27 Melodic, ticket 28 Drum) and the Steps view (tickets 29-32)
-read and mutate the same active selection, scale catalog, pending working
-scale, chord formula/inversion and context device controls. It ports the V2
+This shared model backs the Sequencer layer so the Keys view (Melodic and
+Drum) and the Steps view read and mutate the same active selection, scale
+catalog, pending working scale, chord formula/inversion and context device
+controls. It ports the V2
 SequencerController state machine (``F1Main/controller.py``) onto the
 F1HidMain backend/context seams without importing Live APIs.
 
