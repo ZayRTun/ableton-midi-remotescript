@@ -56,7 +56,10 @@ def _device_identity(device):
     """Stable identity for a LOM device (live pointer, else object id)."""
     if device is None:
         return None
-    ptr = getattr(device, "_live_ptr", None)
+    try:
+        ptr = getattr(device, "_live_ptr", None)
+    except Exception:
+        ptr = None
     if ptr is not None:
         try:
             return ("ptr", int(ptr))
@@ -66,7 +69,10 @@ def _device_identity(device):
 
 
 def _device_name(device):
-    name = getattr(device, "name", "")
+    try:
+        name = getattr(device, "name", "")
+    except Exception:
+        name = ""
     try:
         name = "" if name is None else str(name).strip()
     except Exception:
@@ -210,6 +216,12 @@ class DeviceLayerHandler(LayerHandler):
         return False
 
     def handle_encoder(self, delta, modifier):
+        try:
+            delta = int(delta)
+        except (TypeError, ValueError):
+            return True
+        if delta == 0:
+            return True
         if modifier == "BROWSE":
             self._scroll_bank_window(delta)
         elif modifier is None:
