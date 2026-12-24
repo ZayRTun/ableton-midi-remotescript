@@ -1,9 +1,10 @@
-"""Headless HidController tests for the F1HidMain minimal router.
+"""Headless HidController tests for the F1HidMain layer router.
 
-Ticket 21 delivers the router foundation: the SHIFT layer menu, the
-layer-independent transport jobs (SYNC/QUANT/CAPTURE/REVERSE/TYPE) and the
-end-to-end input -> semantic event -> feedback path. Layer handlers arrive
-with tickets 22+; until then every layer-specific control is reserved.
+Ticket 21 delivered the router foundation (SHIFT layer menu and the
+shared transport jobs); ticket 22 turns it into the real layer router:
+declarative tables drive dispatch, modifier-role buttons fire their tap
+on release unless consumed, the Session clip grid owns the pads and the
+minimal Mixer/Device/Sequencer layers keep their controls reserved.
 """
 
 import unittest
@@ -84,6 +85,16 @@ class ControllerTestCase(unittest.TestCase):
         )
         return self.controller
 
+    def press(self, name):
+        self.controller.handle(ButtonPress(name=name))
+
+    def release(self, name):
+        self.controller.handle(ButtonRelease(name=name))
+
+    def tap(self, name):
+        self.press(name)
+        self.release(name)
+
 
 class ShiftLayerMenuTests(ControllerTestCase):
     def test_startup_layer_is_session(self):
@@ -149,12 +160,16 @@ class ShiftLayerMenuTests(ControllerTestCase):
             controller.handle(PadRelease(index=index))
         self.assertEqual(controller.active_layer, "SESSION")
 
-    def test_pads_without_shift_are_reserved_for_layer_handlers(self):
+    def test_pads_without_shift_are_owned_by_the_session_grid(self):
         controller = self.make_controller()
         controller.handle(PadPress(index=0))
         controller.handle(PadRelease(index=0))
         self.assertEqual(controller.active_layer, "SESSION")
+        # Empty song: no slot at this position, pad stays off.
         self.assertEqual(self.surface.pad_colours[0], PadColour.OFF)
+        self.assertIn(
+            "F1: no clip slot at this position", self.surface.statuses
+        )
 
     def test_layer_change_clears_held_state(self):
         controller = self.make_controller()
@@ -164,6 +179,112 @@ class ShiftLayerMenuTests(ControllerTestCase):
         self.assertEqual(controller.active_layer, "SEQUENCER")
         controller.release_all()
         self.assertFalse(controller.shift_menu_open)
+
+
+class ModifierPolicyTests(ControllerTestCase):
+    """Tap/hold policy and the single active modifier with bright LED."""
+
+    def test_modifier_consumed_by_pad_press_does_not_fire_tap(self):
+        controller = self.make_controller()
+        self.press("CAPTURE")
+        self.assertEqual(controller.active_modifier, "CAPTURE")
+        # Empty song: the pad gesture is reserved, but it still consumes
+        # the modifier, so the release must not toggle session record.
+        controller.handle(PadPress(index=0))
+        self.assertIsNone(controller.active_modifier)
+        self.release("CAPTURE")
+        self.assertFalse(self.song.session_record)
+        self.assertTrue(self.surface.is_off("CAPTURE"))
+
+    def test_modifier_consumed_by_knob_event_does_not_fire_tap(self):
+        controller = self.make_controller()
+        self.press("BROWSE")
+        self.assertTrue(self.surface.is_bright("BROWSE"))
+        controller.handle(KnobValue(index=0, value=100))
+        self.assertIsNone(controller.active_modifier)
+        self.release("BROWSE")
+        self.assertEqual(self.surface.statuses, [])
+
+    def test_only_one_modifier_active_at_a_time(self):
+        controller = self.make_controller()
+        self.press("CAPTURE")
+        self.press("BROWSE")
+        self.assertEqual(controller.active_modifier, "CAPTURE")
+        self.assertTrue(self.surface.is_bright("CAPTURE"))
+        self.assertTrue(self.surface.is_off("BROWSE"))
+        # The ignored second modifier never fires a tap on release.
+        self.release("BROWSE")
+        self.assertEqual(self.song.session_record, False)
+        self.release("CAPTURE")
+        self.assertTrue(self.song.session_record)
+
+    def test_non_modifier_buttons_fire_on_press(self):
+        controller = self.make_controller()
+        self.press("SYNC")
+        self.assertTrue(self.song.is_playing)
+        self.release("SYNC")
+        self.assertTrue(self.song.is_playing)
+
+    def test_capture_fires_on_press_in_mixer_layer(self):
+        # MIXER has no CAPTURE modifier role, so its tap fires on press.
+        controller = self.make_controller()
+        controller.handle(ButtonPress(name="SHIFT"))
+        controller.handle(PadPress(index=1))
+        controller.handle(ButtonRelease(name="SHIFT"))
+        self.assertEqual(controller.active_layer, "MIXER")
+        self.press("CAPTURE")
+        self.assertTrue(self.song.session_record)
+        self.assertIsNone(controller.active_modifier)
+
+    def test_layer_menu_is_exclusive_for_buttons(self):
+        controller = self.make_controller()
+        self.press("SHIFT")
+        self.press("SYNC")
+        self.assertFalse(self.song.is_playing)
+        self.press("CAPTURE")
+        self.assertIsNone(controller.active_modifier)
+        self.release("SHIFT")
+        self.assertEqual(self.surface.statuses.count("F1: Layer — Session"), 1)
+
+    def test_held_input_tracking_seams(self):
+        controller = self.make_controller()
+        self.press("CAPTURE")
+        controller.handle(PadPress(index=5))
+        self.assertEqual(controller.held_buttons, frozenset({"CAPTURE"}))
+        self.assertEqual(controller.held_pads, frozenset({5}))
+        self.assertIsNotNone(controller.last_input_at)
+
+
+class LayerSwitchCleanupTests(ControllerTestCase):
+    """Layer changes cancel holds, release state and never act on scraps."""
+
+    def test_layer_switch_releases_held_modifier_and_pad(self):
+        controller = self.make_controller()
+        self.press("CAPTURE")
+        controller.handle(PadPress(index=7))
+        self.assertEqual(controller.held_pads, frozenset({7}))
+        self.press("SHIFT")
+        controller.handle(PadPress(index=2))
+        self.assertEqual(controller.active_layer, "DEVICE")
+        self.assertEqual(controller.held_buttons, frozenset())
+        self.assertEqual(controller.held_pads, frozenset())
+        self.assertIsNone(controller.active_modifier)
+        # The stale CAPTURE release must not toggle record afterwards.
+        self.release("CAPTURE")
+        self.assertFalse(self.song.session_record)
+        # The stale pad release lands on the new layer harmlessly.
+        controller.handle(PadRelease(index=7))
+        self.assertEqual(controller.active_layer, "DEVICE")
+
+    def test_release_all_clears_menu_and_holds(self):
+        controller = self.make_controller()
+        self.press("CAPTURE")
+        controller.handle(PadPress(index=7))
+        controller.release_all()
+        self.assertFalse(controller.shift_menu_open)
+        self.assertEqual(controller.held_buttons, frozenset())
+        self.assertEqual(controller.held_pads, frozenset())
+        self.assertIsNone(controller.active_modifier)
 
 
 class TransportButtonTests(ControllerTestCase):
@@ -204,20 +325,32 @@ class TransportButtonTests(ControllerTestCase):
         )
 
     def test_capture_toggles_session_record_and_led(self):
+        # CAPTURE has a modifier role in Session, so its tap fires on
+        # release unless a pad/encoder gesture consumed it first.
         controller = self.make_controller()
-        controller.handle(ButtonPress(name="CAPTURE"))
+        self.press("CAPTURE")
+        self.assertFalse(self.song.session_record)
+        self.assertTrue(self.surface.is_bright("CAPTURE"))
+        self.release("CAPTURE")
         self.assertTrue(self.song.session_record)
         self.assertTrue(self.surface.is_bright("CAPTURE"))
-        controller.handle(ButtonPress(name="CAPTURE"))
+        self.tap("CAPTURE")
         self.assertFalse(self.song.session_record)
         self.assertTrue(self.surface.is_off("CAPTURE"))
+
+    def test_capture_press_alone_does_not_toggle_record(self):
+        controller = self.make_controller()
+        self.press("CAPTURE")
+        self.assertFalse(self.song.session_record)
+        self.release("CAPTURE")
+        self.assertTrue(self.song.session_record)
 
     def test_record_failure_reports_error(self):
         song = FakeSong()
         controller = self.make_controller(
             backend=FailingRecordBackend(song)
         )
-        controller.handle(ButtonPress(name="CAPTURE"))
+        self.tap("CAPTURE")
         self.assertTrue(
             any(
                 "failed" in message for message in self.surface.statuses
@@ -262,8 +395,11 @@ class TransportButtonTests(ControllerTestCase):
         )
 
     def test_reverse_calls_undo(self):
+        # REVERSE has a modifier role in Session: undo fires on release.
         controller = self.make_controller()
-        controller.handle(ButtonPress(name="REVERSE"))
+        self.press("REVERSE")
+        self.assertEqual(self.song.undo_calls, 0)
+        self.release("REVERSE")
         self.assertEqual(self.song.undo_calls, 1)
 
     def test_undo_failure_reports_error(self):
@@ -271,7 +407,7 @@ class TransportButtonTests(ControllerTestCase):
         controller = self.make_controller(
             backend=FailingUndoBackend(song)
         )
-        controller.handle(ButtonPress(name="REVERSE"))
+        self.tap("REVERSE")
         self.assertTrue(
             any(
                 "failed" in message for message in self.surface.statuses
@@ -316,12 +452,57 @@ class TransportButtonTests(ControllerTestCase):
 class ReservedControlTests(ControllerTestCase):
     def test_reserved_buttons_do_nothing_and_keep_led_state(self):
         controller = self.make_controller()
-        for name in ("BROWSE", "SIZE", "S1", "S2", "S3", "S4",
-                     "ENCODER_PUSH"):
-            controller.handle(ButtonPress(name=name))
-            controller.handle(ButtonRelease(name=name))
+        for name in ("BROWSE", "SIZE"):
+            self.tap(name)
             self.assertTrue(self.surface.is_off(name))
-        self.assertEqual(self.surface.statuses, [])
+        # BROWSE is a modifier-role button: while held (unconsumed) its
+        # LED is bright; back off once released.
+        self.press("BROWSE")
+        self.assertTrue(self.surface.is_bright("BROWSE"))
+        self.release("BROWSE")
+        self.assertTrue(self.surface.is_off("BROWSE"))
+        self.assertEqual(
+            [
+                message
+                for message in self.surface.statuses
+                if not message.startswith("F1: Layer")
+            ],
+            [],
+        )
+
+    def test_reserved_s_buttons_keep_bottom_leds_off(self):
+        from F1HidMain.feedback import LedState
+
+        controller = self.make_controller()
+        for name in ("S1", "S2", "S3", "S4"):
+            self.tap(name)
+        self.assertEqual(
+            self.surface.bottom_leds,
+            {index: (LedState.OFF, LedState.OFF)
+             for index in (1, 2, 3, 4)},
+        )
+
+    def test_encoder_push_stops_all_clips_in_session(self):
+        from tests.fakes.live import FakeTrack
+
+        song = FakeSong(tracks=[FakeTrack(clip_slots_count=1)])
+        controller = self.make_controller(song=song)
+        self.press("ENCODER_PUSH")
+        self.assertEqual(song.tracks[0].stop_all_calls, 1)
+        self.assertIn("F1: Stopped all clips", self.surface.statuses)
+
+    def test_stop_all_failure_reports_error_code(self):
+        class FailingStopBackend(LomLiveBackend):
+            def stop_all_clips(self):
+                return False
+
+        controller = self.make_controller(
+            backend=FailingStopBackend(FakeSong())
+        )
+        self.press("ENCODER_PUSH")
+        self.assertIn(
+            "F1HidMain: failed to stop all clips", self.surface.statuses
+        )
 
     def test_reserved_analog_events_do_nothing(self):
         controller = self.make_controller()

@@ -61,15 +61,16 @@ class F1HidMain(ControlSurface):
                 "until it starts"
             )
         self._backend = LomLiveBackend(self.song())
+        self._last_callback_error_at = 0.0
+        self._last_callback_error_source = None
         self._controller = HidController(
             backend=self._backend,
             surface=self._output,
             log_message=self.log_message,
+            session_highlight=self._set_native_session_highlight,
         )
         self._controller.set_bridge(self._find_bridge())
         self._poll_task = None
-        self._last_callback_error_at = 0.0
-        self._last_callback_error_source = None
         self._transport_listeners = []
         self._start_poll()
         self._observe_transport()
@@ -109,6 +110,45 @@ class F1HidMain(ControlSurface):
             self._controller.handle(event)
         except Exception as error:
             self._log_callback_error("control", error)
+
+    # -- native session highlight ------------------------------------------
+
+    def _set_native_session_highlight(
+        self,
+        track_offset,
+        scene_offset,
+        width,
+        height,
+        include_return_tracks=False,
+    ):
+        """Expose the Session layer window through Live's session box."""
+        include_returns = bool(include_return_tracks)
+        setter = getattr(self, "_set_session_highlight", None)
+        if callable(setter):
+            try:
+                setter(
+                    track_offset,
+                    scene_offset,
+                    width,
+                    height,
+                    include_returns,
+                )
+                return
+            except Exception:
+                pass
+        c_instance = getattr(self, "_c_instance", None)
+        setter = getattr(c_instance, "set_session_highlight", None)
+        if callable(setter):
+            try:
+                setter(
+                    track_offset,
+                    scene_offset,
+                    width,
+                    height,
+                    include_returns,
+                )
+            except Exception as error:
+                self._log_callback_error("session_highlight", error)
 
     # -- F1Bridge discovery ------------------------------------------------------
 

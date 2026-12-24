@@ -61,6 +61,14 @@ class FakeSurfaceOutput:
 
     # -- test helpers -----------------------------------------------------
 
+    def pad_rgb(self, index):
+        """Last pad colour as an RGB tuple (enum colours resolve .rgb)."""
+        colour = self.pad_colours.get(index)
+        if colour is None:
+            return None
+        rgb = getattr(colour, "rgb", colour)
+        return tuple(rgb)
+
     def button_brightness(self, name):
         state = self.button_leds.get(name)
         if state is None:
