@@ -6,7 +6,10 @@ Keys/Steps (display ``KE``/``St``), Keys owns the Melodic 16-pad window,
 scale catalog/banks/pending inheritance, chord formulas/inversion, octave
 jumps, TYPE tap/hold and the Scale/Key overlay, encoder push audition via
 F1Bridge, retuned role colours and live context device controls on K1-K4 /
-F1-F4. Steps is a minimal shell until tickets 29-32 deliver its editor.
+F1-F4. Steps (ticket 29 core; tickets 30-32 extend it) owns the 64-step
+grid, pages, loop length, auto-follow, playhead, draft/commit step editing,
+direct K1-K4 parameters, encoder Pitch/Drum voice/page, TYPE+S preset
+arming, S presets, batch toggle and step pad feedback.
 
 Modifier roles: TYPE (tap Notes/Chords, hold Scale/Key overlay), S1/S3/S4
 (Steps combos and Keys S-button modifiers), and SIZE (Steps batch toggle).
@@ -195,6 +198,8 @@ class SequencerLayerHandler(LayerHandler):
         return self._steps.handle_encoder(delta, modifier)
 
     def handle_knob(self, index, value, modifier):
+        if self._mode == STEPS_MODE:
+            return self._steps.handle_knob(index, value, modifier)
         if modifier is not None:
             if modifier == "TYPE":
                 self._keys.cancel_type_gesture()
@@ -203,12 +208,18 @@ class SequencerLayerHandler(LayerHandler):
         return True
 
     def handle_fader(self, index, value, modifier):
+        if self._mode == STEPS_MODE:
+            return self._steps.handle_fader(index, value, modifier)
         if modifier is not None:
             if modifier == "TYPE":
                 self._keys.cancel_type_gesture()
             return False
         self._model.handle_fader(index, value)
         return True
+
+    def handle_shared_button_press(self, name):
+        if self._mode == STEPS_MODE:
+            self._steps.handle_shared_button_press(name)
 
     # -- feedback ----------------------------------------------------------
 
@@ -229,6 +240,10 @@ class SequencerLayerHandler(LayerHandler):
             state = self._keys.button_led_state(name)
             if state is not None:
                 return state
+        else:
+            state = self._steps.button_led_state(name)
+            if state is not None:
+                return state
         if name == "BROWSE":
             return (
                 LedState.BRIGHT
@@ -238,6 +253,11 @@ class SequencerLayerHandler(LayerHandler):
         if name in ("TYPE", "SIZE"):
             return LedState.OFF
         return None
+
+    def display_hold(self):
+        if self._mode == STEPS_MODE:
+            return self._steps.display_hold()
+        return False
 
     def display_idle_value(self):
         if self._mode == KEYS_MODE:

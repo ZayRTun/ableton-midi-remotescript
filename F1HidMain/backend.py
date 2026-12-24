@@ -293,6 +293,10 @@ class LiveBackend(Protocol):
 
     def selected_clip_slot_is_recording(self) -> bool: ...
 
+    def selected_clip_slot_will_record(self) -> bool: ...
+
+    def selected_clip_created_by_session(self) -> bool: ...
+
     def selected_track_armed(self) -> bool: ...
 
     def set_selected_track_armed(self, armed: bool) -> bool: ...
@@ -930,6 +934,10 @@ class LomLiveBackend:
         # switch context to the slot's track when Live leaves selected_track
         # stale (for example after creating a clip on another track).
         self._prefer_selected_track = True
+        # Identities of clips created by the Session Clip Grid (1-bar
+        # explicit creation). Steps pending loop length must never override
+        # those clips.
+        self._session_created_clips = set()
 
     def prefer_selected_track(self) -> None:
         """Use Song.view.selected_track after an explicit track selection.
@@ -1562,6 +1570,13 @@ class LomLiveBackend:
             return bool(getattr(slot, "is_recording", False))
         except Exception:
             return False
+
+    def selected_clip_slot_will_record(self) -> bool:
+        """True when the selected slot is queued to start recording."""
+        slot = self._selected_clip_slot()
+        if slot is None:
+            return False
+        return self._slot_recording_or_queued(slot)
 
     def selected_clip_state(self) -> SelectedClipState:
         slot = self._selected_clip_slot()
@@ -2374,12 +2389,23 @@ class LomLiveBackend:
             create(float(length))
             clip = _safe_attribute(slot, "clip", None)
             created = clip is not None and _clip_is_midi(clip)
+            if created:
+                identity = _object_identity(clip)
+                if identity is not None:
+                    self._session_created_clips.add(identity)
         except Exception:
             created = False
         finally:
             if started:
                 self.end_undo_step()
         return created
+
+    def selected_clip_created_by_session(self) -> bool:
+        """True when the selected MIDI clip was created by the Session grid."""
+        clip = self._selected_clip()
+        if clip is None:
+            return False
+        return _object_identity(clip) in self._session_created_clips
 
     @staticmethod
     def _slot_recording_or_queued(slot) -> bool:

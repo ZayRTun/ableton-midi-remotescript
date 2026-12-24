@@ -434,7 +434,10 @@ class SequencerShellTests(KeysTestCase):
         self.enter_sequencer()
         self.assertEqual(self.display_pair(), ("K", "E"))
 
-    def test_steps_shell_controls_are_reserved_and_safe(self):
+    def test_steps_core_controls_are_safe_without_errors(self):
+        # Ticket 29 replaces the ticket-27 Steps shell with the real Steps
+        # core: S/SIZE/TYPE/pads/encoder all act through F1: statuses and
+        # never report F1HidMain: errors on a normal track/clip context.
         song, track, device, params = make_song()
         self.make_controller(song=song)
         self.enter_sequencer()
@@ -452,7 +455,6 @@ class SequencerShellTests(KeysTestCase):
                 for message in self.surface.statuses
             )
         )
-        self.assertEqual(self.display_pair(), ("S", "t"))
         self.assertEqual(self.controller.active_layer, "SEQUENCER")
 
 

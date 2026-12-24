@@ -275,6 +275,11 @@ class LayerContext:
         # the available F1Bridge or None. Log callback for diagnostics.
         self.bridge: Callable[[], object] = lambda: None
         self.log_message: Callable[[str], None] = lambda message: None
+        # Ticket 29: layers may consume the active modifier themselves for
+        # combo gestures that the controller dispatch does not infer (e.g.
+        # Steps TYPE + S preset-parameter assignment). Suppresses only the
+        # modifier's release-time tap.
+        self.consume_modifier: Callable[[str], None] = lambda name: None
 
     def blink_on(self):
         """Beat-synced pulse phase: bright first half of each beat.
@@ -348,6 +353,15 @@ class LayerHandler:
         """Tap dispatch at the policy-correct time for a layer action."""
         return False
 
+    def handle_shared_button_press(self, name):
+        """Raw press notification for a controller-shared button job.
+
+        Shared actions (transport, record, quantization, undo, detail view)
+        run in the controller; layers that hold gestures across button
+        interactions (Steps draft commits) can observe the press here.
+        """
+        pass
+
     def handle_button_release(self, name, action):
         """Raw release notification for a layer-owned button action."""
         pass
@@ -373,6 +387,10 @@ class LayerHandler:
 
     def display_idle_value(self):
         return None
+
+    def display_hold(self):
+        """Keep the transient display value while a layer gesture is held."""
+        return False
 
     def button_led_state(self, name):
         """Optional layer override for a top button LED (``None`` = default)."""
