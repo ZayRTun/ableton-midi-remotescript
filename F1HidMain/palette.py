@@ -3,18 +3,46 @@
 All values are 7-bit per channel (0-127) matching the helper's pad RGB frame
 command. Layer colours are the stable identities used by the SHIFT layer
 menu: Session green, Mixer/Track blue, Device amber, Sequencer fuchsia.
-Later tickets extend this module with clip, steps, keys, device and mixer
+
+Clip colours are exact: a usable Live clip colour (explicit RGB or palette
+index) maps straight to 7-bit RGB, with the track colour as the next
+fallback and dim white as the last resort, so every clip stays visible.
+Later tickets extend this module with steps, keys, device and mixer
 colours.
 """
 
 OFF_RGB = (0, 0, 0)
 WHITE_RGB = (127, 127, 127)
 DIM_WHITE_RGB = (32, 32, 32)
+RED_RGB = (127, 0, 0)
 
 SESSION_LAYER_RGB = (0, 127, 0)
 MIXER_LAYER_RGB = (0, 0, 127)
 DEVICE_LAYER_RGB = (127, 84, 0)
 SEQUENCER_LAYER_RGB = (127, 0, 96)
+
+# Live 12 palette index (0-69) -> RGB, derived from Live's Push 2 colour
+# table (same source as F1Main; used when a clip only exposes color_index).
+LIVE_COLOR_INDEX_RGB = (
+    0xED5938, 0xFF6400, 0x804713, 0xEDDA3C,
+    0x94FF18, 0x009D32, 0x00B955, 0x00CC89,
+    0x0071A4, 0x4932B3, 0x5260DD, 0xE157E3,
+    0xFF1E32, 0xEDDA3C, 0xD1170A, 0xFF3200,
+    0x582307, 0xE4C200, 0x00E631, 0x339E13,
+    0x00714E, 0x00BBAD, 0x006ACA, 0x005A62,
+    0xAB50FF, 0x88425B, 0xFF4A96, 0x804713,
+    0xED5938, 0xFF6400, 0x804713, 0xEDDA3C,
+    0x94FF18, 0x009D32, 0x00B955, 0x00CC89,
+    0x0071A4, 0x4932B3, 0x5260DD, 0xAB50FF,
+    0xFF1E32, 0x0071A4, 0xED5938, 0xFF6400,
+    0x804713, 0xEDDA3C, 0x94FF18, 0x009D32,
+    0x00B955, 0x00CC89, 0x0071A4, 0x4932B3,
+    0x5260DD, 0xE157E3, 0xFF1E32, 0x5260DD,
+    0xD1170A, 0xFF3200, 0x582307, 0xE4C200,
+    0x00E631, 0x339E13, 0x00714E, 0x005A62,
+    0x4932B3, 0x006ACA, 0xAB50FF, 0xE157E3,
+    0xFF4A96, 0x582307,
+)
 
 LAYER_RGB = {
     "SESSION": SESSION_LAYER_RGB,
@@ -25,9 +53,74 @@ LAYER_RGB = {
 
 LAYER_DIM_FACTOR = 0.25
 
+# Stopped clips show at about a quarter brightness (spec: ~25%).
+CLIP_STOPPED_BRIGHTNESS = 0.25
+
 
 def dim_rgb(rgb, factor=LAYER_DIM_FACTOR):
     """Scale every channel of an RGB tuple down by ``factor``."""
     return tuple(
         max(0, min(127, int(round(channel * factor)))) for channel in rgb
     )
+
+
+def _channels_8bit(rgb):
+    return ((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF)
+
+
+def _to_7bit(rgb):
+    """Convert a 24-bit RGB int to a 7-bit-per-channel tuple."""
+    red, green, blue = _channels_8bit(rgb)
+    return (red >> 1, green >> 1, blue >> 1)
+
+
+def _valid_live_rgb(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    if number != value or not 0 < number <= 0xFFFFFF:
+        return None
+    return number
+
+
+def _valid_live_color_index(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    if number != value or not 0 <= number < len(LIVE_COLOR_INDEX_RGB):
+        return None
+    return number
+
+
+def rgb_for_live_color(color_index=None, rgb=None):
+    """Resolve a Live colour to a 24-bit RGB int (explicit RGB wins)."""
+    parsed = _valid_live_rgb(rgb)
+    if parsed is not None:
+        return parsed
+    index = _valid_live_color_index(color_index)
+    if index is not None:
+        return LIVE_COLOR_INDEX_RGB[index]
+    return None
+
+
+def clip_pad_rgb(
+    clip_color_index=None,
+    clip_rgb=None,
+    track_color_index=None,
+    track_rgb=None,
+):
+    """Exact 7-bit pad RGB for a clip: clip colour, track colour, dim white."""
+    for index, rgb in (
+        (clip_color_index, clip_rgb),
+        (track_color_index, track_rgb),
+    ):
+        resolved = rgb_for_live_color(index, rgb)
+        if resolved is not None:
+            return _to_7bit(resolved)
+    return DIM_WHITE_RGB
