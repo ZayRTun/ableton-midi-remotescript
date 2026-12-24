@@ -1017,13 +1017,10 @@ class LomLiveBackend:
             return None
 
     def _selected_track(self):
-        view = getattr(self._song, "view", None)
+        view = _safe_attribute(self._song, "view", None)
         if view is None:
             return None
-        try:
-            selected = getattr(view, "selected_track", None)
-        except Exception:
-            selected = None
+        selected = _safe_attribute(view, "selected_track", None)
         if selected is None:
             return None
         if not self._prefer_selected_track:
@@ -1037,9 +1034,14 @@ class LomLiveBackend:
 
     def selected_track_mode(self) -> TrackMode:
         track = self._selected_track()
-        if track is None or not getattr(track, "has_midi_input", False):
+        if track is None or not _safe_attribute(
+            track, "has_midi_input", False
+        ):
             return TrackMode.NONE
-        devices = list(getattr(track, "devices", ()) or ())
+        try:
+            devices = list(_safe_attribute(track, "devices", ()) or ())
+        except Exception:
+            devices = []
         if any(_is_drum_rack_device(device) for device in _iter_device_tree(devices)):
             return TrackMode.DRUM
         if devices:
@@ -1995,13 +1997,8 @@ class LomLiveBackend:
         track = self._selected_track()
         if track is None:
             return None
-        view = getattr(track, "view", None)
-        selected = None
-        if view is not None:
-            try:
-                selected = getattr(view, "selected_device", None)
-            except Exception:
-                selected = None
+        view = _safe_attribute(track, "view", None)
+        selected = _safe_attribute(view, "selected_device", None)
         if selected is not None:
             return selected
         try:
