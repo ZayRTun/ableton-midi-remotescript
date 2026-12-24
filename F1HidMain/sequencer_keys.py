@@ -1,4 +1,4 @@
-"""Sequencer Keys view (ticket 27 Melodic; ticket 28 Drum).
+"""Sequencer Keys view (Melodic and Drum).
 
 The 16 physical pads are mapped from the helper's canonical top-left
 row-major hardware order to the musical Keys order (local pad 0 = bottom-left
@@ -48,7 +48,7 @@ def keys_pad_index(local_index):
 
 
 class KeysSubMode:
-    """Melodic and Drum Keys view handler (tickets 27-28)."""
+    """Melodic and Drum Keys view handler."""
 
     __module__ = __name__
 

@@ -1,4 +1,4 @@
-"""Sequencer Steps view core (ticket 29).
+"""Sequencer Steps view.
 
 The 16 physical pads are the canonical hardware top-left row-major order:
 pad 0 is step 1 of the selected page (steps 1-16 on page 1, 17-32 on page 2,
@@ -21,13 +21,14 @@ stay live device controls, and S1-S4 apply presets for the armed parameter.
 TYPE is the preset-parameter modifier (TYPE+S1 Velocity, S2 Gate, S3 Nudge,
 S4 Ratchet); it never opens the Keys overlay and has no Pitch preset.
 
-Seams for later tickets: page copy (#31: ``_copy_extended_pages`` hook and
-pending-copy loop reminder), recording/quantization/F1Bridge parity (#32).
+Page copy extends the clip in whole 16-step pages with tiling, pending-copy
+loop reminders and an undo-linked extension state machine. Recording,
+quantization and F1Bridge parity share the controller's recording session.
 
-Ticket 30 adds the long-note pad gesture (hold a start step pad and press a
-later end pad on the same 16-step page; Melodic Notes/Chords only) and
-dim-pad picking (hold a dim occupied step and press encoder push). The
-gesture builds an in-memory range draft with no clip writes until every
+Long-note pad gesture (hold a start step pad and press a later end pad on
+the same 16-step page; Melodic Notes/Chords only) and dim-pad picking
+(hold a dim occupied step and press encoder push) are also handled here.
+The gesture builds an in-memory range draft with no clip writes until every
 gesture pad releases; the final release commits clear/update/add in one undo
 group. Invalid ranges and Drum tracks are ignored with status and suppress
 the release toggle; ``release_holds``/context refresh discard the draft.
@@ -340,7 +341,7 @@ class StepsSubMode(LayerHandler):
 
     @property
     def pending_loop_beats(self):
-        """Loop length (beats) new clips inherit (ticket 32 CAPTURE seam)."""
+        """Loop length (beats) new clips inherit (used by CAPTURE recording)."""
         return self._working_loop_steps * STEP_BEATS
 
     def pending_copy_hint(self):
@@ -793,7 +794,7 @@ class StepsSubMode(LayerHandler):
             ):
                 self._attempt_long_note(index)
             # Otherwise a second pad without SIZE held is ignored until
-            # release (ticket 29 single-step edit safety).
+            # release (single-step edit safety).
             return True
         self._reset_held_step_state()
         self._held_step_start_global = self._global_step_index(index)

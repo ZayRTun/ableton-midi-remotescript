@@ -1,0 +1,151 @@
+# F1HidMain performance and latency measurements
+
+Measurements recorded on 2026-12-24 for ticket #34 on:
+
+- macOS 27.2.1 (build 26B131), Apple M1 Pro, 8 cores.
+- Real Traktor Kontrol F1 connected: serial `E56F529B`, USB VID/PID
+  `0x17CC/0x1120`, HID usage page `0xFF01` (native mode).
+- Live 12.4.17 was running in the background with the legacy `F1Main` /
+  `F1Bridge` Remote Scripts loaded (including the legacy `F1Main/f1-hid-helper`
+  sending keepalives to the same IAC bus). That background load and the
+  shared machine (load average roughly 4-9 during measurements) are a caveat
+  on the absolute numbers; the relative measurements and all hardware writes
+  still exercise the real F1 USB output path.
+- Python controller measurements use Python 3.11.15 to match Live 12's
+  embedded Python.
+
+The helper measurements were taken **sequentially** after building
+`F1HidMain/f1-hid-helper` with `bash F1HidMain/build_helper.sh`.
+
+## 1. Helper cadence scheduling (code inspection and fix)
+
+While auditing the helper against the 60 Hz output target, the fixed 10 ms
+`CFRunLoopRunInMode(..., 0.01, 0)` polling slice was found to quantize dirty
+frame writes: a 16 ms (60 Hz) deadline could only be serviced on the next
+10 ms tick (typically 20 ms = ~50 Hz), and a 33 ms (30 Hz) deadline on a
+40 ms tick (~25 Hz).
+
+Fix in `F1HidMain/helper/src/main.rs`:
+
+- Compute the wait from the next frame/keepalive deadline
+  (`loop_wait`), capped at 10 ms for exit/signal latency.
+- Wake the run loop from the stdin reader thread (`CFRunLoopWakeUp`) when a
+  frame command or `quit`/EOF arrives, so frames are written on their
+  deadline instead of an arbitrary poll boundary.
+- Rust unit test `loop_wait_hits_frame_and_keepalive_deadlines` asserts exact
+  16 ms / 33 ms / 4 ms write offsets for 60 / 30 / 240 FPS and the keepalive
+  deadline (15 tests total in `cargo test`).
+
+Actual USB report write timestamps are not exposed by the helper (there is no
+per-write log or stats command), so the measurement below is host-side frame
+delivery plus write-error checking rather than an oscilloscope capture of the
+USB bus. The helper's scheduling math is covered by the Rust test above and
+all streamed commands were accepted by the running helper (`--verbose`
+reported one `ok` per command and zero write errors).
+
+## 2. Helper CPU, memory and frame delivery
+
+Method:
+
+- A Python driver spawns `F1HidMain/f1-hid-helper` in bridge mode, reads the
+  `READY midi=...` line, checks `ping` -> `PONG`, then drives commands on
+  stdin.
+- `stream` mode sends `fps * duration` animated frames. Each frame sends 16
+  `pad` RGB updates (all 16 pads changing), one `disp` mask update with dot,
+  one `btn sync` update and one `bottom 1` update (19 lines/frame). This is
+  heavier than normal F1HidMain animation, which only repaints changed state.
+- The driver paces frames with a sleep/busy-wait hybrid and records lateness
+  relative to its own target schedule. That lateness is the Python driver's
+  scheduling jitter, not helper output jitter.
+- Helper CPU and peak RSS are read after `wait()` with
+  `resource.getrusage(RUSAGE_CHILDREN)` (user+sys time and `ru_maxrss`),
+  including helper startup (`READY` took 23-30 ms) and exit.
+- `idle` mode keeps the helper attached for 10 s with no stdin frames (only
+  the attach frame and 1 s keepalive writes).
+- `--fps 30` selects the 30 Hz fallback.
+- The 200k-update burst sends single-line pad updates as fast as possible to
+  check stdin/pipe throughput and frame coalescing (no per-update USB write
+  burst).
+
+Results:
+
+| Run | Frames / commands | Achieved driver rate | Driver lateness median / p95 / max | Helper CPU user+sys | % of one core | Max RSS | Exit |
+|---|---:|---:|---|---:|---:|---:|---:|
+| Idle 10 s | 0 / 0 | n/a | n/a | 0.026 + 0.066 = 0.093 s | 0.93% | 7.75 MB | 0 |
+| 60 Hz stream 10 s | 600 / 11,400 | 60.07 Hz | 3.80 / 6.07 / 12.19 ms | 0.063 + 0.234 = 0.297 s | 2.98% | 7.78 MB | 0 |
+| 30 Hz fallback stream 10 s | 300 / 5,700 | 30.09 Hz | 6.30 / 8.74 / 11.85 ms | 0.046 + 0.145 = 0.191 s | 1.92% | 7.73 MB | 0 |
+| `--verbose` 60 Hz 3 s | 180 / 3,420 | 60.33 Hz | 3.69 / 6.33 / 7.08 ms | 0.028 + 0.090 = 0.118 s | 3.94% | 7.67 MB | 0 |
+| 200k-update burst | 200,000 updates | 1,091,106 updates/s (0.183 s) | n/a | 0.234 s over ~0.29 s | 79.82% | 7.56 MB | 0 |
+
+Additional observations:
+
+- `READY` handshake latency: 23.0-30.2 ms across runs; `ping` -> `PONG`
+  round trip: 0.020-0.037 ms.
+- `quit` exit latency (including clearing lights): 8.6-20.8 ms.
+- The `--verbose` 3 s run logged 3,420 `ok <command>` lines, one for every
+  command, plus `attached F1 E56F529B`; there were zero `ERROR`, write-error,
+  crash or traceback lines.
+- RSS stays flat at about 7.6-7.8 MB across idle, 60 Hz, 30 Hz, verbose and
+  burst runs.
+- Coalescing: 200,000 frame updates were parsed in ~0.18 s (~1.09M lines/s)
+  while the 60 Hz scheduler limits actual USB frame writes to the configured
+  deadline. All runs exited cleanly with code 0 and wrote the final clear
+  frame on exit.
+
+Caveat: visible LED/display flicker at 60 Hz cannot be judged without a human
+watching the hardware. The 30 Hz fallback (`--fps 30`) is verified to start,
+deliver frames, answer ping and exit cleanly, but the decision to use it on a
+flickering unit remains a manual visual check (see the checklist).
+
+## 3. Python controller event handling latency
+
+Method:
+
+- Headless `F1HidMain.controller.HidController` driven by
+  `F1HidMain.events` semantic events, with `tests/fakes/live.py`
+  (`FakeSong`/`FakeTrack`/`FakeDevice`), `tests/fakes/f1hid.py`
+  `FakeSurfaceOutput` and `F1HidMain.backend.LomLiveBackend`.
+- Timed with `time.perf_counter_ns()` around the `controller.handle(...)`
+  call(s) for one logical gesture (after 25-50 warm-up iterations), 1,000
+  iterations per scenario except 500 for `Refresh` and 20,000 for the pure
+  translator microbenchmark. Numbers are microseconds per gesture.
+- This measures controller + backend-adapter + feedback-encoding work against
+  in-memory fakes. It does **not** include real Live LOM calls, real
+  ControlSurface output/MIDI delivery, or helper pipe/USB time.
+
+| Scenario | Handle calls per iteration | Mean (µs) | Median (µs) | p95 (µs) | p99 (µs) | Max (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| Session pad tap (launch/restart) | 2 (`PadPress`,`PadRelease`) | 212.29 | 203.65 | 267.46 | 356.25 | 752.54 |
+| SHIFT layer-menu switch | 4 (SHIFT down, pad down/up, SHIFT up) | 297.99 | 285.69 | 386.38 | 451.08 | 3,950 |
+| Device 14-bit knob translate + write | 2 CC + 1 `KnobValue` | 21.04 | 20.25 | 22.29 | 37.21 | 139.67 |
+| Steps step-pad toggle/commit | 2 (`PadPress`,`PadRelease`) | 197.21 | 195.04 | 248.96 | 340.29 | 6,235 |
+| Transport SYNC tap | 2 (`ButtonPress`,`ButtonRelease`) | 6.53 | 5.96 | 7.50 | 18.58 | 157.54 |
+| `Refresh` full feedback render | 1 (`Refresh`) | 174.58 | 167.60 | 208.71 | 300.92 | 452.62 |
+| Steps encoder turn | 1 (`EncoderDelta`) | 88.19 | 75.21 | 95.50 | 162.08 | 9,397 |
+| `ControlTranslator` pad + 14-bit LSB | 2 `translate_cc` calls | 1.09 | 1.04 | 1.12 | 1.25 | 86.58 |
+
+Interpretation:
+
+- Typical controller dispatch is well under 1 ms (medians 6-286 µs in these
+  fake-backed scenarios); the occasional multi-ms max values are Python GC or
+  OS scheduling outliers in this run.
+- The 14-bit knob path confirms `ControlTranslator` combines the MSB/LSB pair
+  in ~1 µs and only then dispatches a parameter write (the Device scenario
+  alternated values that produced real `F1: P0 — <value>` writes).
+- These numbers leave ample headroom under the 16 ms 60 Hz frame budget, but
+  real Live LOM write and CoreMIDI costs are not measured by this benchmark.
+
+## 4. What is not measured automatically
+
+- Physical input -> IAC MIDI -> Live -> feedback latency. The worktree helper
+  binary does not have macOS Input Monitoring permission in this environment
+  (see the verification checklist), and no human physical press was available.
+  Manual procedure: grant Input Monitoring, run `--watch --verbose` to observe
+  input receipt, and use a timestamped MIDI monitor on IAC `Bus 1` plus a
+  visual/audio check in Live to measure end-to-end latency.
+- Real visible flicker/refresh stability of pads/display at 60 Hz and 30 Hz.
+  Manual procedure: run continuous animation in Live (queued/playing clips,
+  breathing long note, moving playhead) for at least 60 s in dim light and
+  watch for flicker or blanking; compare with `--fps 30` fallback.
+- Real Live scheduling/task jitter. See the verification checklist manual
+  section; record observed values there when hardware testing is performed.

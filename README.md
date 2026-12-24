@@ -6,6 +6,23 @@ macOS.
 
 ## Current features
 
+- **F1HidMain (HID-native rewrite)**: new separate package `F1HidMain/` with
+  its own dumb Rust helper (`bash F1HidMain/build_helper.sh`). It owns the
+  F1 HID transport directly: fixed single-map input CCs on channel 13
+  (14-bit MSB/LSB knobs and faders, real SHIFT input), exact RGB pad
+  feedback, a 2-digit 7-segment display, 60 Hz output with 30 Hz fallback,
+  1 s keepalive, hotplug release/reattach, and automatic helper
+  start/restart with full feedback resend. Four SHIFT-menu layers —
+  Session, Mixer/Track, Device, and Sequencer (Keys/Steps) — preserve the
+  V2 domain feature set (clip grid/mixer, device banks/takeover, scale/
+  chords/Melodic and Drum Keys, 64-step editing, long notes, dim-pad pick,
+  TYPE+S presets, page copy, recording/playback, live-show safeguards).
+  Install it as a separate Control Surface row with Input
+  `IAC Driver (Bus 1)` and Output `None`. The old `F1Main` package,
+  template and tests remain untouched and should be disabled while
+  `F1HidMain` runs; `F1Bridge` remains unchanged for audition/recording
+  notes. See [F1HidMain setup](docs/f1hidmain-setup.md) and the
+  [verification checklist](docs/f1hidmain-verification-checklist.md).
 - **HID transport (F1Main)**: a bundled Rust helper (`F1Main/helper`, built
   with `F1Main/build_helper.sh`) owns the F1 native HID device. It sends input
   as the existing two-page MIDI CC maps to IAC `Bus 1` and writes RGB pad,
@@ -90,11 +107,25 @@ macOS.
 
 ## Documentation
 
+- [F1HidMain setup and installation](docs/f1hidmain-setup.md) — HID helper
+  build, installing the new package, F1 native mode, disabling
+  NIHardwareAgent, Input Monitoring, IAC `Bus 1`/`from_python` routing,
+  Live `F1HidMain` Control Surface row (`IAC Driver (Bus 1)` / Output
+  `None`), expected logs, debug modes, 30 Hz fallback, error codes, and
+  migration from old `F1Main`.
+- [F1HidMain verification checklist](docs/f1hidmain-verification-checklist.md)
+  — recorded hardware/helper evidence and the complete manual Live/F1
+  checklist for all layers, editing, recording, safeguards, and errors.
+- [F1HidMain performance measurements](docs/f1hidmain-performance.md) —
+  helper CPU/RSS, 60 Hz/30 Hz frame delivery, coalescing burst, and Python
+  controller microbenchmark methodology/results.
 - [Current F1 Sequencer Reference](docs/current-features.md) — authoritative
   current control map, Steps/page-copy/gate semantics, Shift page (session
   window, clip grid, track controls, device/mixer layers), status messages,
   and TB-303 rack mapping. Supersedes older baseline statements in the
-  documents below.
+  documents below. (Describes the legacy `F1Main` package; `F1HidMain`
+  layers preserve the same domain behavior with HID-native transport and
+  `F1HidMain:` error prefixes.)
 - [Glossary](GLOSSARY.md) — canonical terms for the Basic and Shift pages.
 - [Controller Editor template guide](docs/controller-editor-template.md) — how
   to generate/import the `.nckf1` template, avoid the `.ncs`/`.nckf1` traps,
@@ -115,7 +146,13 @@ macOS.
 
 ## Packages and tests
 
-- `F1Main/` — main Remote Script (Basic Select/Steps page and Shift page).
+- `F1HidMain/` — HID-native Remote Script package (four SHIFT-menu layers,
+  fixed helper input map, exact RGB/display feedback, 60 Hz helper output)
+  plus its Rust helper in `F1HidMain/helper`. Build the helper with
+  `bash F1HidMain/build_helper.sh`; the binary `F1HidMain/f1-hid-helper` is
+  gitignored. Run helper tests with `cd F1HidMain/helper && cargo test`.
+- `F1Main/` — legacy main Remote Script (Basic Select/Steps page and Shift
+  page); remains untouched and available as the old MIDI/HID-mode package.
 - `F1Bridge/` — note-bridge Remote Script plus bundled macOS Swift CoreMIDI
   helper. Build locally with `bash F1Bridge/build_helper.sh`; the compiled
   binary is gitignored.

@@ -7,8 +7,7 @@ menu: Session green, Mixer/Track blue, Device amber, Sequencer fuchsia.
 Clip colours are exact: a usable Live clip colour (explicit RGB or palette
 index) maps straight to 7-bit RGB, with the track colour as the next
 fallback and dim white as the last resort, so every clip stays visible.
-Later tickets extend this module with steps, keys, device and mixer
-colours.
+The palette also defines steps, keys, device and mixer colours.
 """
 
 OFF_RGB = (0, 0, 0)
@@ -62,7 +61,7 @@ LAYER_DIM_FACTOR = 0.25
 # Stopped clips show at about a quarter brightness (spec: ~25%).
 CLIP_STOPPED_BRIGHTNESS = 0.25
 
-# Mixer/Track track-control pad colours (ticket 24): four lane columns
+# Mixer/Track track-control pad colours: four lane columns
 # with physical rows bottom-to-top Arm (red), Solo (blue),
 # Activator/Mute (amber) and Select Track (white); bright engaged or
 # selected, dim otherwise (dim via ``dim_rgb``).
@@ -71,7 +70,7 @@ MIXER_SOLO_RGB = (0, 0, 127)
 MIXER_ACTIVATOR_RGB = (127, 84, 0)
 MIXER_SELECT_RGB = WHITE_RGB
 
-# Melodic Keys view (ticket 27, spec story 103): scale roles are retuned to
+# Melodic Keys view (spec story 103): scale roles are retuned to
 # stay distinct from green and white. Tonic chord tones use warm yellow,
 # third cyan/teal, fifth fuchsia, seventh violet; brightness encodes clip
 # presence (bright = present, dim = absent). Non-role in-scale notes stay
@@ -87,12 +86,12 @@ KEY_SEVENTH_RGB = (96, 0, 127)
 KEY_SEVENTH_DIM_RGB = (24, 0, 32)
 KEY_DIM_BLUE_RGB = (0, 0, 48)
 
-# Drum Keys view (ticket 28): populated pads that are not in the selected clip
+# Drum Keys view: populated pads that are not in the selected clip
 # stay dim blue; populated pads present in the clip show a dim green presence
 # hint. Empty pads stay off and the active populated selection is WHITE_RGB.
 DRUM_DIM_GREEN_RGB = (0, 48, 0)
 
-# Steps view palette (ticket 29, spec story 101): held steps are bright white
+# Steps view palette (spec story 101): held steps are bright white
 # (WHITE_RGB); occupied steps matching the active selection are bright green;
 # occupied steps containing other notes are dim blue; occupied steps outside
 # the current loop are very dim grey; the running playhead is bright yellow;
@@ -118,7 +117,7 @@ def dim_rgb(rgb, factor=LAYER_DIM_FACTOR):
     )
 
 
-# Long-note continuation breathing (ticket 30): low-brightness variants of
+# Long-note continuation breathing: low-brightness variants of
 # the start event colours at three levels (slow triangular breathing).
 STEP_CONT_MATCHED_RGBS = tuple(
     dim_rgb(STEP_MATCHED_RGB, factor) for factor in (0.20, 0.35, 0.50)

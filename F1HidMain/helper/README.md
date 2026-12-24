@@ -12,10 +12,11 @@ live in the Python script.
   Knobs and faders are sent as 14-bit MSB/LSB CC pairs; pads, buttons and
   the encoder are 7-bit.
 - **Output:** the script writes line commands to the helper's stdin. The
-  helper keeps one 81-byte output frame, coalesces writes at the
-  configured FPS (default 60; `--fps 30` fallback if the hardware
-  flickers), resends the frame after every input report, and writes a
-  keepalive every second.
+  helper keeps one 81-byte output frame, coalesces dirty updates onto the
+  configured frame deadline (default 60 Hz; `--fps 30` fallback if the
+  hardware flickers), resends the frame after every input report, and
+  writes a keepalive every second. Stdin commands wake the run loop, and
+  the wait is clamped to at most 10 ms for exit/signal latency.
 
 Build with:
 
@@ -48,6 +49,28 @@ then reads line commands from stdin and exits when stdin closes, on
 handled internally: the helper waits for the F1, attaches when present,
 releases held CCs (sends CC 0 for any pressed pads/buttons) on removal,
 and resumes when it reconnects.
+
+### macOS Input Monitoring permission
+
+macOS requires **Input Monitoring** permission for HID input reports to be
+delivered. If it is not granted, the helper prints this warning on stderr:
+
+```text
+warning: Input Monitoring is not granted. Grant it in System Settings > Privacy & Security > Input Monitoring.
+```
+
+`--list`, `--test-lights` and bridge output-frame writing can still work
+without that permission, but physical control input (`--watch` and bridge
+mode MIDI input) may be silent. Grant permission to the helper binary's
+parent (Live or the terminal application) and restart it.
+
+### Live launcher and 30 Hz fallback
+
+`F1HidMain` starts the helper automatically with default options (60 Hz).
+To use the 30 Hz fallback inside Live, pass `args=["--fps", "30"]` to
+`F1HidHelper(...)` in the installed `F1HidMain/main.py` and restart Live
+(see `docs/f1hidmain-setup.md`). For standalone testing,
+`F1HidMain/f1-hid-helper --fps 30` starts bridge mode at 30 Hz.
 
 ## Fixed input CC map (channel 12 zero-based)
 
@@ -132,3 +155,10 @@ Report ID `0x01`, 22 bytes.
 cd F1HidMain/helper
 cargo test
 ```
+
+The Rust suite covers HID input decoding, 14-bit scaling/pairing,
+relative encoder encoding, frame command parsing/application, display
+segment masks, bottom LED halves, frame interval and loop-wait deadline
+scheduling. Hardware verification evidence and performance measurements
+are in `docs/f1hidmain-verification-checklist.md` and
+`docs/f1hidmain-performance.md`.

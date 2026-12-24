@@ -1,4 +1,4 @@
-"""Pure long-note, continuation and dim-pad pick helpers (ticket 30).
+"""Pure long-note, continuation and dim-pad pick helpers.
 
 All functions here are side-effect free: range validation, note collection
 and duration rewriting for the long-note pad gesture, continuation-cell

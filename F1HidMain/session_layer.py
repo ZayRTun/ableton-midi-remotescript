@@ -1,18 +1,17 @@
 """Session layer: SHIFT-menu layer 1, the 4x4 Session Clip Grid.
 
-Ticket 22 delivered the clip grid window display (exact Live clip
-colours with track and dim-white fallbacks), plain pad taps
-(launch/restart under Live launch quantization, 1-bar clip creation in
-empty MIDI slots), clip state feedback, the shared
-transport/record/undo/detail-view jobs, stop-all-clips on the encoder
-push and the native Live session highlight hook.
+The layer owns the clip grid window display (exact Live clip colours with
+track and dim-white fallbacks), plain pad taps (launch/restart under Live
+launch quantization, 1-bar clip creation in empty MIDI slots), clip state
+feedback, the shared transport/record/undo/detail-view jobs, stop-all-clips
+on the encoder push and the native Live session highlight hook.
 
-Ticket 23 completes the layer: fader lane volumes with the V2 108/127
-ceiling and value-scaling takeover, knob lane sends for the active send
-slot with SIZE slot cycling, S1-S4 lane clip stops with active/pending
-LED feedback, encoder track/scene window navigation, BROWSE+pad scene
-launch, CAPTURE+pad duplicate and REVERSE+pad delete with
-recording/queued guards and consumed-modifier suppression.
+Mixer controls: fader lane volumes with the V2 108/127 ceiling and
+value-scaling takeover, knob lane sends for the active send slot with SIZE
+slot cycling, S1-S4 lane clip stops with active/pending LED feedback, encoder
+track/scene window navigation, BROWSE+pad scene launch, CAPTURE+pad
+duplicate and REVERSE+pad delete with recording/queued guards and
+consumed-modifier suppression.
 """
 
 from .feedback import LedState, PadColour
@@ -55,12 +54,12 @@ VALUE_SCALING_LATCH_TOLERANCE = (
 # Buttons that act as Clip Grid modifiers (pad and encoder combos).
 CLIP_MODIFIER_BUTTONS = ("BROWSE", "CAPTURE", "REVERSE")
 
-# Canonical action IDs for the ticket-23 controls. ``lane.stop.1``..
-# ``lane.stop.4`` are shared with the Mixer/Track layer (ticket 24 binds
-# the same actions to the same S buttons).
+# Canonical action IDs for the Session controls. ``lane.stop.1``..
+# ``lane.stop.4`` are shared with the Mixer/Track layer (the same actions
+# are bound to the same S buttons).
 ACTION_SEND_SLOT_CYCLE = "session.send_slot.cycle"
 # Same canonical window-navigation action the Mixer/Track layer binds to
-# ENCODER_TURN (ticket 24): encoder turn scrolls the Session window.
+# ENCODER_TURN: encoder turn scrolls the Session window.
 ACTION_WINDOW_SCROLL = "session.window.scroll"
 LANE_STOP_ACTIONS = (
     "lane.stop.1",
@@ -160,7 +159,7 @@ def _session_bindings():
     bindings["TYPE"] = ACTION_DETAIL_VIEW_TOGGLE
     bindings["ENCODER_PUSH"] = ACTION_STOP_ALL_CLIPS
     bindings["SHIFT"] = ACTION_LAYER_MENU
-    # Ticket 23 Session controls.
+    # Session transport and mixer controls.
     bindings["SIZE"] = ACTION_SEND_SLOT_CYCLE
     # BROWSE tap stays reserved; BROWSE is the scene-launch/scene-scroll
     # modifier for pads and the encoder.

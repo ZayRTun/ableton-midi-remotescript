@@ -19,7 +19,7 @@
 use std::collections::HashMap;
 use std::ffi::{c_void, CStr, CString};
 use std::io::{self, BufRead, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -65,6 +65,11 @@ const IO_HID_OPTIONS_SEIZE: u32 = 0x01;
 const IO_HID_REQUEST_TYPE_LISTEN_EVENT: u32 = 1;
 const IO_RETURN_SUCCESS: IOReturn = 0;
 const KEEPALIVE_INTERVAL: Duration = Duration::from_millis(1000);
+// Upper bound on one run-loop wait. Frame and keepalive deadlines are
+// computed exactly; the cap only bounds exit/signal latency. Stdin
+// commands wake the loop directly so frame writes land on their deadline
+// instead of quantizing to a fixed polling slice.
+const MAX_LOOP_WAIT: Duration = Duration::from_millis(10);
 
 const DEFAULT_MIDI_DESTINATION: &str = "IAC Driver Bus 1";
 const DEFAULT_CHANNEL: u8 = 12;
@@ -160,6 +165,7 @@ extern "C" {
         seconds: CFTimeInterval,
         return_after_source_handled: Boolean,
     ) -> i32;
+    fn CFRunLoopWakeUp(run_loop: CFRunLoopRef);
     static kCFRunLoopDefaultMode: CFStringRef;
     static kCFTypeDictionaryKeyCallBacks: u8;
     static kCFTypeDictionaryValueCallBacks: u8;
@@ -779,6 +785,7 @@ struct Shared {
     dirty: AtomicBool,
     stop: AtomicBool,
     verbose: bool,
+    run_loop: AtomicPtr<c_void>,
 }
 
 struct HidRuntime {
@@ -1264,6 +1271,27 @@ fn should_stop(shared: &Shared) -> bool {
     SIGNAL_STOP.load(Ordering::SeqCst) || shared.stop.load(Ordering::SeqCst)
 }
 
+fn wake_run_loop(shared: &Shared) {
+    let run_loop = shared.run_loop.load(Ordering::SeqCst);
+    if !run_loop.is_null() {
+        unsafe {
+            CFRunLoopWakeUp(run_loop);
+        }
+    }
+}
+
+/// Wait before the next frame/keepalive deadline, capped for exit latency.
+fn loop_wait(dirty: bool, since_last_write: Duration, frame_interval: Duration) -> Duration {
+    let target = if dirty {
+        frame_interval
+    } else {
+        KEEPALIVE_INTERVAL
+    };
+    target
+        .saturating_sub(since_last_write)
+        .min(MAX_LOOP_WAIT)
+}
+
 fn sleep_interruptible(ms: u64) {
     let deadline = Instant::now() + Duration::from_millis(ms);
     while Instant::now() < deadline {
@@ -1407,6 +1435,7 @@ fn spawn_stdin_thread(shared: &'static Shared) -> std::thread::JoinHandle<()> {
                 Ok(0) => {
                     // stdin closed (Live quit): stop and clear lights.
                     shared.stop.store(true, Ordering::SeqCst);
+                    wake_run_loop(shared);
                     break;
                 }
                 Ok(_) => {
@@ -1421,6 +1450,7 @@ fn spawn_stdin_thread(shared: &'static Shared) -> std::thread::JoinHandle<()> {
                         }
                         Ok(Command::Quit) => {
                             shared.stop.store(true, Ordering::SeqCst);
+                            wake_run_loop(shared);
                             break;
                         }
                         Ok(command) => {
@@ -1431,6 +1461,7 @@ fn spawn_stdin_thread(shared: &'static Shared) -> std::thread::JoinHandle<()> {
                             match result {
                                 Ok(()) => {
                                     shared.dirty.store(true, Ordering::SeqCst);
+                                    wake_run_loop(shared);
                                     if shared.verbose {
                                         eprintln!("ok {}", trimmed);
                                     }
@@ -1444,6 +1475,7 @@ fn spawn_stdin_thread(shared: &'static Shared) -> std::thread::JoinHandle<()> {
                 Err(error) => {
                     eprintln!("stdin error: {}", error);
                     shared.stop.store(true, Ordering::SeqCst);
+                    wake_run_loop(shared);
                     break;
                 }
             }
@@ -1468,6 +1500,7 @@ fn run_hid(options: Options) -> Result<(), String> {
         dirty: AtomicBool::new(true),
         stop: AtomicBool::new(false),
         verbose: options.verbose,
+        run_loop: AtomicPtr::new(std::ptr::null_mut()),
     }));
     let mut runtime = HidRuntime {
         shared,
@@ -1488,6 +1521,7 @@ fn run_hid(options: Options) -> Result<(), String> {
     let runtime_ptr = &mut runtime as *mut HidRuntime;
     unsafe {
         setup_manager(runtime_ptr)?;
+        shared.run_loop.store(CFRunLoopGetCurrent(), Ordering::SeqCst);
     }
     if bridge {
         let midi_name = runtime
@@ -1504,8 +1538,11 @@ fn run_hid(options: Options) -> Result<(), String> {
     let frame_interval = frame_interval(options.fps);
     let mut last_write = Instant::now() - Duration::from_secs(2);
     while !should_stop(shared) {
+        let dirty = shared.dirty.load(Ordering::SeqCst);
+        let since_last = Instant::now().duration_since(last_write);
+        let wait = loop_wait(dirty, since_last, frame_interval);
         unsafe {
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, 0);
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, wait.as_secs_f64(), 0);
         }
         let now = Instant::now();
         let dirty = shared.dirty.load(Ordering::SeqCst);
@@ -1846,6 +1883,31 @@ mod tests {
         let mut frame = FrameState::new();
         let command = parse_command("btn nope 127").unwrap();
         assert!(apply_command(&mut frame, &command).is_err());
+    }
+
+    #[test]
+    fn loop_wait_hits_frame_and_keepalive_deadlines() {
+        fn first_write_offset(fps: u32) -> Duration {
+            let interval = frame_interval(fps);
+            let mut elapsed = Duration::ZERO;
+            while elapsed < interval {
+                let wait = loop_wait(true, elapsed, interval);
+                assert!(!wait.is_zero());
+                elapsed += wait;
+            }
+            elapsed
+        }
+        assert_eq!(first_write_offset(60), Duration::from_millis(16));
+        assert_eq!(first_write_offset(30), Duration::from_millis(33));
+        assert_eq!(first_write_offset(240), Duration::from_millis(4));
+        assert_eq!(
+            loop_wait(false, Duration::from_millis(0), Duration::from_millis(16)),
+            Duration::from_millis(10)
+        );
+        assert_eq!(
+            loop_wait(false, Duration::from_millis(997), Duration::from_millis(16)),
+            Duration::from_millis(3)
+        );
     }
 
     #[test]

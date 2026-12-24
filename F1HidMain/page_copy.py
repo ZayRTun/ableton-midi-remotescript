@@ -1,4 +1,4 @@
-"""Pure page-copy helpers for Sequencer Steps (ticket 31).
+"""Pure page-copy helpers for Sequencer Steps.
 
 The Steps view extends clips in whole 16-step pages (16/32/48/64 steps).
 Copying source pages into the extended target pages uses the tiling map
