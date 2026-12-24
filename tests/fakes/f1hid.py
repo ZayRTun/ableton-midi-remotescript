@@ -69,6 +69,20 @@ class FakeSurfaceOutput:
         rgb = getattr(colour, "rgb", colour)
         return tuple(rgb)
 
+    def pad_history(self, index):
+        """Every recorded colour for one pad, in call order."""
+        return [
+            colour for pad_index, colour in self.pad_calls if pad_index == index
+        ]
+
+    def pad_rgb_history(self, index):
+        """Every recorded RGB for one pad, in call order."""
+        history = []
+        for colour in self.pad_history(index):
+            rgb = getattr(colour, "rgb", colour)
+            history.append(tuple(rgb))
+        return history
+
     def button_brightness(self, name):
         state = self.button_leds.get(name)
         if state is None:
