@@ -37,7 +37,11 @@ from .layers import (
 )
 from .sequencer_keys import KEYS_DISPLAY, KeysSubMode
 from .sequencer_state import NO_TRACK_MODE_MESSAGE, SequencerEngine
-from .sequencer_steps import STEPS_DISPLAY, StepsSubMode
+from .sequencer_steps import (
+    PENDING_COPY_REMINDER_PREFIX,
+    STEPS_DISPLAY,
+    StepsSubMode,
+)
 
 KEYS_MODE = "KEYS"
 STEPS_MODE = "STEPS"
@@ -147,6 +151,11 @@ class SequencerLayerHandler(LayerHandler):
             self._mode = STEPS_MODE
             self._steps.refresh()
             self._announce_steps()
+            hint = self._steps.pending_copy_hint()
+            if hint is not None:
+                self._context.show_info(
+                    PENDING_COPY_REMINDER_PREFIX + hint
+                )
         else:
             self._steps.release_holds()
             self._mode = KEYS_MODE
@@ -220,6 +229,15 @@ class SequencerLayerHandler(LayerHandler):
     def handle_shared_button_press(self, name):
         if self._mode == STEPS_MODE:
             self._steps.handle_shared_button_press(name)
+
+    def before_undo(self):
+        if self._mode == STEPS_MODE:
+            return self._steps.before_undo()
+        return None
+
+    def after_undo(self, token, succeeded):
+        if self._mode == STEPS_MODE:
+            self._steps.after_undo(token, succeeded)
 
     # -- feedback ----------------------------------------------------------
 

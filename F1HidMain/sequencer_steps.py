@@ -66,6 +66,23 @@ from .long_notes import (
     long_note_start_notes,
     validate_long_note_range,
 )
+from .page_copy import (
+    COPY_EMPTY_SOURCE_MESSAGE,
+    COPY_FAILED_MESSAGE,
+    COPY_NOTHING_MESSAGE,
+    COPY_RECORDING_MESSAGE,
+    PAGE_BEATS,
+    STEP_PAGE_COUNT,
+    STEPS_PER_PAGE,
+    build_copied_notes,
+    clip_notes_signature,
+    clone_notes,
+    copy_status_message,
+    extension_state_update,
+    pages_from_steps,
+    partition_notes,
+    pending_copy_hint,
+)
 from .playback import sequence_step_number_at_position
 from .safety import finite_float, safe_bool, safe_call, safe_float
 from .scale import (
@@ -76,6 +93,7 @@ from .scale import (
 from .sequencer_state import (
     EMPTY_DRUM_PAD_MESSAGE,
     NO_ACTIVE_SELECTION_MESSAGE,
+    NO_TRACK_MODE_MESSAGE,
     PAD_VELOCITY,
     STEP_MATCH_TOLERANCE,
     ActiveSelection,
@@ -93,9 +111,6 @@ from .step_editing import (
 )
 
 STEPS_DISPLAY = "St"
-STEPS_PER_PAGE = 16
-STEP_PAGE_COUNT = 4
-PAGE_BEATS = STEPS_PER_PAGE * STEP_BEATS
 STEPS_S_BUTTONS = ("S1", "S2", "S3", "S4")
 
 AUDIO_CLIP_MESSAGE = (
@@ -118,7 +133,7 @@ STEP_PARAMETER_NO_TARGET_MESSAGE = (
 MULTI_STEP_EDIT_MESSAGE = (
     "F1: Multi-step toggle — release step pads before editing"
 )
-COPY_NOTHING_MESSAGE = "F1: Nothing to copy — no extended pages"
+PENDING_COPY_REMINDER_PREFIX = "F1: Pending page copy — "
 LONG_NOTE_DRUM_DISABLED_MESSAGE = (
     "F1: Long notes are disabled on Drum tracks"
 )
@@ -231,6 +246,10 @@ class StepsSubMode(LayerHandler):
         self._working_loop_initialized = False
         self._observed_loop_state = None
         self._suppress_pending_loop_inheritance = False
+        # Pending page-copy state (in-memory only, keyed by clip identity).
+        self._known_clip_pages = {}
+        self._pending_copy_baselines = {}
+        self._last_copy_undo = None
         self._refresh_track_identity = None
         self._refresh_slot_identity = None
         self._refresh_clip_kind = None
@@ -320,6 +339,10 @@ class StepsSubMode(LayerHandler):
         """Loop length (beats) new clips inherit (ticket 32 CAPTURE seam)."""
         return self._working_loop_steps * STEP_BEATS
 
+    def pending_copy_hint(self):
+        """Copy reminder for the selected clip, or ``None`` when none."""
+        return self._pending_copy_hint()
+
     # -- lifecycle ---------------------------------------------------------
 
     def refresh(self):
@@ -345,6 +368,12 @@ class StepsSubMode(LayerHandler):
         self._reset_knob_positions()
         self._refresh_playback_state()
         self._observed_record_state = self._record_state_active()
+        if selection_changed:
+            hint = self._pending_copy_hint()
+            if hint is not None:
+                self._context.show_info(
+                    PENDING_COPY_REMINDER_PREFIX + hint
+                )
 
     def tick(self):
         if self._model.poll_external_change():
@@ -557,6 +586,70 @@ class StepsSubMode(LayerHandler):
             1, min(MAX_SEQUENCE_STEPS, int(self._sequence_steps))
         )
         self._observed_loop_state = self._observed_loop_token()
+        self._sync_copy_extension_state()
+
+    # -- pending page copy state -------------------------------------------
+
+    def _pages_from_steps(self, steps):
+        return pages_from_steps(steps)
+
+    def _sync_copy_extension_state(self):
+        if self._model.clip_kind is not ClipKind.MIDI:
+            return
+        key = self._clip_copy_key()
+        if key is None:
+            return
+        pages = self._pages_from_steps(self._sequence_steps)
+        extension_state_update(
+            self._known_clip_pages,
+            self._pending_copy_baselines,
+            key,
+            pages,
+        )
+
+    def _pending_copy_hint(self):
+        if self._model.clip_kind is not ClipKind.MIDI:
+            return None
+        key = self._clip_copy_key()
+        if key is None:
+            return None
+        baseline = self._pending_copy_baselines.get(key)
+        current_pages = self._pages_from_steps(self._sequence_steps)
+        return pending_copy_hint(baseline, current_pages)
+
+    # -- undo integration ---------------------------------------------------
+
+    def before_undo(self):
+        """Validate and claim copy-undo metadata before Live undoes."""
+        copy_undo = self._last_copy_undo
+        self._last_copy_undo = None
+        if copy_undo is None or len(copy_undo) != 4:
+            return None
+        self._model.reload_clip_state()
+        key, _baseline, _pages, signature = copy_undo
+        if self._clip_copy_key() != key:
+            return None
+        if (
+            clip_notes_signature(self._model.clip_notes)
+            != signature
+        ):
+            return None
+        return copy_undo
+
+    def after_undo(self, token, succeeded):
+        """Restore pending copy state or refresh after the undo call."""
+        if not succeeded:
+            if token is not None:
+                self._last_copy_undo = token
+            return
+        if token is not None:
+            key, baseline = token[0], token[1]
+            if key is not None:
+                self._pending_copy_baselines[key] = baseline
+        self._reset_held_step_state()
+        self._after_clip_mutation()
+        self._refresh_playback_state()
+        self._context.refresh_feedback()
 
     # -- playback / auto-follow --------------------------------------------
 
@@ -1163,8 +1256,12 @@ class StepsSubMode(LayerHandler):
             return True
         if self._held_step_index is not None:
             return self._handle_held_step_encoder_push()
-        if self._s1_copy_gesture_active():
-            return self._copy_extended_pages()
+        if "S1" in self._held_buttons():
+            if self._s1_copy_gesture_active():
+                return self._copy_extended_pages()
+            # S1 is held with another button: not the copy chord, and the
+            # encoder push must not fall through to auditions.
+            return True
         selection = self._model.active_selection
         if selection is None:
             self._context.report_error(NO_ACTIVE_SELECTION_MESSAGE)
@@ -1301,13 +1398,85 @@ class StepsSubMode(LayerHandler):
         held = self._held_buttons()
         if "S1" not in held:
             return False
-        if any(name in held for name in ("S2", "S3", "S4")):
+        if held - {"ENCODER_PUSH"} != {"S1"}:
             return False
-        return self._held_step_index is None
+        return (
+            self._held_step_index is None
+            and not self._held_step_indices
+        )
 
     def _copy_extended_pages(self):
-        """Page-copy gesture seam (ticket 31); never auditions selection."""
-        self._context.show_info(COPY_NOTHING_MESSAGE)
+        """Copy the extended source pages into the target pages."""
+        self.refresh()
+        self._suppress_action("S1")
+        if self._model.track_mode is TrackMode.NONE:
+            self._context.report_error(NO_TRACK_MODE_MESSAGE)
+            return True
+        kind = self._model.clip_kind
+        message = _clip_kind_status(kind)
+        if message is not None:
+            self._context.report_error(message)
+            return True
+        if kind is not ClipKind.MIDI:
+            self._context.report_error(NO_TARGET_CLIP_MESSAGE)
+            return True
+        if self._record_state_active():
+            self._context.report_error(COPY_RECORDING_MESSAGE)
+            return True
+        key = self._clip_copy_key()
+        baseline = (
+            self._pending_copy_baselines.get(key)
+            if key is not None
+            else None
+        )
+        current_pages = self._pages_from_steps(self._sequence_steps)
+        if baseline is None or current_pages <= baseline:
+            self._context.show_info(COPY_NOTHING_MESSAGE)
+            return True
+        source_notes, target_notes = partition_notes(
+            self._model.clip_notes,
+            baseline,
+            current_pages,
+            STEP_MATCH_TOLERANCE,
+        )
+        if not any(source_notes):
+            self._context.show_info(COPY_EMPTY_SOURCE_MESSAGE)
+            return True
+        copied_notes = build_copied_notes(
+            source_notes, baseline, current_pages
+        )
+        restore_notes = clone_notes(target_notes)
+        self._last_copy_undo = None
+        cleared = False
+        added = False
+        with self._undo_transaction():
+            cleared = self._remove_notes_batch(target_notes)
+            if cleared:
+                added = safe_bool(
+                    self._context.backend.add_clip_notes, copied_notes
+                )
+                if not added and restore_notes:
+                    safe_bool(
+                        self._context.backend.add_clip_notes,
+                        restore_notes,
+                    )
+        self._after_clip_mutation()
+        self._context.refresh_feedback()
+        if not cleared or not added:
+            self._context.report_error(COPY_FAILED_MESSAGE)
+            return True
+        if key is not None:
+            self._pending_copy_baselines.pop(key, None)
+            self._known_clip_pages[key] = current_pages
+        self._last_copy_undo = (
+            key,
+            baseline,
+            current_pages,
+            clip_notes_signature(self._model.clip_notes),
+        )
+        self._context.show_info(
+            copy_status_message(baseline, current_pages)
+        )
         return True
 
     # -- encoder input -----------------------------------------------------
@@ -1396,16 +1565,16 @@ class StepsSubMode(LayerHandler):
         self._working_loop_steps = new_steps
         self._working_loop_initialized = True
         self._sequence_steps = new_steps
+        self._last_copy_undo = None
         if has_clip:
             self._model.reload_clip_state()
             self._observed_loop_state = self._observed_loop_token()
             self._refresh_clip_kind = self._model.clip_kind
-            self._refresh_playback_state()
-            self._context.refresh_feedback()
         else:
             self._observed_loop_state = self._observed_loop_token()
-            self._refresh_playback_state()
-            self._context.refresh_feedback()
+        self._sync_copy_extension_state()
+        self._refresh_playback_state()
+        self._context.refresh_feedback()
         self._context.display.show(new_steps)
         message = "F1: Loop length %d steps (%d bar%s) — %s" % (
             new_steps,
@@ -1413,6 +1582,9 @@ class StepsSubMode(LayerHandler):
             "" if new_pages == 1 else "s",
             "clip" if has_clip else "pending clip",
         )
+        hint = self._pending_copy_hint()
+        if hint is not None:
+            message += " — " + hint
         self._context.show_info(message)
 
     # -- knob / fader input ------------------------------------------------
@@ -1797,6 +1969,7 @@ class StepsSubMode(LayerHandler):
     def _after_clip_mutation(self):
         self._model.reload_clip_state()
         self._refresh_clip_kind = self._model.clip_kind
+        self._sync_copy_extension_state()
 
     @contextmanager
     def _undo_transaction(self):
@@ -1890,6 +2063,7 @@ class StepsSubMode(LayerHandler):
                 cleared = self._remove_step_event(notes)
         self._after_clip_mutation()
         if cleared:
+            self._last_copy_undo = None
             self._context.show_info(
                 "F1: Step %d%s cleared — REVERSE to restore"
                 % (
@@ -1944,6 +2118,7 @@ class StepsSubMode(LayerHandler):
         if not added:
             self._after_clip_mutation()
             return False
+        self._last_copy_undo = None
         self._after_clip_mutation()
         if original is not None:
             self._maybe_follow_pitch_change(
@@ -2037,6 +2212,7 @@ class StepsSubMode(LayerHandler):
             self._after_clip_mutation()
             self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
             return False
+        self._last_copy_undo = None
         self._after_clip_mutation()
         self._maybe_follow_pitch_change(
             original.notes, draft.notes, draft.root_pitch
@@ -2116,6 +2292,7 @@ class StepsSubMode(LayerHandler):
             self._after_clip_mutation()
             self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
             return False
+        self._last_copy_undo = None
         self._after_clip_mutation()
         steps = ", ".join(
             str(item.original.step_index + 1)

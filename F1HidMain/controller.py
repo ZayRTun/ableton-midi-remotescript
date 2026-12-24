@@ -29,7 +29,11 @@ from .sequencer_state import (
     ROOT_WRITE_FAILED_MESSAGE,
     SCALE_WRITE_FAILED_MESSAGE,
 )
-from .sequencer_steps import LOOP_WRITE_FAILED_MESSAGE
+from .sequencer_steps import (
+    COPY_FAILED_MESSAGE,
+    COPY_RECORDING_MESSAGE,
+    LOOP_WRITE_FAILED_MESSAGE,
+)
 from .display import DisplayState
 from .events import (
     ButtonPress,
@@ -540,9 +544,13 @@ class HidController:
         )
 
     def _undo_last_action(self):
+        handler = self._active_handler()
+        token = safe_call(handler.before_undo, default=None)
         if not safe_bool(self._backend.undo):
+            safe_call(handler.after_undo, token, False)
             self._report_status(UNDO_FAILED_MESSAGE)
             return
+        safe_call(handler.after_undo, token, True)
         self._active_handler().refresh()
         self._render_feedback()
         self._refresh_display()
@@ -702,6 +710,8 @@ class HidController:
             LOOP_WRITE_FAILED_MESSAGE,
         ):
             return ERROR_CODE_PARAMETER
+        if message in (COPY_FAILED_MESSAGE, COPY_RECORDING_MESSAGE):
+            return ERROR_CODE_CLIP
         if message == RECORD_FAILED_MESSAGE:
             return ERROR_CODE_RECORD
         if message in (TRANSPORT_FAILED_MESSAGE, UNDO_FAILED_MESSAGE,
