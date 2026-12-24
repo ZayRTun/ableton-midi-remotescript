@@ -62,6 +62,15 @@ LAYER_DIM_FACTOR = 0.25
 # Stopped clips show at about a quarter brightness (spec: ~25%).
 CLIP_STOPPED_BRIGHTNESS = 0.25
 
+# Mixer/Track track-control pad colours (ticket 24): four lane columns
+# with physical rows bottom-to-top Arm (red), Solo (blue),
+# Activator/Mute (amber) and Select Track (white); bright engaged or
+# selected, dim otherwise (dim via ``dim_rgb``).
+MIXER_ARM_RGB = RED_RGB
+MIXER_SOLO_RGB = (0, 0, 127)
+MIXER_ACTIVATOR_RGB = (127, 84, 0)
+MIXER_SELECT_RGB = WHITE_RGB
+
 
 def dim_rgb(rgb, factor=LAYER_DIM_FACTOR):
     """Scale every channel of an RGB tuple down by ``factor``."""
