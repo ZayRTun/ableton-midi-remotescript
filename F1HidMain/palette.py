@@ -92,6 +92,17 @@ KEY_DIM_BLUE_RGB = (0, 0, 48)
 # hint. Empty pads stay off and the active populated selection is WHITE_RGB.
 DRUM_DIM_GREEN_RGB = (0, 48, 0)
 
+# Steps view palette (ticket 29, spec story 101): held steps are bright white
+# (WHITE_RGB); occupied steps matching the active selection are bright green;
+# occupied steps containing other notes are dim blue; occupied steps outside
+# the current loop are very dim grey; the running playhead is bright yellow;
+# a recording/queued-to-record selected clip slot shows red.
+STEP_MATCHED_RGB = (0, 127, 0)
+STEP_OTHER_DIM_BLUE_RGB = (0, 0, 48)
+STEP_OUTSIDE_LOOP_RGB = (24, 24, 24)
+STEP_PLAYHEAD_RGB = (127, 127, 0)
+STEP_RECORD_RGB = (127, 0, 0)
+
 KEY_ROLE_RGB = {
     "root": (KEY_ROOT_DIM_RGB, KEY_ROOT_RGB),
     "third": (KEY_THIRD_DIM_RGB, KEY_THIRD_RGB),

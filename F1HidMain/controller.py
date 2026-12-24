@@ -29,6 +29,7 @@ from .sequencer_state import (
     ROOT_WRITE_FAILED_MESSAGE,
     SCALE_WRITE_FAILED_MESSAGE,
 )
+from .sequencer_steps import LOOP_WRITE_FAILED_MESSAGE
 from .display import DisplayState
 from .events import (
     ButtonPress,
@@ -169,6 +170,7 @@ class HidController:
         )
         self._context.bridge = self._available_bridge
         self._context.log_message = self._log_message
+        self._context.consume_modifier = self._consume_modifier
         self._handlers = {}
         for module in LAYER_MODULES:
             declaration = module.DECLARATION
@@ -309,6 +311,8 @@ class HidController:
         if action is not RESERVED and action not in SHARED_ACTIONS:
             handler = self._active_handler()
             handler.handle_button_press(name, action, self._active_modifier)
+        elif action in SHARED_ACTIONS:
+            self._active_handler().handle_shared_button_press(name)
         if declaration.is_modifier(name):
             if self._active_modifier is None:
                 self._active_modifier = name
@@ -334,6 +338,9 @@ class HidController:
             if self._active_modifier == name:
                 self._active_modifier = None
                 self._render_button_leds()
+            if layer_owned:
+                handler.handle_button_release(name, action)
+            self._render_feedback()
             return
         if name == self._active_modifier:
             # Modifier-role tap fires on release unless it was consumed.
@@ -639,8 +646,13 @@ class HidController:
         self._refresh_display()
 
     def _refresh_display(self):
+        handler = self._active_handler()
+        hold = self._shift_held or bool(
+            safe_call(handler.display_hold, default=False)
+        )
+        self._display.set_hold(hold)
         self._display.refresh(
-            None, self._active_handler().display_idle_value()
+            None, handler.display_idle_value()
         )
 
     def resend_all_feedback(self):
@@ -684,6 +696,7 @@ class HidController:
             PARAMETER_WRITE_FAILED_MESSAGE,
             ROOT_WRITE_FAILED_MESSAGE,
             SCALE_WRITE_FAILED_MESSAGE,
+            LOOP_WRITE_FAILED_MESSAGE,
         ):
             return ERROR_CODE_PARAMETER
         if message == RECORD_FAILED_MESSAGE:

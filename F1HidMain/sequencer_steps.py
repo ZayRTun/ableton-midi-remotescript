@@ -1,21 +1,147 @@
-"""Sequencer Steps view shell (ticket 27; ticket 29 delivers the editor).
+"""Sequencer Steps view core (ticket 29).
 
-Ticket 27 establishes the Sequencer Keys/Steps sub-mode switch: entering
-Steps shows ``St`` on the display and leaves every pad, button and S bottom
-LED at the reserved-default state (off, no action). The shared
-``SequencerEngine`` keeps the Keys/Steps Context device controls
-(K1-K4/F1-F4) live. Steps page/loop/auto-follow/step-editing feedback lands
-with tickets 29-32.
+The 16 physical pads are the canonical hardware top-left row-major order:
+pad 0 is step 1 of the selected page (steps 1-16 on page 1, 17-32 on page 2,
+etc.), and feedback renders straight back to the same hardware indices.
+Four pages give the 64-step grid. S1-S4 tap selects pages (S2 fires on press,
+S1/S3/S4 are modifier-role buttons that fire on release); S1+encoder adjusts
+the clip loop length in 16-step pages; S3/S4+encoder jump Drum 16-note pages;
+SIZE tap toggles auto-follow and SIZE+pads enters the multi-step batch toggle.
+
+Step pads use draft/commit semantics: a press captures the active selection
+(empty step) or the existing event/active drum hit (occupied step) in memory;
+release without any control interaction toggles the step (empty adds, occupied
+clears), while release after an interaction commits the final draft in one
+undo group. Empty clip creation happens once inside the same undo group.
+Knobs K1-K4 edit Velocity/Gate/Nudge/Ratchet of the held draft relatively
+(one 7-bit CC step equals one parameter increment/index; the first CC seeds
+the physical position without jumping), the encoder edits Pitch on Melodic
+tracks or cycles the active drum voice within its page on Drum tracks, F1-F4
+stay live device controls, and S1-S4 apply presets for the armed parameter.
+TYPE is the preset-parameter modifier (TYPE+S1 Velocity, S2 Gate, S3 Nudge,
+S4 Ratchet); it never opens the Keys overlay and has no Pitch preset.
+
+Seams for later tickets: long-note range gesture and dim-pad pick (#30),
+page copy (#31: ``_copy_extended_pages`` hook and pending-copy loop
+reminder), recording/quantization/F1Bridge parity (#32).
 """
 
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+from .backend import (
+    BAR_BEATS,
+    MAX_SEQUENCE_STEPS,
+    STEP_BEATS,
+    STEPS_PER_BAR,
+    ClipKind,
+    ClipLoopState,
+    ClipNote,
+    ClipNoteUpdate,
+    TrackMode,
+)
+from .feedback import LedState, PadColour
 from .layers import LayerHandler
-from .sequencer_state import SequencerEngine
+from .playback import sequence_step_number_at_position
+from .safety import finite_float, safe_bool, safe_call, safe_float
+from .scale import (
+    MAX_CHORD_INVERSION,
+    chord_formula_family,
+    chord_formulas_for_family,
+)
+from .sequencer_state import (
+    EMPTY_DRUM_PAD_MESSAGE,
+    NO_ACTIVE_SELECTION_MESSAGE,
+    PAD_VELOCITY,
+    STEP_MATCH_TOLERANCE,
+    ActiveSelection,
+    PickerMode,
+    SequencerEngine,
+    live_object_identity,
+)
+from .step_editing import (
+    STEP_PARAMETER_CODES,
+    HeldStepTarget,
+    StepParameter,
+    apply_held_step_preset,
+    edit_held_step,
+    gate_display_label,
+)
 
 STEPS_DISPLAY = "St"
+STEPS_PER_PAGE = 16
+STEP_PAGE_COUNT = 4
+PAGE_BEATS = STEPS_PER_PAGE * STEP_BEATS
+STEPS_S_BUTTONS = ("S1", "S2", "S3", "S4")
+
+AUDIO_CLIP_MESSAGE = (
+    "F1HidMain: selected clip is an audio clip; Steps mode edits are disabled"
+)
+NON_MIDI_CLIP_MESSAGE = (
+    "F1HidMain: selected clip is not a MIDI clip; Steps mode edits are disabled"
+)
+NO_TARGET_CLIP_MESSAGE = (
+    "F1HidMain: no editable MIDI clip target in Steps mode"
+)
+CLIP_CREATE_FAILED_MESSAGE = (
+    "F1HidMain: failed to create a clip in the selected clip slot"
+)
+STEP_EDIT_FAILED_MESSAGE = "F1HidMain: failed to edit the selected clip"
+LOOP_WRITE_FAILED_MESSAGE = "F1HidMain: failed to set clip loop length"
+STEP_PARAMETER_NO_TARGET_MESSAGE = (
+    "F1HidMain: no held step notes to edit"
+)
+MULTI_STEP_EDIT_MESSAGE = (
+    "F1: Multi-step toggle — release step pads before editing"
+)
+COPY_NOTHING_MESSAGE = "F1: Nothing to copy — no extended pages"
+
+STEP_PARAMETER_LABELS = {
+    StepParameter.VELOCITY: "Velocity",
+    StepParameter.GATE: "Gate/Length",
+    StepParameter.PITCH: "Pitch",
+    StepParameter.RATCHET: "Ratchet",
+    StepParameter.NUDGE: "Nudge",
+}
+
+# Direct held-step knob mapping K1-K4 = Velocity, Gate, Nudge, Ratchet.
+STEP_KNOB_PARAMETERS = (
+    StepParameter.VELOCITY,
+    StepParameter.GATE,
+    StepParameter.NUDGE,
+    StepParameter.RATCHET,
+)
+
+# TYPE + S preset-parameter assignment (no Pitch target).
+PRESET_ASSIGNMENT_BY_BUTTON = {
+    "S1": StepParameter.VELOCITY,
+    "S2": StepParameter.GATE,
+    "S3": StepParameter.NUDGE,
+    "S4": StepParameter.RATCHET,
+}
+
+
+def _clip_kind_status(kind):
+    if kind is ClipKind.AUDIO:
+        return AUDIO_CLIP_MESSAGE
+    if kind is ClipKind.UNSUPPORTED:
+        return NON_MIDI_CLIP_MESSAGE
+    return None
+
+
+@dataclass
+class _HeldStepItem:
+    pad_index: int
+    original: HeldStepTarget
+    draft: HeldStepTarget
+    new_event: bool
+    was_empty_clip: bool
+    clip_key: object
+    clear_on_release: bool
 
 
 class StepsSubMode(LayerHandler):
-    """Reserved-default Steps shell; ticket 29 overrides the editor hooks."""
+    """Steps grid, loop/page navigation, drafts, parameters and feedback."""
 
     __module__ = __name__
 
@@ -24,10 +150,1714 @@ class StepsSubMode(LayerHandler):
         self._model = (
             engine if engine is not None else SequencerEngine(context)
         )
+        # Page / loop / auto-follow / playhead state (in-memory session only).
+        self._step_page = 0
+        self._auto_follow = False
+        self._auto_follow_playing_page = None
+        self._playhead_step = None
+        self._sequence_steps = STEPS_PER_BAR
+        self._working_loop_steps = STEPS_PER_BAR
+        self._working_loop_initialized = False
+        self._observed_loop_state = None
+        self._suppress_pending_loop_inheritance = False
+        self._refresh_track_identity = None
+        self._refresh_slot_identity = None
+        self._refresh_clip_kind = None
+        self._observed_record_state = False
+        # Held-step draft state.
+        self._held_step_index = None
+        self._held_step_target = None
+        self._held_step_original_target = None
+        self._held_step_new_event = False
+        self._held_step_was_empty_clip = False
+        self._held_step_clip_key = None
+        self._held_step_clear_on_release = False
+        self._held_step_interacted = False
+        self._held_step_indices = set()
+        self._held_step_batch = []
+        self._held_step_batch_mode = False
+        # Armed S preset parameter (persists in memory; default Velocity).
+        self._armed_step_parameter = StepParameter.VELOCITY
+        # Release-action suppression for S/SIZE modifier gestures and
+        # per-control previous 7-bit physical knob positions for relative
+        # step-parameter movement.
+        self._suppressed_actions = set()
+        self._step_knob_cc = [None] * 4
+
+    # -- observable state --------------------------------------------------
 
     @property
     def model(self):
         return self._model
 
+    @property
+    def step_page(self):
+        return self._step_page + 1
+
+    @property
+    def sequence_steps(self):
+        return self._sequence_steps
+
+    @property
+    def working_loop_steps(self):
+        return self._working_loop_steps
+
+    @property
+    def auto_follow(self):
+        return self._auto_follow
+
+    @property
+    def playhead_step(self):
+        return self._playhead_step
+
+    @property
+    def held_step_index(self):
+        return self._held_step_index
+
+    @property
+    def held_step_indices(self):
+        return frozenset(self._held_step_indices)
+
+    @property
+    def batch_active(self):
+        return bool(self._held_step_batch_mode)
+
+    @property
+    def armed_step_parameter(self):
+        return self._armed_step_parameter
+
+    @property
+    def held_step_notes(self):
+        target = self._held_step_target
+        return () if target is None else tuple(target.notes)
+
+    @property
+    def pending_loop_beats(self):
+        """Loop length (beats) new clips inherit (ticket 32 CAPTURE seam)."""
+        return self._working_loop_steps * STEP_BEATS
+
+    # -- lifecycle ---------------------------------------------------------
+
+    def refresh(self):
+        """Reload context and clip state; discard any uncommitted draft."""
+        self._reset_held_step_state()
+        previous_clip_kind = self._refresh_clip_kind
+        backend = self._context.backend
+        current_track = safe_call(backend.selected_track, default=None)
+        current_slot = safe_call(backend.selected_clip_slot, default=None)
+        track_identity = live_object_identity(current_track)
+        slot_identity = live_object_identity(current_slot)
+        track_changed = track_identity != self._refresh_track_identity
+        slot_changed = slot_identity != self._refresh_slot_identity
+        selection_changed = track_changed or slot_changed
+        self._model.refresh()
+        if track_changed or slot_changed:
+            self._model.clear_drum_page_display_override()
+            self._suppressed_actions.clear()
+        self._refresh_loop_state(previous_clip_kind, selection_changed)
+        self._refresh_clip_kind = self._model.clip_kind
+        self._refresh_track_identity = track_identity
+        self._refresh_slot_identity = slot_identity
+        self._reset_knob_positions()
+        self._refresh_playback_state()
+        self._observed_record_state = self._record_state_active()
+
+    def tick(self):
+        if self._model.poll_external_change():
+            self.refresh()
+            self._context.refresh_feedback()
+            return
+        if (
+            self._model.track_mode is not TrackMode.NONE
+            and self._observed_loop_token() != self._observed_loop_state
+        ):
+            self.refresh()
+            self._context.refresh_feedback()
+            return
+        previous_head = self._playhead_step
+        previous_page = self._step_page
+        record_state = self._record_state_active()
+        record_changed = record_state != self._observed_record_state
+        if record_changed:
+            self._observed_record_state = record_state
+        self._refresh_playback_state()
+        if (
+            self._playhead_step != previous_head
+            or self._step_page != previous_page
+            or record_changed
+        ):
+            self._context.refresh_feedback()
+
+    def release_holds(self):
+        self._reset_held_step_state()
+        self._suppressed_actions.clear()
+        self._step_knob_cc = [None] * 4
+        self._model.clear_drum_page_display_override()
+
+    def on_layer_deactivated(self):
+        self.release_holds()
+
+    def _reset_held_step_state(self):
+        self._held_step_index = None
+        self._held_step_target = None
+        self._held_step_original_target = None
+        self._held_step_new_event = False
+        self._held_step_was_empty_clip = False
+        self._held_step_clip_key = None
+        self._held_step_clear_on_release = False
+        self._held_step_interacted = False
+        self._held_step_indices.clear()
+        self._held_step_batch = []
+        self._held_step_batch_mode = False
+
+    def _reset_knob_positions(self):
+        self._step_knob_cc = [None] * 4
+
+    def _held_buttons(self):
+        getter = getattr(self._context, "held_buttons", None)
+        if not callable(getter):
+            return frozenset()
+        try:
+            return frozenset(getter() or ())
+        except Exception:
+            return frozenset()
+
+    def _consume_modifier(self, name):
+        consumer = getattr(self._context, "consume_modifier", None)
+        if callable(consumer):
+            try:
+                consumer(name)
+            except Exception:
+                pass
+
+    def display_hold(self):
+        if self._held_step_indices:
+            return True
+        held = self._held_buttons()
+        return bool(
+            held.intersection(("S1", "S2", "S3", "S4", "TYPE", "SIZE", "CAPTURE"))
+        )
+
     def display_idle_value(self):
-        return STEPS_DISPLAY
+        if self._model.track_mode is TrackMode.DRUM:
+            override = self._model.drum_page_display_override
+            if override is not None:
+                return override
+        return self._step_page + 1
+
+    def button_led_state(self, name):
+        if name == "TYPE":
+            return (
+                LedState.BRIGHT
+                if "TYPE" in self._held_buttons()
+                else LedState.OFF
+            )
+        if name == "SIZE":
+            return (
+                LedState.BRIGHT
+                if "SIZE" in self._held_buttons()
+                else LedState.OFF
+            )
+        return None
+
+    def _settle_display(self):
+        self._context.display.set_hold(self.display_hold())
+        self._context.display.refresh(
+            None, self.display_idle_value()
+        )
+
+    # -- loop state / pending loop inheritance -----------------------------
+
+    def _steps_from_beats(self, beats):
+        value = finite_float(beats, BAR_BEATS)
+        if value <= 0.0:
+            value = BAR_BEATS
+        steps = int(round(value / STEP_BEATS))
+        return max(1, min(MAX_SEQUENCE_STEPS, steps))
+
+    def _observed_clip_loop_state(self):
+        state = safe_call(
+            self._context.backend.selected_clip_loop_state, default=None
+        )
+        return state if isinstance(state, ClipLoopState) else None
+
+    def _observed_loop_token(self):
+        clip_loop = self._observed_clip_loop_state()
+        if clip_loop is not None:
+            return (
+                "clip",
+                round(float(clip_loop.length_beats), 4),
+                bool(clip_loop.looping),
+                round(float(clip_loop.loop_start), 4),
+                round(float(clip_loop.loop_end), 4),
+            )
+        return ("pending", int(self._working_loop_steps))
+
+    def _should_inherit_working_loop(
+        self, clip_loop, previous_clip_kind, selection_changed
+    ):
+        if not self._working_loop_initialized:
+            return False
+        if self._model.clip_kind is not ClipKind.MIDI:
+            return False
+        if self._model.clip_notes:
+            return False
+        creator = getattr(
+            self._context.backend,
+            "selected_clip_created_by_session",
+            None,
+        )
+        if callable(creator) and safe_bool(creator):
+            return False
+        current_steps = self._steps_from_beats(clip_loop.length_beats)
+        if not selection_changed:
+            return previous_clip_kind is not ClipKind.MIDI
+        return current_steps == STEPS_PER_BAR
+
+    def _apply_working_loop_length_to_selected_clip(self):
+        if not self._working_loop_initialized:
+            self._working_loop_steps = STEPS_PER_BAR
+            self._working_loop_initialized = True
+        target = self._working_loop_steps * STEP_BEATS
+        if safe_bool(
+            self._context.backend.set_selected_clip_loop_length, target
+        ):
+            self._model.reload_clip_state()
+            return True
+        self._context.report_error(LOOP_WRITE_FAILED_MESSAGE)
+        return False
+
+    def _refresh_loop_state(
+        self, previous_clip_kind=None, selection_changed=False
+    ):
+        suppress = self._suppress_pending_loop_inheritance
+        self._suppress_pending_loop_inheritance = False
+        clip_loop = self._observed_clip_loop_state()
+        if (
+            self._model.clip_kind is ClipKind.MIDI
+            and clip_loop is not None
+        ):
+            current_steps = self._steps_from_beats(clip_loop.length_beats)
+            if not self._working_loop_initialized:
+                self._working_loop_steps = current_steps
+                self._working_loop_initialized = True
+            if (
+                not suppress
+                and self._should_inherit_working_loop(
+                    clip_loop, previous_clip_kind, selection_changed
+                )
+            ):
+                self._apply_working_loop_length_to_selected_clip()
+                updated = self._observed_clip_loop_state()
+                if updated is not None:
+                    current_steps = self._steps_from_beats(
+                        updated.length_beats
+                    )
+            self._working_loop_steps = current_steps
+            self._working_loop_initialized = True
+            self._sequence_steps = current_steps
+        else:
+            if not self._working_loop_initialized:
+                self._working_loop_steps = STEPS_PER_BAR
+                self._working_loop_initialized = True
+            self._sequence_steps = self._working_loop_steps
+        self._sequence_steps = max(
+            1, min(MAX_SEQUENCE_STEPS, int(self._sequence_steps))
+        )
+        self._observed_loop_state = self._observed_loop_token()
+
+    # -- playback / auto-follow --------------------------------------------
+
+    def _refresh_playback_state(self):
+        backend = self._context.backend
+        song_playing = safe_bool(
+            getattr(backend, "song_is_playing", lambda: False)
+        )
+        step = None
+        clip_playing = False
+        if song_playing:
+            if safe_bool(
+                getattr(backend, "selected_clip_is_playing", lambda: False)
+            ):
+                clip_playing = True
+                position = safe_float(
+                    getattr(
+                        backend, "selected_clip_playing_position", lambda: 0.0
+                    )
+                )
+                loop_state = self._observed_clip_loop_state()
+                if loop_state is not None:
+                    if loop_state.looping:
+                        origin = max(0.0, float(loop_state.loop_start))
+                    else:
+                        origin = max(
+                            0.0,
+                            float(getattr(loop_state, "start_marker", 0.0)),
+                        )
+                    position = position - origin
+            else:
+                position = safe_float(
+                    getattr(backend, "song_current_time", lambda: 0.0)
+                )
+            step = sequence_step_number_at_position(
+                position,
+                loop_beats=max(
+                    STEP_BEATS, self._sequence_steps * STEP_BEATS
+                ),
+                step_count=max(1, self._sequence_steps),
+            )
+        self._playhead_step = None
+        if (
+            clip_playing
+            and step is not None
+            and self._model.track_mode is not TrackMode.NONE
+            and self._model.clip_kind is ClipKind.MIDI
+        ):
+            self._playhead_step = step
+            play_page = max(
+                0,
+                min(
+                    STEP_PAGE_COUNT - 1,
+                    (step - 1) // STEPS_PER_PAGE,
+                ),
+            )
+            if self._auto_follow and not self._held_step_indices:
+                if play_page != self._auto_follow_playing_page:
+                    self._step_page = play_page
+                self._auto_follow_playing_page = play_page
+            else:
+                self._auto_follow_playing_page = None
+        else:
+            self._auto_follow_playing_page = None
+
+    # -- pad input ---------------------------------------------------------
+
+    def handle_pad_press(self, index, modifier):
+        if not 0 <= index < 16:
+            return False
+        self._model.clear_drum_page_display_override()
+        if modifier in ("TYPE", "S1", "S3", "S4"):
+            return False
+        held_buttons = self._held_buttons()
+        batch_modifier = modifier == "SIZE" or "SIZE" in held_buttons
+        if not batch_modifier and held_buttons.intersection(
+            ("TYPE", "S1", "S3", "S4")
+        ):
+            return False
+        if index in self._held_step_indices:
+            return True
+        if batch_modifier:
+            if self._held_step_batch_mode:
+                item = self._make_step_hold_item(index)
+                if item is None:
+                    return True
+                self._held_step_batch.append(item)
+                self._held_step_indices.add(index)
+                self._context.refresh_feedback()
+                return True
+            if self._held_step_indices:
+                if self._held_step_interacted:
+                    return True
+                first_item = self._current_batch_item_from_primary()
+                if first_item is None:
+                    return True
+                second_item = self._make_step_hold_item(index)
+                if second_item is None:
+                    return True
+                self._held_step_batch_mode = True
+                self._held_step_batch = [first_item, second_item]
+                self._held_step_indices.add(index)
+                self._context.refresh_feedback()
+                return True
+            # First pad with SIZE held: hold it as a single step until a
+            # second pad while SIZE stays down turns it into a batch.
+        elif self._held_step_indices:
+            # A second pad without SIZE held is ignored until release.
+            return True
+        self._reset_held_step_state()
+        self._held_step_indices.add(index)
+        self._held_step_index = index
+        item = self._make_step_hold_item(index)
+        if item is not None:
+            self._held_step_batch = [item]
+            self._held_step_original_target = item.original
+            self._held_step_target = item.draft
+            self._held_step_new_event = item.new_event
+            self._held_step_was_empty_clip = item.was_empty_clip
+            self._held_step_clip_key = item.clip_key
+            self._held_step_clear_on_release = item.clear_on_release
+        self._context.refresh_feedback()
+        return True
+
+    def handle_pad_release(self, index):
+        if index not in self._held_step_indices:
+            return
+        self._held_step_indices.discard(index)
+        if self._held_step_batch_mode:
+            if not self._held_step_indices:
+                items = list(self._held_step_batch)
+                self._reset_held_step_state()
+                self._commit_step_batch(items)
+                self._context.refresh_feedback()
+                self._settle_display()
+            else:
+                self._held_step_index = next(
+                    iter(self._held_step_indices), None
+                )
+                self._context.refresh_feedback()
+            return
+        if self._held_step_index == index:
+            draft = self._held_step_target
+            original = self._held_step_original_target
+            new_event = self._held_step_new_event
+            was_empty_clip = self._held_step_was_empty_clip
+            clip_key = self._held_step_clip_key
+            clear_on_release = (
+                self._held_step_clear_on_release
+                and not self._held_step_interacted
+            )
+            interacted = self._held_step_interacted
+            self._reset_held_step_state()
+            if new_event and draft is not None:
+                self._commit_new_held_step(
+                    original, draft, clip_key, was_empty_clip
+                )
+            elif clear_on_release and original is not None:
+                self._clear_step_target(original)
+            elif (
+                interacted
+                and original is not None
+                and draft is not None
+                and draft.notes != original.notes
+            ):
+                self._commit_held_step_update(original, draft, clip_key)
+            self._context.refresh_feedback()
+            self._settle_display()
+
+    # -- button input ------------------------------------------------------
+
+    def _suppress_action(self, name):
+        self._suppressed_actions.add(name)
+
+    def handle_shared_button_press(self, name):
+        self._model.clear_drum_page_display_override()
+        if (
+            self._held_step_index is not None
+            and not self._held_step_batch_mode
+        ):
+            self._held_step_interacted = True
+
+    def handle_button_press(self, name, action, modifier):
+        self._model.clear_drum_page_display_override()
+        if name == "TYPE":
+            if (
+                self._held_step_index is not None
+                and not self._held_step_batch_mode
+            ):
+                self._held_step_interacted = True
+            self._context.refresh_feedback()
+            return True
+        if name == "SIZE":
+            if self._held_step_batch_mode:
+                self._context.show_info(MULTI_STEP_EDIT_MESSAGE)
+                self._consume_modifier("SIZE")
+                return True
+            if self._held_step_index is not None:
+                self._held_step_interacted = True
+                self._consume_modifier("SIZE")
+                return True
+            return True
+        if name in STEPS_S_BUTTONS:
+            if self._held_step_batch_mode:
+                self._context.show_info(MULTI_STEP_EDIT_MESSAGE)
+                self._suppress_action(name)
+                return True
+            held_buttons = self._held_buttons()
+            type_active = modifier == "TYPE" or "TYPE" in held_buttons
+            if type_active:
+                parameter = PRESET_ASSIGNMENT_BY_BUTTON[name]
+                self._armed_step_parameter = parameter
+                if (
+                    self._held_step_index is not None
+                    and not self._held_step_batch_mode
+                ):
+                    self._held_step_interacted = True
+                self._suppress_action(name)
+                self._consume_modifier("TYPE")
+                self._context.display.show(
+                    STEP_PARAMETER_CODES[parameter]
+                )
+                self._context.show_info(
+                    "F1: Preset parameter — %s"
+                    % STEP_PARAMETER_LABELS[parameter]
+                )
+                self._context.refresh_feedback()
+                return True
+            if self._held_step_index is not None:
+                self._held_step_interacted = True
+                self._apply_steps_s_preset(name)
+                self._suppress_action(name)
+                self._context.refresh_feedback()
+                return True
+            self._context.refresh_feedback()
+            return True
+        if name == "BROWSE":
+            return True
+        if name == "ENCODER_PUSH":
+            return True
+        return False
+
+    def handle_button_action(self, action, name, modifier):
+        if name == "TYPE":
+            return True
+        if name == "SIZE":
+            if modifier is not None or self._held_step_indices:
+                return True
+            self._toggle_auto_follow()
+            return True
+        if name in STEPS_S_BUTTONS:
+            if name in self._suppressed_actions:
+                self._suppressed_actions.discard(name)
+                return True
+            if (
+                self._held_step_batch_mode
+                or self._held_step_index is not None
+                or "TYPE" in self._held_buttons()
+                or modifier is not None
+            ):
+                return True
+            self._jump_step_page(STEPS_S_BUTTONS.index(name))
+            return True
+        if name == "ENCODER_PUSH":
+            return self._handle_encoder_push(modifier)
+        return False
+
+    def handle_button_release(self, name, action):
+        if name in self._suppressed_actions:
+            self._suppressed_actions.discard(name)
+        if name in STEPS_S_BUTTONS or name in ("TYPE", "SIZE"):
+            self._context.refresh_feedback()
+            self._settle_display()
+
+    def _toggle_auto_follow(self):
+        self._auto_follow = not self._auto_follow
+        if self._auto_follow and self._playhead_step is not None:
+            playing_page = max(
+                0,
+                min(
+                    STEP_PAGE_COUNT - 1,
+                    (self._playhead_step - 1) // STEPS_PER_PAGE,
+                ),
+            )
+            self._step_page = playing_page
+            self._auto_follow_playing_page = playing_page
+        else:
+            self._auto_follow_playing_page = None
+        self._context.refresh_feedback()
+        self._context.display.show(self._step_page + 1)
+        self._context.show_info(
+            "F1: Auto-follow %s" % ("ON" if self._auto_follow else "OFF")
+        )
+
+    def _jump_step_page(self, page):
+        self._model.clear_drum_page_display_override()
+        page = max(0, min(STEP_PAGE_COUNT - 1, int(page)))
+        auto_follow_was_on = self._auto_follow
+        if self._auto_follow:
+            self._auto_follow = False
+            self._auto_follow_playing_page = None
+        self._step_page = page
+        self._context.refresh_feedback()
+        self._context.display.show(page + 1)
+        start = page * STEPS_PER_PAGE + 1
+        end = start + STEPS_PER_PAGE - 1
+        message = "F1: Page %d/%d — steps %d-%d" % (
+            page + 1,
+            STEP_PAGE_COUNT,
+            start,
+            end,
+        )
+        if page * STEPS_PER_PAGE >= self._sequence_steps:
+            message += " (inactive; loop %d)" % self._sequence_steps
+        if auto_follow_was_on:
+            message += " — auto-follow OFF"
+        self._context.show_info(message)
+
+    def _apply_steps_s_preset(self, name):
+        try:
+            slot = STEPS_S_BUTTONS.index(name)
+        except ValueError:
+            return
+        parameter = self._armed_step_parameter
+        target = self._held_step_target
+        if target is None:
+            self._context.report_error(STEP_PARAMETER_NO_TARGET_MESSAGE)
+            return
+        global_index = target.step_index
+        edit = apply_held_step_preset(
+            parameter,
+            target,
+            slot,
+            self._model.scale,
+            allow_slide=self._allow_gate_slide(),
+        )
+        if edit is None:
+            self._context.report_error(STEP_PARAMETER_NO_TARGET_MESSAGE)
+            return
+        if edit.changed:
+            self._apply_held_step_update(
+                target, edit.notes, edit.root_pitch
+            )
+        if edit.value is not None:
+            self._context.display.show(edit.value)
+        self._show_step_preset_info(parameter, edit, global_index)
+
+    def _handle_encoder_push(self, modifier):
+        if self._held_step_batch_mode:
+            self._context.show_info(MULTI_STEP_EDIT_MESSAGE)
+            return True
+        if self._held_step_index is not None:
+            target = self._held_step_target
+            if target is None:
+                self._context.report_error(
+                    STEP_PARAMETER_NO_TARGET_MESSAGE
+                )
+                return True
+            self._held_step_interacted = True
+            pitches = tuple(
+                sorted({int(note.pitch) for note in target.notes})
+            )
+            if not pitches:
+                self._context.report_error(
+                    STEP_PARAMETER_NO_TARGET_MESSAGE
+                )
+                return True
+            self._model.audition_selection(
+                ActiveSelection(notes=pitches, pad_index=0)
+            )
+            return True
+        if self._s1_copy_gesture_active():
+            return self._copy_extended_pages()
+        selection = self._model.active_selection
+        if selection is None:
+            self._context.report_error(NO_ACTIVE_SELECTION_MESSAGE)
+            return True
+        self._model.audition_selection(selection)
+        return True
+
+    def _s1_copy_gesture_active(self):
+        held = self._held_buttons()
+        if "S1" not in held:
+            return False
+        if any(name in held for name in ("S2", "S3", "S4")):
+            return False
+        return self._held_step_index is None
+
+    def _copy_extended_pages(self):
+        """Page-copy gesture seam (ticket 31); never auditions selection."""
+        self._context.show_info(COPY_NOTHING_MESSAGE)
+        return True
+
+    # -- encoder input -----------------------------------------------------
+
+    def _modifier_active(self, name, modifier):
+        if modifier == name:
+            return True
+        return name in self._held_buttons()
+
+    def handle_encoder(self, delta, modifier):
+        try:
+            delta = int(delta)
+        except (TypeError, ValueError):
+            return True
+        if delta == 0:
+            return True
+        self._model.clear_drum_page_display_override()
+        if self._held_step_batch_mode:
+            self._context.show_info(MULTI_STEP_EDIT_MESSAGE)
+            return True
+        if self._held_step_index is not None:
+            self._held_step_interacted = True
+            if self._model.track_mode is TrackMode.DRUM:
+                selection = self._model.cycle_drum_selection(delta)
+                if selection is not None:
+                    self._retarget_held_drum_voice(selection)
+                    self._context.refresh_feedback()
+                return True
+            self._edit_held_step_parameter(StepParameter.PITCH, delta)
+            return True
+        if self._modifier_active("S1", modifier):
+            self._suppress_action("S1")
+            self._adjust_loop_length(delta)
+            return True
+        if self._model.track_mode is TrackMode.DRUM and (
+            self._modifier_active("S3", modifier)
+            or self._modifier_active("S4", modifier)
+        ):
+            for name in ("S3", "S4"):
+                if self._modifier_active(name, modifier):
+                    self._suppress_action(name)
+            selection = self._model.jump_drum_page(delta)
+            if selection is not None:
+                self._context.refresh_feedback()
+            return True
+        if modifier is not None:
+            return True
+        selection = self._model.cycle_selection(delta)
+        if selection is not None:
+            self._context.refresh_feedback()
+        return True
+
+    def _adjust_loop_length(self, delta):
+        delta = int(delta)
+        if delta == 0:
+            return
+        pages = max(
+            1,
+            min(
+                STEP_PAGE_COUNT,
+                int(round(float(self._sequence_steps) / STEPS_PER_PAGE)),
+            ),
+        )
+        new_pages = max(1, min(STEP_PAGE_COUNT, pages + delta))
+        new_steps = new_pages * STEPS_PER_PAGE
+        if new_pages == pages:
+            self._context.display.show(new_steps)
+            self._context.show_info(
+                "F1: Loop length %d steps (%d bar%s)"
+                % (new_steps, new_pages, "" if new_pages == 1 else "s")
+            )
+            return
+        has_clip = self._model.clip_kind is ClipKind.MIDI
+        if has_clip and not safe_bool(
+            self._context.backend.set_selected_clip_loop_length,
+            new_steps * STEP_BEATS,
+        ):
+            self._context.report_error(LOOP_WRITE_FAILED_MESSAGE)
+            return
+        self._working_loop_steps = new_steps
+        self._working_loop_initialized = True
+        self._sequence_steps = new_steps
+        if has_clip:
+            self._model.reload_clip_state()
+            self._observed_loop_state = self._observed_loop_token()
+            self._refresh_clip_kind = self._model.clip_kind
+            self._refresh_playback_state()
+            self._context.refresh_feedback()
+        else:
+            self._observed_loop_state = self._observed_loop_token()
+            self._refresh_playback_state()
+            self._context.refresh_feedback()
+        self._context.display.show(new_steps)
+        message = "F1: Loop length %d steps (%d bar%s) — %s" % (
+            new_steps,
+            new_pages,
+            "" if new_pages == 1 else "s",
+            "clip" if has_clip else "pending clip",
+        )
+        self._context.show_info(message)
+
+    # -- knob / fader input ------------------------------------------------
+
+    def handle_knob(self, index, value, modifier):
+        if not 0 <= index < 4:
+            return False
+        try:
+            raw = int(value)
+        except (TypeError, ValueError):
+            return False
+        cc = max(0, min(127, raw >> 7))
+        previous = self._step_knob_cc[index]
+        self._step_knob_cc[index] = cc
+        if self._held_step_batch_mode:
+            self._context.show_info(MULTI_STEP_EDIT_MESSAGE)
+            return True
+        if self._held_step_index is not None:
+            self._held_step_interacted = True
+            if modifier is not None:
+                return False
+            if previous is None:
+                # Seed the physical position: first touch never jumps.
+                return True
+            delta = cc - previous
+            if delta == 0:
+                return True
+            self._edit_held_step_parameter(
+                STEP_KNOB_PARAMETERS[index], delta
+            )
+            return True
+        if modifier is not None:
+            return False
+        self._model.handle_knob(index, raw)
+        return True
+
+    def handle_fader(self, index, value, modifier):
+        if not 0 <= index < 4:
+            return False
+        try:
+            raw = int(value)
+        except (TypeError, ValueError):
+            return False
+        if self._held_step_batch_mode:
+            self._context.show_info(MULTI_STEP_EDIT_MESSAGE)
+            return True
+        if self._held_step_index is not None:
+            self._held_step_interacted = True
+        if modifier is not None:
+            return False
+        self._model.handle_fader(index, raw)
+        return True
+
+    def _edit_held_step_parameter(self, parameter, delta):
+        target = self._held_step_target
+        if target is None:
+            self._context.report_error(STEP_PARAMETER_NO_TARGET_MESSAGE)
+            return
+        edit = edit_held_step(
+            parameter,
+            target,
+            delta,
+            self._model.scale,
+            allow_slide=self._allow_gate_slide(),
+        )
+        if edit is None:
+            if parameter is StepParameter.PITCH:
+                self._context.show_info(
+                    "F1: Step %d pitch unavailable outside scale"
+                    % (target.step_index + 1)
+                )
+            return
+        if not edit.changed:
+            if edit.value is not None:
+                self._context.display.show(edit.value)
+                self._show_step_preset_info(
+                    parameter, edit, target.step_index
+                )
+            elif parameter is StepParameter.PITCH:
+                self._context.show_info(
+                    "F1: Step %d pitch unavailable outside scale"
+                    % (target.step_index + 1)
+                )
+            return
+        self._apply_held_step_update(target, edit.notes, edit.root_pitch)
+        if edit.value is not None:
+            self._context.display.show(edit.value)
+            self._show_step_preset_info(
+                parameter, edit, target.step_index
+            )
+
+    def _apply_held_step_update(
+        self, target, updated_notes, root_pitch
+    ):
+        self._held_step_target = HeldStepTarget(
+            step_index=target.step_index,
+            notes=tuple(updated_notes),
+            root_pitch=root_pitch,
+        )
+        return True
+
+    def _allow_gate_slide(self):
+        return (
+            self._model.track_mode is TrackMode.MELODIC
+            and self._model.picker_mode is PickerMode.NOTES
+        )
+
+    # -- status / display messages -----------------------------------------
+
+    def _step_inactive_suffix(self, global_index):
+        return (
+            " (inactive)"
+            if global_index >= self._sequence_steps
+            else ""
+        )
+
+    def _show_gate_slide_info(self, parameter, value, global_index):
+        if parameter is not StepParameter.GATE:
+            return
+        label = gate_display_label(value)
+        if label is None:
+            return
+        self._context.show_info(
+            "F1: Step %d%s %s"
+            % (
+                global_index + 1,
+                self._step_inactive_suffix(global_index),
+                label,
+            )
+        )
+
+    def _step_new_parameter_status(self, parameter, value):
+        if parameter is StepParameter.RATCHET:
+            count = int(value)
+            if count <= 1:
+                return "F1: Ratchet off"
+            return "F1: Ratchet %dx" % count
+        return None
+
+    def _show_step_new_parameter_info(
+        self, parameter, value, global_index
+    ):
+        message = self._step_new_parameter_status(parameter, value)
+        if message is None:
+            return False
+        self._context.show_info(
+            message + self._step_inactive_suffix(global_index)
+        )
+        return True
+
+    def _show_step_preset_info(self, parameter, edit, global_index):
+        value = edit.value if edit.value is not None else "?"
+        if self._show_step_new_parameter_info(
+            parameter, value, global_index
+        ):
+            return
+        if parameter is StepParameter.VELOCITY:
+            label = "Velocity %s" % value
+        elif parameter is StepParameter.GATE:
+            label = gate_display_label(value)
+            if label is None:
+                label = "Gate %s steps" % value
+        elif parameter is StepParameter.PITCH:
+            label = "Pitch degree %s" % value
+        elif parameter is StepParameter.NUDGE:
+            label = "Nudge %s%%" % value
+        else:
+            label = "Step parameter %s" % value
+        self._context.show_info(
+            "F1: Step %d%s %s"
+            % (
+                global_index + 1,
+                self._step_inactive_suffix(global_index),
+                label,
+            )
+        )
+
+    # -- held-step draft capture / commit ----------------------------------
+
+    def _global_step_index(self, pad_index):
+        return self._step_page * STEPS_PER_PAGE + int(pad_index)
+
+    def _step_start(self, global_index):
+        return int(global_index) * STEP_BEATS
+
+    def _note_in_step_window(self, note, step_start):
+        return (
+            step_start - STEP_MATCH_TOLERANCE
+            <= note.start_time
+            < step_start + STEP_BEATS - STEP_MATCH_TOLERANCE
+        )
+
+    def _step_event_notes(self, notes, global_index):
+        step_start = self._step_start(global_index)
+        matched = [
+            note
+            for note in notes
+            if self._note_in_step_window(note, step_start)
+        ]
+        matched.sort(key=lambda note: (note.pitch, note.start_time))
+        return tuple(matched)
+
+    def _step_selection_notes(self, notes, selection, step_start):
+        pitches = set(selection.notes)
+        if not pitches:
+            return ()
+        matched = [
+            note
+            for note in notes
+            if note.pitch in pitches
+            and self._note_in_step_window(note, step_start)
+        ]
+        matched.sort(key=lambda note: (note.pitch, note.start_time))
+        return tuple(matched)
+
+    def _clip_copy_key(self):
+        identity = self._model.clip_identity
+        if identity is not None:
+            return ("clip", identity)
+        slot = safe_call(
+            self._context.backend.selected_clip_slot, default=None
+        )
+        slot_identity = live_object_identity(slot)
+        if slot_identity is not None:
+            return ("slot", slot_identity)
+        return None
+
+    def _make_step_hold_item(self, pad_index):
+        state = self._model.reload_clip_state()
+        message = _clip_kind_status(state.kind)
+        if message is not None:
+            self._context.report_error(message)
+            return None
+        target = self._held_target_for_step(pad_index)
+        if target is not None:
+            return _HeldStepItem(
+                pad_index=pad_index,
+                original=target,
+                draft=target,
+                new_event=False,
+                was_empty_clip=False,
+                clip_key=self._clip_copy_key(),
+                clear_on_release=True,
+            )
+        selection = self._model.active_selection
+        if state.kind not in (ClipKind.EMPTY, ClipKind.MIDI):
+            self._context.report_error(NO_TARGET_CLIP_MESSAGE)
+            return None
+        if selection is None or not selection.notes:
+            if (
+                self._model.track_mode is TrackMode.DRUM
+                and selection is not None
+            ):
+                self._context.report_error(EMPTY_DRUM_PAD_MESSAGE)
+            else:
+                self._context.report_error(NO_TARGET_CLIP_MESSAGE)
+            return None
+        global_index = self._global_step_index(pad_index)
+        step_start = self._step_start(global_index)
+        draft_notes = tuple(
+            ClipNote(
+                pitch=int(pitch),
+                start_time=step_start,
+                duration=STEP_BEATS,
+                velocity=PAD_VELOCITY,
+            )
+            for pitch in selection.notes
+        )
+        draft = HeldStepTarget(
+            step_index=global_index,
+            notes=draft_notes,
+            root_pitch=self._selection_root_pitch(selection),
+        )
+        return _HeldStepItem(
+            pad_index=pad_index,
+            original=draft,
+            draft=draft,
+            new_event=True,
+            was_empty_clip=state.kind is ClipKind.EMPTY,
+            clip_key=(
+                self._clip_copy_key()
+                if state.kind is ClipKind.MIDI
+                else None
+            ),
+            clear_on_release=False,
+        )
+
+    def _current_batch_item_from_primary(self):
+        if (
+            self._held_step_original_target is None
+            or self._held_step_target is None
+        ):
+            return None
+        return _HeldStepItem(
+            pad_index=self._held_step_index,
+            original=self._held_step_original_target,
+            draft=self._held_step_target,
+            new_event=self._held_step_new_event,
+            was_empty_clip=self._held_step_was_empty_clip,
+            clip_key=self._held_step_clip_key,
+            clear_on_release=self._held_step_clear_on_release,
+        )
+
+    def _held_target_at_global_index(self, global_index):
+        if self._model.clip_kind is not ClipKind.MIDI:
+            return None
+        notes = self._step_event_notes(
+            self._model.clip_notes, global_index
+        )
+        if self._model.track_mode is TrackMode.DRUM:
+            selection = self._model.active_selection
+            if selection is None or not selection.notes:
+                return None
+            pitches = set(selection.notes)
+            notes = tuple(note for note in notes if note.pitch in pitches)
+        if not notes:
+            return None
+        return HeldStepTarget(
+            step_index=global_index,
+            notes=notes,
+            root_pitch=self._step_event_root_pitch(notes),
+        )
+
+    def _held_target_for_step(self, pad_index):
+        return self._held_target_at_global_index(
+            self._global_step_index(pad_index)
+        )
+
+    def _retarget_held_drum_voice(self, selection):
+        """Point the held Drum step draft at the encoder-selected voice."""
+        if self._held_step_index is None or selection is None:
+            return
+        if not selection.notes:
+            return
+        global_index = self._global_step_index(self._held_step_index)
+        state = self._model.reload_clip_state()
+        target = self._held_target_at_global_index(global_index)
+        if target is not None:
+            self._held_step_original_target = target
+            self._held_step_target = target
+            self._held_step_new_event = False
+            self._held_step_clip_key = self._clip_copy_key()
+            self._held_step_clear_on_release = True
+            return
+        step_start = self._step_start(global_index)
+        draft_notes = tuple(
+            ClipNote(
+                pitch=int(pitch),
+                start_time=step_start,
+                duration=STEP_BEATS,
+                velocity=PAD_VELOCITY,
+            )
+            for pitch in selection.notes
+        )
+        draft = HeldStepTarget(
+            step_index=global_index,
+            notes=draft_notes,
+            root_pitch=None,
+        )
+        self._held_step_original_target = draft
+        self._held_step_target = draft
+        self._held_step_new_event = True
+        self._held_step_clip_key = (
+            self._clip_copy_key()
+            if state.kind is ClipKind.MIDI
+            else None
+        )
+        self._held_step_clear_on_release = False
+
+    def _after_clip_mutation(self):
+        self._model.reload_clip_state()
+        self._refresh_clip_kind = self._model.clip_kind
+
+    @contextmanager
+    def _undo_transaction(self):
+        started = safe_bool(self._context.backend.begin_undo_step)
+        try:
+            yield
+        finally:
+            if started:
+                safe_call(self._context.backend.end_undo_step)
+
+    def _create_target_clip(self):
+        if self._working_loop_initialized:
+            clip_beats = max(
+                BAR_BEATS, self._working_loop_steps * STEP_BEATS
+            )
+        else:
+            clip_beats = BAR_BEATS
+        created = safe_bool(self._context.backend.create_clip, clip_beats)
+        if not created:
+            self._context.report_error(CLIP_CREATE_FAILED_MESSAGE)
+            return False
+        self._model.apply_working_scale_to_clip()
+        self._model.reload_clip_state()
+        return True
+
+    def _remove_notes_batch(self, notes):
+        notes = tuple(notes)
+        if not notes:
+            return True
+        note_ids = [note.note_id for note in notes]
+        if all(note_id is not None for note_id in note_ids):
+            return safe_bool(
+                self._context.backend.remove_clip_notes_by_ids, note_ids
+            )
+        removed = []
+        for note in notes:
+            ok = safe_bool(
+                self._context.backend.remove_clip_notes,
+                note.pitch,
+                note.start_time,
+                STEP_MATCH_TOLERANCE,
+            )
+            if not ok:
+                if removed:
+                    safe_bool(
+                        self._context.backend.add_clip_notes, removed
+                    )
+                return False
+            removed.append(note)
+        return True
+
+    def _remove_step_event(self, step_notes):
+        edited = True
+        for note in step_notes:
+            removed = safe_bool(
+                self._context.backend.remove_clip_notes,
+                note.pitch,
+                note.start_time,
+                STEP_MATCH_TOLERANCE,
+            )
+            if not removed:
+                edited = False
+        if not edited:
+            self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+        return edited
+
+    def _clear_step_target(self, target):
+        self._model.reload_clip_state()
+        notes = tuple(target.notes)
+        if not notes:
+            return True
+        live_ids = {
+            note.note_id
+            for note in self._model.clip_notes
+            if note.note_id is not None
+        }
+        note_ids = [note.note_id for note in notes]
+        if all(note_id is not None for note_id in note_ids):
+            ids_to_remove = [
+                note_id for note_id in note_ids if note_id in live_ids
+            ]
+            if not ids_to_remove:
+                return True
+            with self._undo_transaction():
+                cleared = safe_bool(
+                    self._context.backend.remove_clip_notes_by_ids,
+                    ids_to_remove,
+                )
+        else:
+            with self._undo_transaction():
+                cleared = self._remove_step_event(notes)
+        self._after_clip_mutation()
+        if cleared:
+            self._context.show_info(
+                "F1: Step %d%s cleared — REVERSE to restore"
+                % (
+                    target.step_index + 1,
+                    self._step_inactive_suffix(target.step_index),
+                )
+            )
+            return True
+        self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+        return False
+
+    def _commit_new_held_step(
+        self, original, draft, clip_key, was_empty_clip
+    ):
+        self._model.reload_clip_state()
+        if was_empty_clip:
+            if self._model.clip_kind is not ClipKind.EMPTY:
+                self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+                return False
+        else:
+            if (
+                self._model.clip_kind is not ClipKind.MIDI
+                or self._clip_copy_key() != clip_key
+            ):
+                self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+                return False
+            if (
+                self._held_target_at_global_index(draft.step_index)
+                is not None
+            ):
+                self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+                return False
+        notes = tuple(draft.notes)
+        if not notes:
+            return True
+        added = False
+        with self._undo_transaction():
+            if was_empty_clip:
+                if not self._create_target_clip():
+                    return False
+                self._model.reload_clip_state()
+                if self._model.clip_kind is not ClipKind.MIDI:
+                    self._context.report_error(
+                        CLIP_CREATE_FAILED_MESSAGE
+                    )
+                    return False
+            added = safe_bool(
+                self._context.backend.add_clip_notes, notes
+            )
+            if not added:
+                self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+        if not added:
+            self._after_clip_mutation()
+            return False
+        self._after_clip_mutation()
+        if original is not None:
+            self._maybe_follow_pitch_change(
+                original.notes, draft.notes, draft.root_pitch
+            )
+        self._context.show_info(
+            "F1: Step %d%s added — REVERSE to restore"
+            % (
+                draft.step_index + 1,
+                self._step_inactive_suffix(draft.step_index),
+            )
+        )
+        return True
+
+    def _held_target_is_current(self, target):
+        live_by_id = {
+            note.note_id: note
+            for note in self._model.clip_notes
+            if note.note_id is not None
+        }
+        for note in target.notes:
+            if note.note_id is not None:
+                live = live_by_id.get(note.note_id)
+                if (
+                    live is None
+                    or live.pitch != note.pitch
+                    or abs(live.start_time - note.start_time)
+                    > STEP_MATCH_TOLERANCE
+                    or abs(live.duration - note.duration) > 1e-6
+                    or live.velocity != note.velocity
+                    or abs(live.probability - note.probability) > 1e-6
+                ):
+                    return False
+            else:
+                matching = [
+                    live
+                    for live in self._model.clip_notes
+                    if live.pitch == note.pitch
+                    and abs(live.start_time - note.start_time)
+                    <= STEP_MATCH_TOLERANCE
+                ]
+                if not matching:
+                    return False
+        return True
+
+    def _commit_held_step_update(self, original, draft, clip_key):
+        self._model.reload_clip_state()
+        if (
+            self._model.clip_kind is not ClipKind.MIDI
+            or self._clip_copy_key() != clip_key
+            or not self._held_target_is_current(original)
+        ):
+            self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+            return False
+        updated = False
+        if len(original.notes) == len(draft.notes):
+            updates = [
+                ClipNoteUpdate(
+                    note_id=note.note_id,
+                    original_pitch=note.pitch,
+                    original_start_time=note.start_time,
+                    pitch=new_note.pitch,
+                    start_time=new_note.start_time,
+                    duration=new_note.duration,
+                    velocity=new_note.velocity,
+                    probability=new_note.probability,
+                )
+                for note, new_note in zip(original.notes, draft.notes)
+            ]
+            with self._undo_transaction():
+                updated = safe_bool(
+                    self._context.backend.update_clip_notes,
+                    updates,
+                    STEP_MATCH_TOLERANCE,
+                )
+        else:
+            with self._undo_transaction():
+                removed = self._remove_notes_batch(original.notes)
+                added = False
+                if removed:
+                    added = safe_bool(
+                        self._context.backend.add_clip_notes, draft.notes
+                    )
+                    if not added and original.notes:
+                        safe_bool(
+                            self._context.backend.add_clip_notes,
+                            original.notes,
+                        )
+                updated = removed and added
+        if not updated:
+            self._after_clip_mutation()
+            self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+            return False
+        self._after_clip_mutation()
+        self._maybe_follow_pitch_change(
+            original.notes, draft.notes, draft.root_pitch
+        )
+        return True
+
+    def _commit_step_batch(self, items):
+        items = list(items)
+        if len(items) < 2:
+            return False
+        self._model.reload_clip_state()
+        state = self._model
+        new_items = [item for item in items if item.new_event]
+        clear_items = [item for item in items if not item.new_event]
+        if new_items:
+            empty_items = [
+                item for item in new_items if item.was_empty_clip
+            ]
+            existing_items = [
+                item for item in new_items if not item.was_empty_clip
+            ]
+            if empty_items and state.clip_kind is not ClipKind.EMPTY:
+                self._after_clip_mutation()
+                self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+                return False
+            if existing_items:
+                current_key = self._clip_copy_key()
+                if state.clip_kind is not ClipKind.MIDI or any(
+                    item.clip_key != current_key
+                    for item in existing_items
+                ):
+                    self._after_clip_mutation()
+                    self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+                    return False
+        if clear_items and state.clip_kind is not ClipKind.MIDI:
+            self._after_clip_mutation()
+            self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+            return False
+        add_notes = []
+        for item in new_items:
+            add_notes.extend(item.draft.notes)
+        clear_notes = []
+        for item in clear_items:
+            clear_notes.extend(item.original.notes)
+        added = False
+        cleared = False
+        with self._undo_transaction():
+            if new_items and state.clip_kind is ClipKind.EMPTY:
+                if not self._create_target_clip():
+                    self._after_clip_mutation()
+                    return False
+                self._model.reload_clip_state()
+            if clear_notes:
+                cleared = self._remove_notes_batch(clear_notes)
+                if not cleared:
+                    self._after_clip_mutation()
+                    self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+                    return False
+            else:
+                cleared = True
+            if add_notes:
+                added = safe_bool(
+                    self._context.backend.add_clip_notes, tuple(add_notes)
+                )
+                if not added:
+                    if clear_notes:
+                        safe_bool(
+                            self._context.backend.add_clip_notes,
+                            tuple(clear_notes),
+                        )
+                    self._after_clip_mutation()
+                    self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+                    return False
+            else:
+                added = True
+        if not cleared or not added:
+            self._after_clip_mutation()
+            self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+            return False
+        self._after_clip_mutation()
+        steps = ", ".join(
+            str(item.original.step_index + 1)
+            for item in sorted(
+                items, key=lambda item: item.original.step_index
+            )
+        )
+        if new_items and not clear_items:
+            verb = "added"
+        elif clear_items and not new_items:
+            verb = "cleared"
+        else:
+            verb = "toggled"
+        self._context.show_info(
+            "F1: Steps %s %s — REVERSE to restore" % (steps, verb)
+        )
+        return True
+
+    # -- pitch helpers / follow --------------------------------------------
+
+    def _step_event_root_pitch(self, event_notes):
+        if (
+            not event_notes
+            or self._model.track_mode is not TrackMode.MELODIC
+            or self._model.scale is None
+        ):
+            return None
+        pitches = {note.pitch for note in event_notes}
+        active = self._model.active_selection
+        if active is not None and active.notes:
+            active_pitches = set(active.notes)
+            if active_pitches == pitches:
+                root = self._selection_root_pitch(active)
+                if root is not None:
+                    return root
+        if len(pitches) == 1:
+            return next(iter(pitches))
+        root = self._chord_root_for_event(pitches)
+        if root is not None:
+            return root
+        return min(pitches)
+
+    def _chord_root_for_event(self, pitches):
+        scale = self._model.scale
+        if scale is None:
+            return None
+        target = tuple(sorted(pitches))
+        family = chord_formula_family(scale)
+        formulas = chord_formulas_for_family(family)
+        inversions = list(range(MAX_CHORD_INVERSION + 1))
+        formula_order = list(formulas)
+        inversion_order = inversions
+        if self._model.picker_mode is PickerMode.CHORDS:
+            current_formula = self._model.current_chord_formula()
+            formula_order = [current_formula] + [
+                formula
+                for formula in formulas
+                if formula is not current_formula
+            ]
+            current_inversion = self._model.chord_inversion
+            inversion_order = [current_inversion] + [
+                inversion
+                for inversion in inversions
+                if inversion != current_inversion
+            ]
+        positions = [
+            scale.degree_position_for_pitch(pitch) for pitch in pitches
+        ]
+        if any(position is None for position in positions):
+            return None
+        degree_count = max(1, int(scale.degree_count))
+        min_degree, max_degree = scale.degree_bounds()
+        low = max(
+            min_degree,
+            min(positions) - degree_count - 2,
+        )
+        high = min(max_degree, max(positions) + 2)
+        if low > high:
+            return None
+        for formula in formula_order:
+            for inversion in inversion_order:
+                for degree in range(low, high + 1):
+                    voicing = scale.chord_voicing_with_formula(
+                        degree, formula, inversion
+                    )
+                    if (
+                        voicing is not None
+                        and tuple(sorted(voicing)) == target
+                    ):
+                        return scale.degree_midi(degree)
+        return None
+
+    def _selection_root_pitch(self, selection):
+        if (
+            self._model.track_mode is not TrackMode.MELODIC
+            or self._model.scale is None
+        ):
+            return None
+        if self._model.picker_mode is PickerMode.CHORDS:
+            degree = (
+                self._model.melodic_window_start + selection.pad_index
+            )
+            return self._model.scale.degree_midi(degree)
+        if selection.notes:
+            return selection.notes[0]
+        return None
+
+    @staticmethod
+    def _note_pitches(notes):
+        return tuple(sorted({int(note.pitch) for note in notes}))
+
+    def _maybe_follow_pitch_change(
+        self, old_notes, new_notes, root_pitch
+    ):
+        if (
+            self._model.track_mode is not TrackMode.MELODIC
+            or self._model.scale is None
+        ):
+            return
+        if self._note_pitches(old_notes) == self._note_pitches(new_notes):
+            return
+        if root_pitch is None and new_notes:
+            root_pitch = min(note.pitch for note in new_notes)
+        if root_pitch is None:
+            return
+        self._model.follow_pitched_selection(root_pitch)
+
+    # -- pad feedback ------------------------------------------------------
+
+    def _record_state_active(self):
+        backend = self._context.backend
+        recorder = getattr(
+            backend, "selected_clip_slot_is_recording", None
+        )
+        if callable(recorder) and safe_bool(recorder):
+            return True
+        will_record = getattr(
+            backend, "selected_clip_slot_will_record", None
+        )
+        if callable(will_record) and safe_bool(will_record):
+            return True
+        return False
+
+    def _step_pad_colour(self, pad_index):
+        global_index = self._global_step_index(pad_index)
+        # Priority: held white -> playhead yellow -> recording red ->
+        # outside-loop/occupied content colours -> off. Ticket 30 inserts
+        # long-note breathing continuation inside the content branch.
+        if pad_index in self._held_step_indices:
+            return PadColour.WHITE
+        inactive = global_index >= self._sequence_steps
+        if (
+            not inactive
+            and self._playhead_step is not None
+            and global_index == self._playhead_step - 1
+        ):
+            return PadColour.STEP_PLAYHEAD
+        if self._record_state_active():
+            return PadColour.STEP_RECORD
+        return self._step_content_colour(
+            pad_index, global_index, inactive
+        )
+
+    def _step_content_colour(self, pad_index, global_index, inactive):
+        if self._model.clip_kind is not ClipKind.MIDI:
+            return PadColour.OFF
+        event_notes = self._step_event_notes(
+            self._model.clip_notes, global_index
+        )
+        if not event_notes:
+            return PadColour.OFF
+        if inactive:
+            return PadColour.STEP_OUTSIDE_LOOP
+        selection = self._model.active_selection
+        if (
+            selection is not None
+            and bool(selection.notes)
+            and set(selection.notes).issubset(
+                {note.pitch for note in event_notes}
+            )
+        ):
+            return PadColour.STEP_MATCHED
+        return PadColour.STEP_OTHER
+
+    def render_pads(self, surface):
+        for pad_index in range(16):
+            surface.set_pad_colour(
+                pad_index, self._step_pad_colour(pad_index)
+            )
+
+    def render_bottom_leds(self, surface):
+        held = self._held_buttons()
+        if "TYPE" in held:
+            for index, name in enumerate(STEPS_S_BUTTONS):
+                state = (
+                    LedState.BRIGHT
+                    if PRESET_ASSIGNMENT_BY_BUTTON[name]
+                    is self._armed_step_parameter
+                    else LedState.DIM
+                )
+                surface.set_bottom_leds(index + 1, state, state)
+            return
+        playing_page = None
+        if self._playhead_step is not None:
+            playing_page = min(
+                STEP_PAGE_COUNT - 1,
+                (self._playhead_step - 1) // STEPS_PER_PAGE,
+            )
+        for page, name in enumerate(STEPS_S_BUTTONS):
+            state = (
+                LedState.BRIGHT
+                if name in held or page == playing_page
+                else LedState.OFF
+            )
+            surface.set_bottom_leds(page + 1, state, state)

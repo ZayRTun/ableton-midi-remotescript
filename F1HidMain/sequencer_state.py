@@ -236,6 +236,10 @@ class SequencerEngine:
         return self._clip_state.kind
 
     @property
+    def clip_identity(self):
+        return self._clip_state.identity
+
+    @property
     def clip_notes(self):
         return self._clip_notes_full
 
@@ -339,6 +343,47 @@ class SequencerEngine:
             self._context.show_info(
                 "F1: %s scale — %s" % (source, self.scale_summary())
             )
+
+    def reload_clip_state(self):
+        """Re-read the selected clip's kind and notes without full refresh."""
+        self._refresh_clip_state()
+        return self._clip_state
+
+    def apply_working_scale_to_clip(self):
+        """Write the pending working root/scale onto the selected new clip."""
+        self._apply_working_scale_to_selected_clip()
+
+    def follow_pitched_selection(self, new_root_pitch):
+        """Scroll the Melodic window to a pitched selection root (V2)."""
+        if self._scale is None or self._track_mode is not TrackMode.MELODIC:
+            return
+        degree_index = self._scale.degree_position_for_pitch(new_root_pitch)
+        if degree_index is None:
+            return
+        degree_index = max(
+            self._melodic_min_degree,
+            min(self._melodic_max_degree, int(degree_index)),
+        )
+        window = self._melodic_window_start
+        if degree_index < window:
+            window = degree_index
+        elif degree_index > window + PICKER_NOTE_COUNT - 1:
+            window = degree_index - (PICKER_NOTE_COUNT - 1)
+        window = self._clamp_melodic_window(window)
+        local_index = degree_index - window
+        if not 0 <= local_index < PICKER_NOTE_COUNT:
+            window = self._clamp_melodic_window(degree_index)
+            local_index = degree_index - window
+            if not 0 <= local_index < PICKER_NOTE_COUNT:
+                return
+        old_window = self._melodic_window_start
+        self._melodic_window_start = window
+        selection = self.selection_at(local_index)
+        if selection is None:
+            self._melodic_window_start = old_window
+            return
+        self._active_selection = selection
+        self._refresh_context()
 
     def _clear_scale_state(self):
         self._scale = None
