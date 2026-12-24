@@ -6,6 +6,7 @@ from F1Main.backend import TrackMode
 from F1Main.feedback import PAD_COLOUR_MIDI_VALUES, PadColour
 from tests.fakes.framework import (
     FakeCInstance,
+    disable_f1hid_helper,
     install_fake_framework,
     reset_fake_framework,
 )
@@ -36,6 +37,7 @@ class F1MainShellTests(unittest.TestCase):
 
         self.bridge_module = bridge_module
         self._original_coremidi = bridge_module.HelperMidiOutput
+        disable_f1hid_helper(self)
         # Shell tests use the legacy Control Surface output seam (fake c_instance).
         bridge_module.HelperMidiOutput = None
         self.addCleanup(

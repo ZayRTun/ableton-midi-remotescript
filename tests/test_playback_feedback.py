@@ -17,6 +17,7 @@ from F1Main.control_map import flip_pad_rows as flip_step_pad
 from F1Main.feedback import PAD_COLOUR_MIDI_VALUES, PadColour
 from tests.fakes.framework import (
     disable_f1bridge_coremidi,
+    disable_f1hid_helper,
     FakeCInstance,
     install_fake_framework,
     reset_fake_framework,
@@ -504,6 +505,7 @@ class PlaybackShellTests(unittest.TestCase):
         import F1Bridge
         import F1Main
         disable_f1bridge_coremidi(self)
+        disable_f1hid_helper(self)
 
         self.create_main = F1Main.create_instance
         self.create_bridge = F1Bridge.create_instance

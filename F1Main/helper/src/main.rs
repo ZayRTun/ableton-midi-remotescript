@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::ffi::{c_void, CStr, CString};
 use std::io::{self, BufRead, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -45,6 +46,11 @@ const IO_HID_REPORT_TYPE_INPUT: u32 = 0;
 const IO_HID_OPTIONS_SEIZE: u32 = 0x01;
 const IO_HID_REQUEST_TYPE_LISTEN_EVENT: u32 = 1;
 const IO_RETURN_SUCCESS: IOReturn = 0;
+const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_millis(1000);
+
+const PAGE_BASIC: usize = 0;
+const PAGE_SHIFT: usize = 1;
 
 const BTN_SHIFT: u16 = 1 << 0;
 const BTN_REVERSE: u16 = 1 << 1;
@@ -60,20 +66,20 @@ const BTN_SYNC: u16 = 1 << 10;
 const BTN_QUANT: u16 = 1 << 11;
 const BTN_CAPTURE: u16 = 1 << 12;
 
-const BUTTON_MAP: &[(u16, u8, &str)] = &[
-    (BTN_SYNC, 12, "sync"),
-    (BTN_QUANT, 13, "quant"),
-    (BTN_CAPTURE, 14, "capture"),
-    (BTN_REVERSE, 15, "reverse"),
-    (BTN_TYPE, 16, "type"),
-    (BTN_SIZE, 17, "size"),
-    (BTN_BROWSE, 18, "browse"),
-    (BTN_SHIFT, 19, "shift"),
-    (BTN_BOTTOM1, 37, "s1"),
-    (BTN_BOTTOM2, 38, "s2"),
-    (BTN_BOTTOM3, 39, "s3"),
-    (BTN_BOTTOM4, 40, "s4"),
-    (BTN_ENCODER_PUSH, 41, "encoder_push"),
+// flag, name, basic-page CC, shift-page CC
+const BUTTON_MAP: &[(u16, &str, u8, u8)] = &[
+    (BTN_SYNC, "sync", 12, 68),
+    (BTN_QUANT, "quant", 13, 69),
+    (BTN_CAPTURE, "capture", 14, 70),
+    (BTN_REVERSE, "reverse", 15, 71),
+    (BTN_TYPE, "type", 16, 72),
+    (BTN_SIZE, "size", 17, 73),
+    (BTN_BROWSE, "browse", 18, 74),
+    (BTN_BOTTOM1, "s1", 37, 75),
+    (BTN_BOTTOM2, "s2", 38, 76),
+    (BTN_BOTTOM3, "s3", 39, 77),
+    (BTN_BOTTOM4, "s4", 40, 78),
+    (BTN_ENCODER_PUSH, "encoder_push", 41, 80),
 ];
 
 const TOP_LED_BUTTONS: &[(&str, usize)] = &[
@@ -81,7 +87,6 @@ const TOP_LED_BUTTONS: &[(&str, usize)] = &[
     ("size", 18),
     ("type", 19),
     ("reverse", 20),
-    ("shift", 21),
     ("capture", 22),
     ("quant", 23),
     ("sync", 24),
@@ -146,6 +151,21 @@ extern "C" {
 extern "C" {
     fn IOHIDManagerCreate(alloc: CFAllocatorRef, options: IOOptionBits) -> IOHIDManagerRef;
     fn IOHIDManagerSetDeviceMatching(manager: IOHIDManagerRef, matching: CFDictionaryRef);
+    fn IOHIDManagerRegisterDeviceMatchingCallback(
+        manager: IOHIDManagerRef,
+        callback: IOHIDDeviceCallback,
+        context: *mut c_void,
+    );
+    fn IOHIDManagerRegisterDeviceRemovalCallback(
+        manager: IOHIDManagerRef,
+        callback: IOHIDDeviceCallback,
+        context: *mut c_void,
+    );
+    fn IOHIDManagerScheduleWithRunLoop(
+        manager: IOHIDManagerRef,
+        run_loop: CFRunLoopRef,
+        run_loop_mode: CFStringRef,
+    );
     fn IOHIDManagerOpen(manager: IOHIDManagerRef, options: IOOptionBits) -> IOReturn;
     fn IOHIDManagerCopyDevices(manager: IOHIDManagerRef) -> CFSetRef;
     fn IOHIDDeviceOpen(device: IOHIDDeviceRef, options: IOOptionBits) -> IOReturn;
@@ -163,11 +183,6 @@ extern "C" {
         report_length: CFIndex,
         callback: IOHIDReportCallback,
         context: *mut c_void,
-    );
-    fn IOHIDDeviceScheduleWithRunLoop(
-        device: IOHIDDeviceRef,
-        run_loop: CFRunLoopRef,
-        run_loop_mode: CFStringRef,
     );
     fn IOHIDRequestAccess(request_type: u32) -> bool;
 }
@@ -214,6 +229,43 @@ type IOHIDReportCallback = extern "C" fn(
     report: *mut u8,
     report_length: CFIndex,
 );
+
+type IOHIDDeviceCallback = extern "C" fn(
+    context: *mut c_void,
+    result: IOReturn,
+    sender: *mut c_void,
+    device: IOHIDDeviceRef,
+);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Page {
+    Basic,
+    Shift,
+}
+
+impl Page {
+    fn index(self) -> usize {
+        match self {
+            Page::Basic => PAGE_BASIC,
+            Page::Shift => PAGE_SHIFT,
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "basic" => Ok(Page::Basic),
+            "shift" => Ok(Page::Shift),
+            _ => Err(format!("page must be basic or shift: {}", value)),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Page::Basic => "basic",
+            Page::Shift => "shift",
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 struct InputState {
@@ -307,6 +359,38 @@ fn decode_input(b: &[u8]) -> Option<InputState> {
     })
 }
 
+fn pad_cc(page: Page, index: usize) -> u8 {
+    match page {
+        Page::Shift => (52 + index) as u8,
+        Page::Basic => {
+            let row = index / 4;
+            let column = index % 4;
+            (20 + (3 - row) * 4 + column) as u8
+        }
+    }
+}
+
+fn knob_cc(page: Page, index: usize) -> u8 {
+    match page {
+        Page::Basic => (2 + index) as u8,
+        Page::Shift => (44 + index) as u8,
+    }
+}
+
+fn fader_cc(page: Page, index: usize) -> u8 {
+    match page {
+        Page::Basic => (6 + index) as u8,
+        Page::Shift => (48 + index) as u8,
+    }
+}
+
+fn encoder_turn_cc(page: Page) -> u8 {
+    match page {
+        Page::Basic => 42,
+        Page::Shift => 79,
+    }
+}
+
 fn encoder_delta(prev: u8, next: u8) -> i32 {
     let diff = (next as i32 - prev as i32 + 128).rem_euclid(256) - 128;
     diff.clamp(-63, 63)
@@ -315,6 +399,10 @@ fn encoder_delta(prev: u8, next: u8) -> i32 {
 fn scale12(raw: u16) -> u8 {
     let value = raw.min(4087) as f64 / 4087.0 * 127.0;
     (value.round() as i64).clamp(0, 127) as u8
+}
+
+fn digit_char(value: u8) -> char {
+    (b'0' + value.min(9)) as char
 }
 
 #[derive(Clone)]
@@ -363,7 +451,6 @@ impl FrameState {
             "size" => Some(18),
             "type" => Some(19),
             "reverse" => Some(20),
-            "shift" => Some(21),
             "capture" => Some(22),
             "quant" => Some(23),
             "sync" => Some(24),
@@ -428,6 +515,23 @@ impl FrameState {
         self.dirty = true;
         Ok(())
     }
+
+    fn set_display_number(&mut self, value: u8) {
+        let value = value & 0x7F;
+        let (number, dot) = if value <= 99 {
+            (value, false)
+        } else {
+            (value - 100, true)
+        };
+        let tens = number / 10;
+        let ones = number % 10;
+        let _ = self.set_glyph(Digit::Left, digit_char(tens), 127);
+        let _ = self.set_glyph(Digit::Right, digit_char(ones), 127);
+        if dot {
+            self.set_segment_index(Digit::Right, 0, 127);
+        }
+        self.dirty = true;
+    }
 }
 
 fn glyph_segments(ch: char) -> Option<&'static [u8]> {
@@ -469,38 +573,66 @@ enum Digit {
     Right,
 }
 
+#[derive(Clone)]
+struct FrameStore {
+    pages: [FrameState; 2],
+}
+
+impl FrameStore {
+    fn new() -> Self {
+        Self {
+            pages: [FrameState::new(), FrameState::new()],
+        }
+    }
+}
+
 #[derive(Debug)]
 enum Command {
     Pad {
+        page: Page,
         index: usize,
         r: u8,
         g: u8,
         b: u8,
     },
     Btn {
+        page: Page,
         name: String,
         value: u8,
     },
     Bottom {
+        page: Page,
         index: usize,
         a: u8,
         b: u8,
     },
     Seg {
+        page: Page,
         digit: Digit,
         seg: u8,
         value: u8,
     },
     Glyph {
+        page: Page,
         digit: Digit,
         ch: char,
         value: u8,
     },
+    Display {
+        page: Page,
+        value: u8,
+    },
     Raw {
+        page: Page,
         offset: usize,
         value: u8,
     },
-    Clear,
+    Clear {
+        page: Option<Page>,
+    },
+    SetPage {
+        page: Page,
+    },
     Resend,
     Ping,
     Quit,
@@ -561,40 +693,57 @@ fn parse_glyph_token(s: &str) -> Result<char, String> {
 fn parse_command(line: &str) -> Result<Command, String> {
     let parts: Vec<&str> = line.split_whitespace().collect();
     match parts.as_slice() {
-        ["clear"] => Ok(Command::Clear),
-        ["resend"] => Ok(Command::Resend),
         ["ping"] => Ok(Command::Ping),
         ["quit"] => Ok(Command::Quit),
-        ["pad", i, r, g, b] => Ok(Command::Pad {
+        ["resend"] => Ok(Command::Resend),
+        ["clear"] | ["clear", "all"] => Ok(Command::Clear { page: None }),
+        ["clear", page] => Ok(Command::Clear {
+            page: Some(Page::parse(page)?),
+        }),
+        ["page", page] => Ok(Command::SetPage {
+            page: Page::parse(page)?,
+        }),
+        ["pad", page, i, r, g, b] => Ok(Command::Pad {
+            page: Page::parse(page)?,
             index: parse_usize_range(i, 0, 15, "pad index")?,
             r: parse_u8_127(r, "red")?,
             g: parse_u8_127(g, "green")?,
             b: parse_u8_127(b, "blue")?,
         }),
-        ["btn", name, v] => Ok(Command::Btn {
+        ["btn", page, name, v] => Ok(Command::Btn {
+            page: Page::parse(page)?,
             name: name.to_ascii_lowercase(),
             value: parse_u8_127(v, "brightness")?,
         }),
-        ["bottom", i, a, b] => Ok(Command::Bottom {
+        ["bottom", page, i, a, b] => Ok(Command::Bottom {
+            page: Page::parse(page)?,
             index: parse_usize_range(i, 1, 4, "bottom button")? - 1,
             a: parse_u8_127(a, "led a")?,
             b: parse_u8_127(b, "led b")?,
         }),
-        ["seg", digit, seg, v] => {
+        ["seg", page, digit, seg, v] => {
+            let page = Page::parse(page)?;
             let digit = parse_digit(digit)?;
             let seg = segment_index(seg).ok_or_else(|| format!("unknown segment: {}", seg))?;
             Ok(Command::Seg {
+                page,
                 digit,
                 seg,
                 value: parse_u8_127(v, "brightness")?,
             })
         }
-        ["glyph", digit, ch, v] => Ok(Command::Glyph {
+        ["glyph", page, digit, ch, v] => Ok(Command::Glyph {
+            page: Page::parse(page)?,
             digit: parse_digit(digit)?,
             ch: parse_glyph_token(ch)?,
             value: parse_u8_127(v, "brightness")?,
         }),
-        ["raw", offset, v] => Ok(Command::Raw {
+        ["display", page, v] => Ok(Command::Display {
+            page: Page::parse(page)?,
+            value: parse_u8_127(v, "display value")?,
+        }),
+        ["raw", page, offset, v] => Ok(Command::Raw {
+            page: Page::parse(page)?,
             offset: parse_usize_range(offset, 1, OUTPUT_REPORT_LEN - 1, "offset")?,
             value: parse_u8_127(v, "brightness")?,
         }),
@@ -602,21 +751,49 @@ fn parse_command(line: &str) -> Result<Command, String> {
     }
 }
 
-fn apply_command(frame: &mut FrameState, cmd: &Command) -> Result<(), String> {
+fn apply_command(frames: &mut FrameStore, cmd: &Command) -> Result<(), String> {
     match cmd {
-        Command::Pad { index, r, g, b } => frame.set_pad(*index, *r, *g, *b),
-        Command::Btn { name, value } => frame.set_button(name, *value)?,
-        Command::Bottom { index, a, b } => frame.set_bottom(*index, *a, *b),
+        Command::Pad {
+            page,
+            index,
+            r,
+            g,
+            b,
+        } => frames.pages[page.index()].set_pad(*index, *r, *g, *b),
+        Command::Btn { page, name, value } => {
+            frames.pages[page.index()].set_button(name, *value)?
+        }
+        Command::Bottom { page, index, a, b } => {
+            frames.pages[page.index()].set_bottom(*index, *a, *b)
+        }
         Command::Seg {
+            page,
             digit,
             seg,
             value,
-        } => frame.set_segment_index(*digit, *seg, *value),
-        Command::Glyph { digit, ch, value } => frame.set_glyph(*digit, *ch, *value)?,
-        Command::Raw { offset, value } => frame.set_led(*offset, *value),
-        Command::Clear => frame.clear(),
-        Command::Resend => frame.dirty = true,
-        Command::Ping | Command::Quit => {}
+        } => frames.pages[page.index()].set_segment_index(*digit, *seg, *value),
+        Command::Glyph {
+            page,
+            digit,
+            ch,
+            value,
+        } => frames.pages[page.index()].set_glyph(*digit, *ch, *value)?,
+        Command::Display { page, value } => {
+            frames.pages[page.index()].set_display_number(*value)
+        }
+        Command::Raw {
+            page,
+            offset,
+            value,
+        } => frames.pages[page.index()].set_led(*offset, *value),
+        Command::Clear { page } => match page {
+            Some(page) => frames.pages[page.index()].clear(),
+            None => {
+                frames.pages[PAGE_BASIC].clear();
+                frames.pages[PAGE_SHIFT].clear();
+            }
+        },
+        Command::SetPage { .. } | Command::Resend | Command::Ping | Command::Quit => {}
     }
     Ok(())
 }
@@ -714,94 +891,51 @@ impl MidiOut {
 struct AlignedBuffer([u8; 1024]);
 
 struct Shared {
-    frame: Mutex<FrameState>,
+    frames: Mutex<FrameStore>,
+    active_page: AtomicU8,
+    dirty: AtomicBool,
     stop: AtomicBool,
     verbose: bool,
 }
 
-struct HidContext {
+struct HidRuntime {
     shared: &'static Shared,
-    prev: InputState,
-    initialized: bool,
     midi: Option<MidiOut>,
     channel: u8,
     watch: bool,
     verbose: bool,
+    manager: IOHIDManagerRef,
+    device: Option<IOHIDDeviceRef>,
+    report_buffer: Box<[u8; 256]>,
+    prev: InputState,
+    initialized: bool,
+    down_cc: HashMap<u16, u8>,
+    open_options: IOOptionBits,
 }
 
-impl HidContext {
-    fn on_report(&mut self, state: InputState) {
-        let base = if self.initialized {
-            self.prev
+impl HidRuntime {
+    fn current_page(&self) -> Page {
+        if self.shared.active_page.load(Ordering::SeqCst) as usize == PAGE_BASIC {
+            Page::Basic
         } else {
-            let mut b = InputState::default();
-            b.knobs = state.knobs;
-            b.faders = state.faders;
-            b.encoder = state.encoder;
-            b
-        };
-        self.emit_diff(base, state);
-        self.prev = state;
-        self.initialized = true;
-        if let Ok(mut frame) = self.shared.frame.lock() {
-            frame.dirty = true;
+            Page::Shift
         }
     }
 
-    fn emit_diff(&self, old: InputState, new: InputState) {
-        for i in 0..16 {
-            let was = pad_bit(old.pads, i);
-            let now = pad_bit(new.pads, i);
-            if was != now {
-                self.report_event(format!("pad {} {}", i, if now { "down" } else { "up" }));
-                if let Some(midi) = &self.midi {
-                    midi.cc(self.channel, 20 + i as u8, if now { 127 } else { 0 });
-                }
-            }
-        }
-        for &(flag, cc, name) in BUTTON_MAP {
-            let was = old.buttons & flag != 0;
-            let now = new.buttons & flag != 0;
-            if was != now {
-                self.report_event(format!("btn {} {}", name, if now { "down" } else { "up" }));
-                if let Some(midi) = &self.midi {
-                    midi.cc(self.channel, cc, if now { 127 } else { 0 });
-                }
-            }
-        }
-        for i in 0..4 {
-            if old.knobs[i] != new.knobs[i] {
-                let v = scale12(new.knobs[i]);
-                self.report_event(format!("knob {} {} (cc {})", i, new.knobs[i], v));
-                if let Some(midi) = &self.midi {
-                    midi.cc(self.channel, 2 + i as u8, v);
-                }
-            }
-            if old.faders[i] != new.faders[i] {
-                let v = scale12(new.faders[i]);
-                self.report_event(format!("fader {} {} (cc {})", i, new.faders[i], v));
-                if let Some(midi) = &self.midi {
-                    midi.cc(self.channel, 6 + i as u8, v);
-                }
-            }
-        }
-        if old.encoder != new.encoder {
-            let delta = encoder_delta(old.encoder, new.encoder);
-            if delta != 0 {
-                self.report_event(format!(
-                    "encoder {:+} (counter {})",
-                    delta, new.encoder
-                ));
-                if let Some(midi) = &self.midi {
-                    let relative = if delta > 0 {
-                        delta as u8
-                    } else {
-                        (128 + delta) as u8
-                    };
-                    midi.cc(self.channel, 42, relative);
-                }
-            }
-        }
+    fn set_page(&self, page: Page) {
+        self.shared
+            .active_page
+            .store(page.index() as u8, Ordering::SeqCst);
+        self.shared.dirty.store(true, Ordering::SeqCst);
+    }
+
+    fn toggle_page(&self) -> Page {
+        let page = match self.current_page() {
+            Page::Basic => Page::Shift,
+            Page::Shift => Page::Basic,
+        };
+        self.set_page(page);
+        page
     }
 
     fn report_event(&self, line: String) {
@@ -811,6 +945,204 @@ impl HidContext {
             eprintln!("{}", line);
         }
     }
+
+    fn mark_dirty(&self) {
+        self.shared.dirty.store(true, Ordering::SeqCst);
+    }
+
+    fn handle_input_report(&mut self, report_id: u32, data: &[u8]) {
+        let full = with_id(report_id as u8, data);
+        let state = match decode_input(&full) {
+            Some(state) => state,
+            None => return,
+        };
+        self.mark_dirty();
+        let old = if self.initialized {
+            self.prev
+        } else {
+            let mut base = InputState::default();
+            base.knobs = state.knobs;
+            base.faders = state.faders;
+            base.encoder = state.encoder;
+            base
+        };
+        let old_shift = old.buttons & BTN_SHIFT != 0;
+        let new_shift = state.buttons & BTN_SHIFT != 0;
+        if new_shift && !old_shift {
+            let page = self.toggle_page();
+            self.report_event(format!("page {}", page.name()));
+        }
+        let page = self.current_page();
+        for index in 0..16 {
+            let was = pad_bit(old.pads, index);
+            let now = pad_bit(state.pads, index);
+            if was == now {
+                continue;
+            }
+            let key = index as u16;
+            if now {
+                let cc = pad_cc(page, index);
+                self.down_cc.insert(key, cc);
+                self.report_event(format!("pad {} down cc {}", index, cc));
+                if let Some(midi) = &self.midi {
+                    midi.cc(self.channel, cc, 127);
+                }
+            } else if let Some(cc) = self.down_cc.remove(&key) {
+                self.report_event(format!("pad {} up cc {}", index, cc));
+                if let Some(midi) = &self.midi {
+                    midi.cc(self.channel, cc, 0);
+                }
+            }
+        }
+        for (button_index, &(flag, name, basic_cc, shift_cc)) in BUTTON_MAP.iter().enumerate() {
+            let was = old.buttons & flag != 0;
+            let now = state.buttons & flag != 0;
+            if was == now {
+                continue;
+            }
+            let key = 16 + button_index as u16;
+            if now {
+                let cc = match page {
+                    Page::Basic => basic_cc,
+                    Page::Shift => shift_cc,
+                };
+                self.down_cc.insert(key, cc);
+                self.report_event(format!("btn {} down cc {}", name, cc));
+                if let Some(midi) = &self.midi {
+                    midi.cc(self.channel, cc, 127);
+                }
+            } else if let Some(cc) = self.down_cc.remove(&key) {
+                self.report_event(format!("btn {} up cc {}", name, cc));
+                if let Some(midi) = &self.midi {
+                    midi.cc(self.channel, cc, 0);
+                }
+            }
+        }
+        for index in 0..4 {
+            if old.knobs[index] != state.knobs[index] {
+                let value = scale12(state.knobs[index]);
+                let cc = knob_cc(page, index);
+                self.report_event(format!(
+                    "knob {} {} (cc {} {})",
+                    index, state.knobs[index], cc, value
+                ));
+                if let Some(midi) = &self.midi {
+                    midi.cc(self.channel, cc, value);
+                }
+            }
+            if old.faders[index] != state.faders[index] {
+                let value = scale12(state.faders[index]);
+                let cc = fader_cc(page, index);
+                self.report_event(format!(
+                    "fader {} {} (cc {} {})",
+                    index, state.faders[index], cc, value
+                ));
+                if let Some(midi) = &self.midi {
+                    midi.cc(self.channel, cc, value);
+                }
+            }
+        }
+        if old.encoder != state.encoder {
+            let delta = encoder_delta(old.encoder, state.encoder);
+            if delta != 0 {
+                let cc = encoder_turn_cc(page);
+                self.report_event(format!(
+                    "encoder {:+} (counter {}, cc {})",
+                    delta, state.encoder, cc
+                ));
+                if let Some(midi) = &self.midi {
+                    let relative = if delta > 0 {
+                        delta as u8
+                    } else {
+                        (128 + delta) as u8
+                    };
+                    midi.cc(self.channel, cc, relative);
+                }
+            }
+        }
+        self.prev = state;
+        self.initialized = true;
+    }
+
+    fn release_held(&mut self) {
+        for (_key, cc) in self.down_cc.drain() {
+            if let Some(midi) = &self.midi {
+                midi.cc(self.channel, cc, 0);
+            }
+        }
+    }
+
+    fn attach(&mut self, device: IOHIDDeviceRef) {
+        if self.device.is_some() {
+            return;
+        }
+        let serial = unsafe { get_string_property(device, "SerialNumber").unwrap_or_default() };
+        let result = unsafe { IOHIDDeviceOpen(device, self.open_options) };
+        if result != IO_RETURN_SUCCESS {
+            eprintln!(
+                "F1 HID open failed: {} (try --seize, close Controller Editor, disable NIHardwareAgent)",
+                result
+            );
+            return;
+        }
+        unsafe {
+            IOHIDDeviceRegisterInputReportCallback(
+                device,
+                self.report_buffer.as_mut_ptr(),
+                self.report_buffer.len() as CFIndex,
+                input_report_callback,
+                self as *mut HidRuntime as *mut c_void,
+            );
+        }
+        self.device = Some(device);
+        self.prev = InputState::default();
+        self.initialized = false;
+        self.down_cc.clear();
+        self.mark_dirty();
+        if self.verbose {
+            eprintln!("attached F1 {}", serial);
+        }
+    }
+
+    fn detach(&mut self, device: IOHIDDeviceRef) {
+        if self.device != Some(device) {
+            return;
+        }
+        self.release_held();
+        self.device = None;
+        self.prev = InputState::default();
+        self.initialized = false;
+        self.mark_dirty();
+        if self.verbose {
+            eprintln!("detached F1");
+        }
+    }
+}
+
+extern "C" fn device_matching_callback(
+    context: *mut c_void,
+    _result: IOReturn,
+    _sender: *mut c_void,
+    device: IOHIDDeviceRef,
+) {
+    if context.is_null() || device.is_null() {
+        return;
+    }
+    let runtime = unsafe { &mut *(context as *mut HidRuntime) };
+    runtime.attach(device);
+}
+
+extern "C" fn device_removal_callback(
+    context: *mut c_void,
+    _result: IOReturn,
+    _sender: *mut c_void,
+    device: IOHIDDeviceRef,
+) {
+    if context.is_null() || device.is_null() {
+        return;
+    }
+    let runtime = unsafe { &mut *(context as *mut HidRuntime) };
+    runtime.detach(device);
 }
 
 extern "C" fn input_report_callback(
@@ -828,12 +1160,9 @@ extern "C" fn input_report_callback(
     if report_type != IO_HID_REPORT_TYPE_INPUT {
         return;
     }
-    let context = unsafe { &mut *(context as *mut HidContext) };
+    let runtime = unsafe { &mut *(context as *mut HidRuntime) };
     let data = unsafe { std::slice::from_raw_parts(report, report_length as usize) };
-    let full = with_id(report_id as u8, data);
-    if let Some(state) = decode_input(&full) {
-        context.on_report(state);
-    }
+    runtime.handle_input_report(report_id, data);
 }
 
 unsafe fn cf_string(s: &str) -> CFStringRef {
@@ -878,8 +1207,11 @@ unsafe fn get_int_property(device: IOHIDDeviceRef, key: &str) -> Option<i32> {
         return None;
     }
     let mut out = 0i32;
-    if CFNumberGetValue(value as CFNumberRef, KCF_NUMBER_SINT32, &mut out as *mut i32 as *mut c_void)
-        != 0
+    if CFNumberGetValue(
+        value as CFNumberRef,
+        KCF_NUMBER_SINT32,
+        &mut out as *mut i32 as *mut c_void,
+    ) != 0
     {
         Some(out)
     } else {
@@ -1002,10 +1334,7 @@ fn set_mode(slot: &mut Option<Mode>, mode: Mode) -> Result<(), String> {
     Ok(())
 }
 
-fn take_value(
-    iter: &mut impl Iterator<Item = String>,
-    flag: &str,
-) -> Result<String, String> {
+fn take_value(iter: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
     iter.next()
         .ok_or_else(|| format!("{} requires a value", flag))
 }
@@ -1050,7 +1379,11 @@ fn parse_args() -> Result<Options, String> {
             other => return Err(format!("unknown argument: {}", other)),
         }
     }
-    options.mode = mode.unwrap_or(Mode::Help);
+    options.mode = mode.unwrap_or(if options.midi_dest.is_some() {
+        Mode::Bridge
+    } else {
+        Mode::Help
+    });
     Ok(options)
 }
 
@@ -1152,6 +1485,80 @@ fn run_test_lights(device: IOHIDDeviceRef, serial: &str, interval_ms: u64) -> Re
     Ok(())
 }
 
+unsafe fn setup_manager(runtime_ptr: *mut HidRuntime) -> Result<(), String> {
+    let runtime = &mut *runtime_ptr;
+    let manager = IOHIDManagerCreate(std::ptr::null(), 0);
+    if manager.is_null() {
+        return Err("IOHIDManagerCreate failed".to_string());
+    }
+    runtime.manager = manager;
+    let key_vendor = cf_string("VendorID");
+    let key_product = cf_string("ProductID");
+    let val_vendor = cf_number_i32(VENDOR_ID);
+    let val_product = cf_number_i32(PRODUCT_ID);
+    let keys = [key_vendor as *const c_void, key_product as *const c_void];
+    let values = [val_vendor as *const c_void, val_product as *const c_void];
+    let dict = CFDictionaryCreate(
+        std::ptr::null(),
+        keys.as_ptr(),
+        values.as_ptr(),
+        2,
+        &kCFTypeDictionaryKeyCallBacks as *const u8 as *const c_void,
+        &kCFTypeDictionaryValueCallBacks as *const u8 as *const c_void,
+    );
+    IOHIDManagerSetDeviceMatching(manager, dict);
+    IOHIDManagerRegisterDeviceMatchingCallback(
+        manager,
+        device_matching_callback,
+        runtime_ptr as *mut c_void,
+    );
+    IOHIDManagerRegisterDeviceRemovalCallback(
+        manager,
+        device_removal_callback,
+        runtime_ptr as *mut c_void,
+    );
+    IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
+    let open_result = IOHIDManagerOpen(manager, 0);
+    if open_result != IO_RETURN_SUCCESS {
+        return Err(format!("IOHIDManagerOpen failed: {}", open_result));
+    }
+    Ok(())
+}
+
+fn active_frame_bytes(shared: &Shared) -> [u8; OUTPUT_REPORT_LEN] {
+    let page_index = shared.active_page.load(Ordering::SeqCst) as usize;
+    let mut bytes = match shared.frames.lock() {
+        Ok(frames) => frames.pages[page_index.min(PAGE_SHIFT)].bytes,
+        Err(_) => FrameState::new().bytes,
+    };
+    bytes[21] = if page_index == PAGE_BASIC { 127 } else { 0 };
+    bytes
+}
+
+fn apply_shared_command(shared: &'static Shared, command: &Command) -> Result<(), String> {
+    match command {
+        Command::SetPage { page } => {
+            shared
+                .active_page
+                .store(page.index() as u8, Ordering::SeqCst);
+            shared.dirty.store(true, Ordering::SeqCst);
+        }
+        Command::Resend => {
+            shared.dirty.store(true, Ordering::SeqCst);
+        }
+        Command::Ping | Command::Quit => {}
+        _ => {
+            let result = match shared.frames.lock() {
+                Ok(mut frames) => apply_command(&mut frames, command),
+                Err(_) => return Ok(()),
+            };
+            result?;
+            shared.dirty.store(true, Ordering::SeqCst);
+        }
+    }
+    Ok(())
+}
+
 fn spawn_stdin_thread(shared: &'static Shared) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let stdin = io::stdin();
@@ -1179,14 +1586,13 @@ fn spawn_stdin_thread(shared: &'static Shared) -> std::thread::JoinHandle<()> {
                             break;
                         }
                         Ok(command) => {
-                            let result = match shared.frame.lock() {
-                                Ok(mut frame) => apply_command(&mut frame, &command),
-                                Err(_) => break,
-                            };
-                            if let Err(error) = result {
-                                eprintln!("ERROR {}", error);
-                            } else if shared.verbose {
-                                eprintln!("ok {}", trimmed);
+                            match apply_shared_command(shared, &command) {
+                                Ok(()) => {
+                                    if shared.verbose {
+                                        eprintln!("ok {}", trimmed);
+                                    }
+                                }
+                                Err(error) => eprintln!("ERROR {}", error),
                             }
                         }
                         Err(error) => eprintln!("ERROR {}", error),
@@ -1202,120 +1608,106 @@ fn spawn_stdin_thread(shared: &'static Shared) -> std::thread::JoinHandle<()> {
     })
 }
 
-fn run_live(device: IOHIDDeviceRef, serial: &str, options: Options) -> Result<(), String> {
+fn run_hid(options: Options) -> Result<(), String> {
     let midi = match &options.midi_dest {
         Some(dest) => Some(MidiOut::new(dest)?),
         None => None,
     };
+    let bridge = options.mode == Mode::Bridge;
+    let watch = options.mode == Mode::Watch;
     let shared: &'static Shared = Box::leak(Box::new(Shared {
-        frame: Mutex::new(FrameState::new()),
+        frames: Mutex::new(FrameStore::new()),
+        active_page: AtomicU8::new(PAGE_SHIFT as u8),
+        dirty: AtomicBool::new(true),
         stop: AtomicBool::new(false),
         verbose: options.verbose,
     }));
-    let bridge = options.mode == Mode::Bridge;
-    let watch = options.mode == Mode::Watch;
-    let mut context = HidContext {
+    let mut runtime = HidRuntime {
         shared,
-        prev: InputState::default(),
-        initialized: false,
         midi,
         channel: options.channel,
         watch,
         verbose: options.verbose,
+        manager: std::ptr::null_mut(),
+        device: None,
+        report_buffer: Box::new([0u8; 256]),
+        prev: InputState::default(),
+        initialized: false,
+        down_cc: HashMap::new(),
+        open_options: if options.seize { IO_HID_OPTIONS_SEIZE } else { 0 },
     };
-    let report_buffer: &'static mut [u8] = Box::leak(vec![0u8; 256].into_boxed_slice());
+    let runtime_ptr = &mut runtime as *mut HidRuntime;
     unsafe {
-        IOHIDDeviceRegisterInputReportCallback(
-            device,
-            report_buffer.as_mut_ptr(),
-            report_buffer.len() as CFIndex,
-            input_report_callback,
-            &mut context as *mut HidContext as *mut c_void,
-        );
-        IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
+        setup_manager(runtime_ptr)?;
     }
     if bridge {
-        let midi_name = context
+        let midi_name = runtime
             .midi
             .as_ref()
             .map(|m| m.name.clone())
             .unwrap_or_else(|| "none".to_string());
-        println!("READY midi={} serial={}", midi_name, serial);
+        println!("READY midi={}", midi_name);
         let _ = io::stdout().flush();
         let _stdin_thread = spawn_stdin_thread(shared);
-        return run_bridge_loop(device, shared, options.verbose);
+    } else {
+        eprintln!("watching F1 HID input (Ctrl-C to stop)");
     }
-    eprintln!("watching F1 {} (Ctrl-C to stop)", serial);
-    while !should_stop(shared) {
-        unsafe {
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, 0);
-        }
-    }
-    let _ = write_report(device, &FrameState::new().bytes);
-    Ok(())
-}
-
-fn run_bridge_loop(
-    device: IOHIDDeviceRef,
-    shared: &'static Shared,
-    verbose: bool,
-) -> Result<(), String> {
-    let mut last_flush = Instant::now();
-    let mut last_write = Instant::now();
+    let mut last_write = Instant::now() - Duration::from_secs(2);
     while !should_stop(shared) {
         unsafe {
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, 0);
         }
         let now = Instant::now();
-        let mut guard = match shared.frame.lock() {
-            Ok(g) => g,
-            Err(_) => break,
-        };
-        let flush_due = guard.dirty && now.duration_since(last_flush) >= Duration::from_millis(33);
-        let keepalive_due = now.duration_since(last_write) >= Duration::from_millis(1000);
-        if flush_due || keepalive_due {
-            if let Err(error) = write_report(device, &guard.bytes) {
-                if verbose {
-                    eprintln!("write error: {}", error);
+        let dirty = shared.dirty.load(Ordering::SeqCst);
+        let due = dirty && now.duration_since(last_write) >= FRAME_INTERVAL;
+        let keepalive = now.duration_since(last_write) >= KEEPALIVE_INTERVAL;
+        if let Some(device) = runtime.device {
+            if due || keepalive {
+                let bytes = active_frame_bytes(shared);
+                if let Err(error) = write_report(device, &bytes) {
+                    if options.verbose {
+                        eprintln!("write error: {}", error);
+                    }
                 }
+                shared.dirty.store(false, Ordering::SeqCst);
+                last_write = now;
             }
-            guard.dirty = false;
-            if flush_due {
-                last_flush = now;
-            }
-            last_write = now;
         }
     }
-    let _ = write_report(device, &FrameState::new().bytes);
+    runtime.release_held();
+    if let Some(device) = runtime.device {
+        let _ = write_report(device, &FrameState::new().bytes);
+    }
     Ok(())
 }
 
 fn print_help() {
     println!(
-        "f1-hid-helper: Kontrol F1 native HID spike\n\
+        "f1-hid-helper: Kontrol F1 native HID bridge\n\
          \n\
          modes:\n\
-         \x20 --list                  list matching F1 HID interfaces\n\
-         \x20 --test-lights           cycle pads, display segments and button LEDs\n\
+         \x20 --bridge                read frame commands on stdin, send inputs as MIDI (default with --midi)\n\
          \x20 --watch                 print decoded controls (and send MIDI with --midi)\n\
-         \x20 --bridge                read LED commands on stdin, send controls as MIDI\n\
+         \x20 --test-lights           cycle pads, display segments and button LEDs\n\
+         \x20 --list                  list matching F1 HID interfaces\n\
          \n\
          options:\n\
          \x20 --seize                 open the HID device exclusively\n\
-         \x20 --midi <substring>      CoreMIDI destination name (for example f1_hid_in)\n\
+         \x20 --midi <substring>      CoreMIDI destination name (for example IAC Driver Bus 1)\n\
          \x20 --channel <0-15>        MIDI channel for --watch/--bridge (default 12)\n\
-         \x20 --interval-ms <ms>       delay between --test-lights steps (default 600)\n\
-         \x20 --verbose, -v           log input events to stderr in --bridge\n\
+         \x20 --interval-ms <ms>      delay between --test-lights steps (default 600)\n\
+         \x20 --verbose, -v           log events and commands to stderr\n\
          \x20 --help, -h              this help\n\
          \n\
-         stdin commands for --bridge:\n\
-         \x20 pad <0-15> <r> <g> <b>\n\
-         \x20 btn <name> <0-127>\n\
-         \x20 bottom <1-4> <led_a> <led_b>\n\
-         \x20 seg <left|right> <dot|g|c|b|a|f|e|d> <0-127>\n\
-         \x20 glyph <left|right> <char|space> <0-127>\n\
-         \x20 raw <1-80> <0-127>\n\
-         \x20 clear | resend | ping | quit"
+         stdin commands (page is basic or shift):\n\
+         \x20 pad <page> <0-15> <r> <g> <b>\n\
+         \x20 btn <page> <name> <0-127>\n\
+         \x20 bottom <page> <1-4> <led_a> <led_b>\n\
+         \x20 seg <page> <left|right> <dot|g|c|b|a|f|e|d> <0-127>\n\
+         \x20 glyph <page> <left|right> <char|space> <0-127>\n\
+         \x20 display <page> <0-127>\n\
+         \x20 raw <page> <1-80> <0-127>\n\
+         \x20 clear [page|all] | page <basic|shift> | resend | ping | quit"
     );
 }
 
@@ -1328,43 +1720,42 @@ fn real_main() -> Result<i32, String> {
     install_signal_handlers();
     if !unsafe { IOHIDRequestAccess(IO_HID_REQUEST_TYPE_LISTEN_EVENT) } {
         eprintln!(
-            "warning: Input Monitoring is not granted. Grant it in System Settings > Privacy & Security > Input Monitoring (for Terminal when testing by hand, or for the helper binary)."
+            "warning: Input Monitoring is not granted. Grant it in System Settings > Privacy & Security > Input Monitoring."
         );
     }
-    let devices = unsafe { find_f1_devices()? };
-    if options.mode == Mode::List {
-        if devices.is_empty() {
-            println!(
-                "no Kontrol F1 HID device found (VID 0x{:04X}, PID 0x{:04X})",
-                VENDOR_ID, PRODUCT_ID
-            );
-            return Ok(1);
+    if matches!(options.mode, Mode::List | Mode::TestLights) {
+        let devices = unsafe { find_f1_devices()? };
+        if options.mode == Mode::List {
+            if devices.is_empty() {
+                println!(
+                    "no Kontrol F1 HID device found (VID 0x{:04X}, PID 0x{:04X})",
+                    VENDOR_ID, PRODUCT_ID
+                );
+                return Ok(1);
+            }
+            for (index, found) in devices.iter().enumerate() {
+                println!(
+                    "{}: serial={} product={} usage_page=0x{:X} usage=0x{:X}",
+                    index, found.serial, found.product, found.usage_page, found.usage
+                );
+            }
+            return Ok(0);
         }
-        for (index, found) in devices.iter().enumerate() {
-            println!(
-                "{}: serial={} product={} usage_page=0x{:X} usage=0x{:X}",
-                index, found.serial, found.product, found.usage_page, found.usage
-            );
+        let found = pick_device(devices).ok_or_else(|| {
+            "no Kontrol F1 HID device found (VID 0x17CC, PID 0x1120)".to_string()
+        })?;
+        let options_bits = if options.seize { IO_HID_OPTIONS_SEIZE } else { 0 };
+        let open_result = unsafe { IOHIDDeviceOpen(found.device, options_bits) };
+        if open_result != IO_RETURN_SUCCESS {
+            return Err(format!(
+                "IOHIDDeviceOpen failed ({}). Close Controller Editor/Traktor, disable NIHardwareAgent, or try --seize.",
+                open_result
+            ));
         }
+        run_test_lights(found.device, &found.serial, options.interval_ms)?;
         return Ok(0);
     }
-    let found = pick_device(devices).ok_or_else(|| {
-        "no Kontrol F1 HID device found (VID 0x17CC, PID 0x1120). Connect the F1 in native mode.".to_string()
-    })?;
-    let device = found.device;
-    let options_bits = if options.seize { IO_HID_OPTIONS_SEIZE } else { 0 };
-    let open_result = unsafe { IOHIDDeviceOpen(device, options_bits) };
-    if open_result != IO_RETURN_SUCCESS {
-        return Err(format!(
-            "IOHIDDeviceOpen failed ({}). Close Controller Editor/Traktor, disable NIHardwareAgent, or try --seize.",
-            open_result
-        ));
-    }
-    match options.mode {
-        Mode::TestLights => run_test_lights(device, &found.serial, options.interval_ms)?,
-        Mode::Watch | Mode::Bridge => run_live(device, &found.serial, options)?,
-        Mode::List | Mode::Help => {}
-    }
+    run_hid(options)?;
     Ok(0)
 }
 
@@ -1381,6 +1772,12 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn frame_with_display(value: u8) -> FrameState {
+        let mut frame = FrameState::new();
+        frame.set_display_number(value);
+        frame
+    }
 
     #[test]
     fn decodes_input_report() {
@@ -1440,22 +1837,84 @@ mod tests {
     }
 
     #[test]
-    fn applies_pad_and_button_commands() {
-        let mut frame = FrameState::new();
-        apply_command(&mut frame, &parse_command("pad 0 1 2 3").unwrap()).unwrap();
-        assert_eq!(frame.bytes[25], 3);
-        assert_eq!(frame.bytes[26], 1);
-        assert_eq!(frame.bytes[27], 2);
-        assert!(frame.dirty);
-        apply_command(&mut frame, &parse_command("btn browse 100").unwrap()).unwrap();
-        assert_eq!(frame.bytes[17], 100);
-        apply_command(&mut frame, &parse_command("bottom 1 20 40").unwrap()).unwrap();
-        assert_eq!(frame.bytes[79], 20);
-        assert_eq!(frame.bytes[80], 40);
-        apply_command(&mut frame, &parse_command("seg left a 64").unwrap()).unwrap();
-        assert_eq!(frame.bytes[9 + 4], 64);
-        apply_command(&mut frame, &parse_command("raw 80 7").unwrap()).unwrap();
-        assert_eq!(frame.bytes[80], 7);
+    fn maps_pages_to_controller_editor_ccs() {
+        assert_eq!(pad_cc(Page::Shift, 0), 52);
+        assert_eq!(pad_cc(Page::Shift, 15), 67);
+        assert_eq!(pad_cc(Page::Basic, 0), 32);
+        assert_eq!(pad_cc(Page::Basic, 3), 35);
+        assert_eq!(pad_cc(Page::Basic, 4), 28);
+        assert_eq!(pad_cc(Page::Basic, 12), 20);
+        assert_eq!(pad_cc(Page::Basic, 15), 23);
+        assert_eq!(knob_cc(Page::Basic, 0), 2);
+        assert_eq!(knob_cc(Page::Shift, 3), 47);
+        assert_eq!(fader_cc(Page::Basic, 0), 6);
+        assert_eq!(fader_cc(Page::Shift, 3), 51);
+        assert_eq!(encoder_turn_cc(Page::Basic), 42);
+        assert_eq!(encoder_turn_cc(Page::Shift), 79);
+        assert_eq!(BUTTON_MAP[0], (BTN_SYNC, "sync", 12, 68));
+        assert_eq!(BUTTON_MAP[11], (BTN_ENCODER_PUSH, "encoder_push", 41, 80));
+    }
+
+    #[test]
+    fn applies_page_scoped_frame_commands() {
+        let mut frames = FrameStore::new();
+        apply_command(
+            &mut frames,
+            &parse_command("pad basic 0 1 2 3").unwrap(),
+        )
+        .unwrap();
+        apply_command(
+            &mut frames,
+            &parse_command("pad shift 0 4 5 6").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(frames.pages[PAGE_BASIC].bytes[25], 3);
+        assert_eq!(frames.pages[PAGE_BASIC].bytes[26], 1);
+        assert_eq!(frames.pages[PAGE_BASIC].bytes[27], 2);
+        assert_eq!(frames.pages[PAGE_SHIFT].bytes[25], 6);
+        assert_eq!(frames.pages[PAGE_SHIFT].bytes[26], 4);
+        assert_eq!(frames.pages[PAGE_SHIFT].bytes[27], 5);
+        apply_command(
+            &mut frames,
+            &parse_command("btn shift browse 100").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(frames.pages[PAGE_SHIFT].bytes[17], 100);
+        apply_command(
+            &mut frames,
+            &parse_command("display basic 27").unwrap(),
+        )
+        .unwrap();
+        apply_command(
+            &mut frames,
+            &parse_command("clear shift").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(frames.pages[PAGE_SHIFT].bytes[17], 0);
+        assert_eq!(frames.pages[PAGE_BASIC].bytes[17], 0);
+    }
+
+    #[test]
+    fn renders_numeric_display_with_dot_above_99() {
+        let frame = frame_with_display(5);
+        assert_eq!(frame.bytes[9 + 4], 127);
+        assert_eq!(frame.bytes[9 + 1], 0);
+        assert_eq!(frame.bytes[1 + 4], 127);
+        assert_eq!(frame.bytes[1 + 5], 127);
+        let frame = frame_with_display(27);
+        assert_eq!(frame.bytes[9 + 4], 127);
+        assert_eq!(frame.bytes[1 + 4], 127);
+        let frame = frame_with_display(105);
+        assert_eq!(frame.bytes[9 + 4], 127);
+        assert_eq!(frame.bytes[1 + 4], 127);
+        assert_eq!(frame.bytes[1 + 2], 127);
+        assert_eq!(frame.bytes[1], 127);
+        let frame = frame_with_display(127);
+        assert_eq!(frame.bytes[9 + 4], 127);
+        assert_eq!(frame.bytes[9 + 3], 127);
+        assert_eq!(frame.bytes[1 + 4], 127);
+        assert_eq!(frame.bytes[1 + 3], 127);
+        assert_eq!(frame.bytes[1], 127);
     }
 
     #[test]
@@ -1472,11 +1931,12 @@ mod tests {
     #[test]
     fn rejects_bad_commands() {
         assert!(parse_command("pad 16 1 2 3").is_err());
+        assert!(parse_command("pad basic 16 1 2 3").is_err());
         assert!(parse_command("seg middle a 1").is_err());
         assert!(parse_command("raw 0 1").is_err());
         assert!(parse_command("unknown").is_err());
-        let mut frame = FrameState::new();
-        let command = parse_command("btn nope 127").unwrap();
-        assert!(apply_command(&mut frame, &command).is_err());
+        let mut frames = FrameStore::new();
+        let command = parse_command("btn basic nope 127").unwrap();
+        assert!(apply_command(&mut frames, &command).is_err());
     }
 }

@@ -5,6 +5,7 @@ from F1Main.shift_page import ShiftControlLayer, ShiftPadLayer
 from tests.fakes.framework import (
     FakeCInstance,
     disable_f1bridge_coremidi,
+    disable_f1hid_helper,
     install_fake_framework,
     reset_fake_framework,
 )
@@ -36,6 +37,7 @@ class F1MainShiftShellTests(unittest.TestCase):
         self.bridge_module = bridge_module
         self._original_coremidi = bridge_module.HelperMidiOutput
         bridge_module.HelperMidiOutput = None
+        disable_f1hid_helper(self)
         self.addCleanup(
             setattr,
             bridge_module,

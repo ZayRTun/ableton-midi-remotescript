@@ -15,7 +15,14 @@
 > Clip/Device view toggle) now live on the Controller Editor **Basic page** so
 > F1 starts on session controls; F1 SHIFT opens the step/select sequencer
 > page. See section 7.7 and current-features.md section 7. Routing and
-> installation instructions below remain valid.
+> installation instructions below remain valid for the legacy MIDI mode.
+>
+> **HID mode notice.** `F1Main` now prefers a native HID transport when the
+> bundled Rust helper is built (`bash F1Main/build_helper.sh`). In that mode
+> the F1 is in native mode, NIHardwareAgent is disabled, and the `F1Main`
+> Control Surface input is `IAC Driver (Bus 1)` instead of the F1 MIDI port.
+> See [HID mode setup](hid-mode.md). The Controller Editor template and F1
+> MIDI-port instructions below remain the fallback MIDI path.
 
 This is the complete setup and behaviour guide for the **V1 Sequencer page**
 and the V2 control framework, Scale/Key overlay, scale banks, chord formulas,

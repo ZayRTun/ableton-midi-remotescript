@@ -250,3 +250,19 @@ def disable_f1bridge_coremidi(testcase):
     testcase.addCleanup(
         setattr, bridge_module, "HelperMidiOutput", original
     )
+
+
+def disable_f1hid_helper(testcase):
+    """Force shell tests onto the MIDI output fallback (no helper process)."""
+    from F1Main import main as main_module
+
+    original_helper = main_module.F1HidHelper
+    original_output = main_module.F1HidOutput
+    main_module.F1HidHelper = None
+    main_module.F1HidOutput = None
+
+    def restore():
+        main_module.F1HidHelper = original_helper
+        main_module.F1HidOutput = original_output
+
+    testcase.addCleanup(restore)

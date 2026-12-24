@@ -6,6 +6,12 @@ macOS.
 
 ## Current features
 
+- **HID transport (F1Main)**: a bundled Rust helper (`F1Main/helper`, built
+  with `F1Main/build_helper.sh`) owns the F1 native HID device. It sends input
+  as the existing two-page MIDI CC maps to IAC `Bus 1` and writes RGB pad,
+  button, and 7-segment display frames from a stdin pipe. `F1Main` starts the
+  helper automatically and falls back to the MIDI output path if the helper is
+  unavailable. See [HID mode setup](docs/hid-mode.md).
 - **F1Main**: 64-step (4 x 16) Steps sequencer with loop-length control,
   auto-follow, 64-step playback, active page persistence, and page-copy tiling
   for extended loops.
@@ -93,6 +99,8 @@ macOS.
 - [Controller Editor template guide](docs/controller-editor-template.md) — how
   to generate/import the `.nckf1` template, avoid the `.ncs`/`.nckf1` traps,
   and keep all pad LEDs Indexed.
+- [HID mode setup](docs/hid-mode.md) — native HID helper build, macOS setup,
+  IAC input routing, and current HID limits.
 - [Setup and user guide](docs/setup.md) — installation, Controller Editor
   template and LED setup, Live preferences/routing, baseline V1/V2 reference.
   See the notice at the top for items superseded by the current reference.

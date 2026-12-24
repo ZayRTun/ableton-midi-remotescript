@@ -217,6 +217,13 @@ class ShiftPage:
         self._render_feedback(force=True)
         self._display.force_refresh()
 
+    def force_refresh_feedback(self) -> None:
+        """Repaint this page's pads, buttons, and display without changing state."""
+        if not self._started:
+            return
+        self._render_feedback(force=True)
+        self._display.force_refresh()
+
     def deactivate(self) -> None:
         """Stop Shift feedback while keeping Live's session box visible.
 

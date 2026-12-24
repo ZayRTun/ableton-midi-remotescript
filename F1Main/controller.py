@@ -579,6 +579,14 @@ class SequencerController:
         if getattr(self, "_shift_page", None) is not None:
             self._shift_page.release_all()
 
+    def resend_all_feedback(self) -> None:
+        """Force a full pad, button, and display repaint of both pages."""
+        self._render_pads(force=True, include_hidden_page=True)
+        self._render_button_leds(include_hidden_page=True)
+        self._display.force_refresh()
+        if getattr(self, "_shift_page", None) is not None:
+            self._shift_page.force_refresh_feedback()
+
     def panic_release_inputs(self) -> None:
         """Release all held inputs/notes immediately (live-show panic)."""
         self._release_held_inputs(PANIC_MESSAGE)

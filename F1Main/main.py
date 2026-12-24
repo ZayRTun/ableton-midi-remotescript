@@ -7,6 +7,7 @@ semantic events, and routes controller feedback to the F1 output port.
 
 from __future__ import absolute_import, print_function, unicode_literals
 
+import os
 import time
 
 from _Framework import Task
@@ -26,6 +27,19 @@ from .events import PadPress, PadRelease, Refresh
 from .midi_output import F1MidiOutput
 from .midi_translation import translate_cc
 
+try:
+    from .hid_transport import (
+        DEFAULT_DESTINATION as HID_MIDI_DESTINATION,
+        F1HidHelper,
+        F1HidOutput,
+        HELPER_FILENAME as HID_HELPER_FILENAME,
+    )
+except Exception:
+    F1HidHelper = None
+    F1HidOutput = None
+    HID_HELPER_FILENAME = "f1-hid-helper"
+    HID_MIDI_DESTINATION = "IAC Driver Bus 1"
+
 PLAYBACK_POLL_INTERVAL = 0.05
 
 
@@ -35,7 +49,8 @@ class F1Main(ControlSurface):
 
     def __init__(self, c_instance):
         super(F1Main, self).__init__(c_instance)
-        self._output = F1MidiOutput(self._send_midi, self.show_message)
+        self._hid_helper = None
+        self._output = self._create_output()
         self._controller = None
         with self.component_guard():
             self._register_controls()
@@ -61,6 +76,38 @@ class F1Main(ControlSurface):
         self.request_rebuild_midi_map()
         self.log_message("F1Main loaded controls=%d" % len(self.controls))
         self.show_message("F1Main loaded")
+
+    def _create_output(self):
+        if F1HidHelper is not None and F1HidOutput is not None:
+            try:
+                helper_path = os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)),
+                    HID_HELPER_FILENAME,
+                )
+                helper = F1HidHelper(
+                    helper_path,
+                    HID_MIDI_DESTINATION,
+                    self.log_message,
+                )
+                if helper.start():
+                    self._hid_helper = helper
+                    self.log_message(
+                        "F1Main: transport=hid destination=%r"
+                        % helper.destination_name
+                    )
+                    return F1HidOutput(
+                        helper,
+                        self.show_message,
+                        self.log_message,
+                    )
+                self.log_message(
+                    "F1Main: HID helper unavailable; using MIDI output"
+                )
+            except Exception as error:
+                self.log_message(
+                    "F1Main: HID helper init failed: %s" % error
+                )
+        return F1MidiOutput(self._send_midi, self.show_message)
 
     def _register_controls(self):
         for cc in REGISTERED_CCS:
@@ -267,6 +314,13 @@ class F1Main(ControlSurface):
         try:
             if self._controller is None:
                 return
+            poll = getattr(self._output, "poll", None)
+            if callable(poll):
+                try:
+                    if poll():
+                        self._controller.resend_all_feedback()
+                except Exception as error:
+                    self._log_callback_error("hid_poll", error)
             self._controller.tick()
         except Exception as error:
             self._log_callback_error("poll", error)
@@ -360,4 +414,10 @@ class F1Main(ControlSurface):
         if self._controller is not None:
             self._controller.release_all()
             self._controller = None
+        close = getattr(self._output, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception as error:
+                self.log_message("F1Main: output close failed: %s" % error)
         super(F1Main, self).disconnect()
