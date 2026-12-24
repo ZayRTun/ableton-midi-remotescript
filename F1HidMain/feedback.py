@@ -1,0 +1,116 @@
+"""Semantic hardware feedback protocol for F1HidMain (RGB pads, LEDs).
+
+The controller and layers speak semantic colours and LED states; the
+surface implementation (``helper_client.F1HidSurface`` in bridge mode, a
+recording fake in tests) maps them to the helper's frame commands.
+"""
+
+from enum import Enum
+from typing import Protocol
+
+from .palette import (
+    DEVICE_LAYER_RGB,
+    DIM_WHITE_RGB,
+    MIXER_LAYER_RGB,
+    OFF_RGB,
+    SEQUENCER_LAYER_RGB,
+    SESSION_LAYER_RGB,
+    WHITE_RGB,
+    dim_rgb,
+)
+
+
+class PadColour(Enum):
+    """Semantic pad colours; each carries a 7-bit ``(r, g, b)`` tuple."""
+
+    OFF = OFF_RGB
+    WHITE = WHITE_RGB
+    DIM_WHITE = DIM_WHITE_RGB
+    LAYER_SESSION = SESSION_LAYER_RGB
+    LAYER_SESSION_DIM = dim_rgb(SESSION_LAYER_RGB)
+    LAYER_MIXER = MIXER_LAYER_RGB
+    LAYER_MIXER_DIM = dim_rgb(MIXER_LAYER_RGB)
+    LAYER_DEVICE = DEVICE_LAYER_RGB
+    LAYER_DEVICE_DIM = dim_rgb(DEVICE_LAYER_RGB)
+    LAYER_SEQUENCER = SEQUENCER_LAYER_RGB
+    LAYER_SEQUENCER_DIM = dim_rgb(SEQUENCER_LAYER_RGB)
+
+    @property
+    def rgb(self):
+        return self.value
+
+
+class LedState(Enum):
+    OFF = "off"
+    DIM = "dim"
+    BRIGHT = "bright"
+
+
+# Button LED brightness values sent to the helper (0-127).
+BUTTON_LED_BRIGHTNESS = {
+    LedState.OFF: 0,
+    LedState.DIM: 20,
+    LedState.BRIGHT: 127,
+}
+
+
+class SurfaceOutput(Protocol):
+    def set_pad_colour(self, index: int, colour) -> None: ...
+
+    def set_button_led(self, name: str, state: LedState) -> None: ...
+
+    def set_bottom_leds(self, index: int, a: LedState, b: LedState) -> None: ...
+
+    def show_display(
+        self,
+        left,
+        right,
+        left_dot: bool = False,
+        right_dot: bool = False,
+        brightness: int = 127,
+    ) -> None: ...
+
+    def show_status(self, message: str) -> None: ...
+
+    def clear(self) -> None: ...
+
+    def resend(self) -> None: ...
+
+    def ping(self) -> bool: ...
+
+
+class NullSurfaceOutput:
+    """Safe no-op surface used when no feedback sink is available."""
+
+    __module__ = __name__
+
+    def set_pad_colour(self, index: int, colour) -> None:
+        pass
+
+    def set_button_led(self, name: str, state: LedState) -> None:
+        pass
+
+    def set_bottom_leds(self, index: int, a: LedState, b: LedState) -> None:
+        pass
+
+    def show_display(
+        self,
+        left,
+        right,
+        left_dot: bool = False,
+        right_dot: bool = False,
+        brightness: int = 127,
+    ) -> None:
+        pass
+
+    def show_status(self, message: str) -> None:
+        pass
+
+    def clear(self) -> None:
+        pass
+
+    def resend(self) -> None:
+        pass
+
+    def ping(self) -> bool:
+        return False
