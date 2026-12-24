@@ -142,8 +142,11 @@ class BuiltinLayerTableTests(unittest.TestCase):
         self.assertEqual(
             device_layer.DECLARATION.modifier_buttons, frozenset({"BROWSE"})
         )
+        # Ticket 27: Sequencer adds TYPE (Keys tap/hold), S1/S3/S4 (Keys
+        # modifiers and Steps combos) and SIZE (Steps batch toggle).
         self.assertEqual(
-            sequencer_layer.DECLARATION.modifier_buttons, frozenset()
+            sequencer_layer.DECLARATION.modifier_buttons,
+            frozenset({"TYPE", "SIZE", "S1", "S3", "S4"}),
         )
 
 

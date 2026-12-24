@@ -249,8 +249,10 @@ class LayerContext:
     adapter, the feedback surface, the shared display state, a monotonic
     clock, status/error reporting (with latched display error codes), a
     feedback refresh request, the native session highlight callback, the
-    beat-synced blink phase used by clip/stop pulse animation, and the
-    currently held button names (modifier-combo detection).
+    beat-synced blink phase used by clip/stop pulse animation, the currently
+    held button names (modifier-combo detection), the F1Bridge surface used
+    for audition notes (``bridge()`` returns it when available, else
+    ``None``) and a log callback for controller-level diagnostics.
     """
 
     __module__ = __name__
@@ -269,6 +271,10 @@ class LayerContext:
         # Currently held button names (ticket 23: layers detect how many
         # modifier buttons are held for combo gestures).
         self.held_buttons: Callable[[], frozenset] = frozenset
+        # Ticket 27: bridge access for Sequencer audition notes; returns
+        # the available F1Bridge or None. Log callback for diagnostics.
+        self.bridge: Callable[[], object] = lambda: None
+        self.log_message: Callable[[str], None] = lambda message: None
 
     def blink_on(self):
         """Beat-synced pulse phase: bright first half of each beat.
@@ -366,6 +372,10 @@ class LayerHandler:
             surface.set_bottom_leds(index, LedState.OFF, LedState.OFF)
 
     def display_idle_value(self):
+        return None
+
+    def button_led_state(self, name):
+        """Optional layer override for a top button LED (``None`` = default)."""
         return None
 
     # -- lifecycle ---------------------------------------------------------
