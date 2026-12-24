@@ -74,6 +74,7 @@ CLIP_CREATE_FAILED_MESSAGE = (
     "F1HidMain: failed to create a clip in the selected clip slot"
 )
 CLIP_LAUNCH_FAILED_MESSAGE = "F1HidMain: failed to launch clip"
+CLIP_FOCUS_FAILED_MESSAGE = "F1HidMain: failed to focus selected clip slot"
 SCENE_LAUNCH_FAILED_MESSAGE = "F1HidMain: failed to launch scene"
 DUPLICATE_CLIP_FAILED_MESSAGE = "F1HidMain: failed to duplicate clip"
 DELETE_CLIP_FAILED_MESSAGE = "F1HidMain: failed to delete clip"
@@ -356,7 +357,8 @@ class SessionLayerHandler(LayerHandler):
         if not created:
             self._context.report_error(CLIP_CREATE_FAILED_MESSAGE)
             return
-        self._focus_target(slot.track_index, slot.scene_index)
+        if not self._focus_target(slot.track_index, slot.scene_index):
+            return
         self.refresh()
         self._context.refresh_feedback()
         self._context.display.show(slot.track_index + 1)
@@ -376,7 +378,8 @@ class SessionLayerHandler(LayerHandler):
         if not launched:
             self._context.report_error(CLIP_LAUNCH_FAILED_MESSAGE)
             return
-        self._focus_target(slot.track_index, slot.scene_index)
+        if not self._focus_target(slot.track_index, slot.scene_index):
+            return
         self.refresh()
         self._context.refresh_feedback()
         self._context.display.show(slot.track_index + 1)
@@ -457,7 +460,8 @@ class SessionLayerHandler(LayerHandler):
         if not duplicated:
             self._context.report_error(DUPLICATE_CLIP_FAILED_MESSAGE)
             return
-        self._focus_target(source_track_index, target_scene)
+        if not self._focus_target(source_track_index, target_scene):
+            return
         self.refresh()
         self._context.refresh_feedback()
         self._context.display.show(target_scene + 1)
@@ -510,7 +514,12 @@ class SessionLayerHandler(LayerHandler):
 
     def _focus_target(self, track_index, scene_index):
         backend = self._context.backend
-        safe_bool(backend.focus_session_clip, track_index, scene_index)
+        if not safe_bool(
+            backend.focus_session_clip, track_index, scene_index
+        ):
+            self._context.report_error(CLIP_FOCUS_FAILED_MESSAGE)
+            return False
+        return True
 
     # -- lane clip stops -----------------------------------------------------
 

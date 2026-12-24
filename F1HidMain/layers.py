@@ -434,6 +434,10 @@ class LayerHandler:
     def release_holds(self):
         """Cancel uncommitted holds/drafts and release audition notes."""
 
+    def has_held_state(self):
+        """Whether the layer holds draft/step/audition state (watchdog seam)."""
+        return False
+
     def on_layer_activated(self):
         pass
 
