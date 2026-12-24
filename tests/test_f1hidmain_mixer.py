@@ -565,6 +565,36 @@ class MixerNavigationTests(MixerTestCase):
             self.surface.statuses,
         )
 
+    def test_browse_plus_encoder_scrolls_multiple_steps_while_held(self):
+        song = self.make_song(track_count=4, scene_count=8)
+        controller = self.make_controller(song)
+        self.press("BROWSE")
+        for expected in range(1, 5):
+            controller.handle(EncoderDelta(delta=1))
+            self.assertEqual(self.mixer_handler().scene_offset, expected)
+        self.assertEqual(self.mixer_handler().track_offset, 0)
+        statuses_before_release = list(self.surface.statuses)
+        self.release("BROWSE")
+        # The consumed BROWSE never fires a stray reserved tap on release.
+        self.assertEqual(self.surface.statuses, statuses_before_release)
+        self.assertEqual(controller.active_layer, "MIXER")
+        self.assertIsNone(controller.active_modifier)
+        self.assertTrue(self.surface.is_off("BROWSE"))
+        self.assertEqual(controller.held_buttons, frozenset())
+
+    def test_encoder_scrolls_tracks_again_after_browse_release(self):
+        song = self.make_song(track_count=6, scene_count=6)
+        controller = self.make_controller(song)
+        self.press("BROWSE")
+        controller.handle(EncoderDelta(delta=1))
+        controller.handle(EncoderDelta(delta=1))
+        self.release("BROWSE")
+        self.assertEqual(self.mixer_handler().scene_offset, 2)
+        self.assertEqual(self.mixer_handler().track_offset, 0)
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(self.mixer_handler().scene_offset, 2)
+        self.assertEqual(self.mixer_handler().track_offset, 1)
+
     def test_scene_offset_clamps(self):
         song = self.make_song(track_count=4, scene_count=5)
         controller = self.make_controller(song)
@@ -628,12 +658,36 @@ class MixerReservedControlsTests(MixerTestCase):
         self.assertEqual(self.statuses_after_activation(), [])
         self.assertIsNone(controller.active_modifier)
 
+    def test_browse_plus_pad_stays_inert_while_held(self):
+        song = self.make_song()
+        controller = self.make_controller(song)
+        self.press("BROWSE")
+        self.pad_tap(13)
+        self.pad_tap(13)
+        self.release("BROWSE")
+        self.assertFalse(song.tracks[1].arm)
+        self.assertEqual(self.statuses_after_activation(), [])
+        self.assertIsNone(controller.active_modifier)
+
     def test_browse_plus_s_button_is_inert(self):
         song = self.make_song()
         controller = self.make_controller(song)
         song.tracks[0].playing_slot_index = 0
         self.press("BROWSE")
         self.press("S1")
+        self.release("BROWSE")
+        self.assertEqual(song.tracks[0].stop_all_calls, 0)
+        self.assertIsNone(controller.active_modifier)
+
+    def test_browse_plus_s_button_stays_inert_while_held(self):
+        song = self.make_song()
+        controller = self.make_controller(song)
+        song.tracks[0].playing_slot_index = 0
+        self.press("BROWSE")
+        self.press("S1")
+        self.release("S1")
+        self.press("S1")
+        self.release("S1")
         self.release("BROWSE")
         self.assertEqual(song.tracks[0].stop_all_calls, 0)
         self.assertIsNone(controller.active_modifier)
