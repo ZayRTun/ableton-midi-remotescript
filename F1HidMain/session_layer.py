@@ -251,40 +251,41 @@ class SessionLayerHandler(LayerHandler):
     # -- input -------------------------------------------------------------
 
     def handle_pad_press(self, index, modifier):
-        held_modifiers = self._held_clip_modifiers()
-        if modifier is not None or held_modifiers:
-            if len(held_modifiers) > 1:
-                # Multiple Clip Grid modifiers: safe no-op, all release
-                # taps suppressed by the controller's consumption.
-                self._context.show_info(MULTIPLE_CLIP_MODIFIERS_MESSAGE)
-                return True
-            if modifier is None:
-                # Every held modifier was already consumed; plain tap.
-                self._press_clip_pad(index)
-                return True
-            if modifier == "BROWSE":
+        effective, multiple = self._clip_modifier_state(modifier)
+        if multiple:
+            # Multiple Clip Grid modifiers: safe no-op, all release
+            # taps suppressed by the controller's consumption.
+            self._context.show_info(MULTIPLE_CLIP_MODIFIERS_MESSAGE)
+            return True
+        if effective is not None:
+            # A held modifier stays functional for further combos while
+            # physically held (V2 pressed-button semantics); consumption
+            # only suppresses its release-time tap.
+            if effective == "BROWSE":
                 self._launch_scene_for_pad(index)
-            elif modifier == "CAPTURE":
+            elif effective == "CAPTURE":
                 self._duplicate_clip_for_pad(index)
-            elif modifier == "REVERSE":
+            elif effective == "REVERSE":
                 self._delete_clip_for_pad(index)
             else:
-                self._show_modifier_noop(modifier, "pad")
+                self._show_modifier_noop(effective, "pad")
             return True
         self._press_clip_pad(index)
         return True
 
     def handle_button_action(self, action, name, modifier):
+        effective, multiple = self._clip_modifier_state(modifier)
+        if multiple:
+            self._context.show_info(MULTIPLE_CLIP_MODIFIERS_MESSAGE)
+            return True
+        if effective is not None:
+            # Modifier + S/SIZE combos have no action in Session.
+            self._show_modifier_noop(effective, name)
+            return True
         if action == ACTION_SEND_SLOT_CYCLE:
-            if modifier is not None:
-                self._show_modifier_noop(modifier, name)
-                return True
             self._cycle_send_slot(1)
             return True
         if action in LANE_STOP_ACTIONS:
-            if modifier is not None:
-                self._show_modifier_noop(modifier, name)
-                return True
             self._stop_lane_clip(LANE_STOP_ACTIONS.index(action))
             return True
         return False
@@ -296,11 +297,12 @@ class SessionLayerHandler(LayerHandler):
             return False
         if delta == 0:
             return False
-        if modifier == "BROWSE":
+        effective, _multiple = self._clip_modifier_state(modifier)
+        if effective == "BROWSE":
             self._move_scene(delta)
             return True
-        if modifier is not None:
-            self._show_modifier_noop(modifier, "the encoder")
+        if effective is not None:
+            self._show_modifier_noop(effective, "the encoder")
             return True
         self._move_track(delta)
         return True
@@ -308,8 +310,9 @@ class SessionLayerHandler(LayerHandler):
     def handle_knob(self, index, value, modifier):
         if not 0 <= index < WINDOW_WIDTH:
             return False
-        if modifier is not None:
-            self._show_modifier_noop(modifier, "K%d" % (index + 1))
+        effective, _multiple = self._clip_modifier_state(modifier)
+        if effective is not None:
+            self._show_modifier_noop(effective, "K%d" % (index + 1))
             return True
         self._handle_send_knob(index, self._cc_from_14bit(value))
         return True
@@ -317,8 +320,9 @@ class SessionLayerHandler(LayerHandler):
     def handle_fader(self, index, value, modifier):
         if not 0 <= index < WINDOW_WIDTH:
             return False
-        if modifier is not None:
-            self._show_modifier_noop(modifier, "F%d" % (index + 1))
+        effective, _multiple = self._clip_modifier_state(modifier)
+        if effective is not None:
+            self._show_modifier_noop(effective, "F%d" % (index + 1))
             return True
         self._handle_volume_fader(index, self._cc_from_14bit(value))
         return True
@@ -788,6 +792,23 @@ class SessionLayerHandler(LayerHandler):
         return [
             name for name in CLIP_MODIFIER_BUTTONS if name in held
         ]
+
+    def _clip_modifier_state(self, modifier):
+        """Combo dispatch state: ``(effective_modifier, multiple_held)``.
+
+        A consumed modifier stays functional while physically held (V2
+        pressed-button semantics); consumption only suppresses its
+        release-time tap. With more than one clip modifier held every
+        combo is a safe no-op.
+        """
+        held = self._held_clip_modifiers()
+        if modifier is not None and modifier not in held:
+            held = held + [modifier]
+        multiple = len(held) > 1
+        effective = modifier if modifier is not None else (
+            held[0] if held else None
+        )
+        return effective, multiple
 
     def _show_modifier_noop(self, modifier, control_label):
         self._context.show_info(
