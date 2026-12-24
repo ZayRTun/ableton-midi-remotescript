@@ -3,10 +3,23 @@
 ``FakeSurfaceOutput`` records every SurfaceOutput call so headless
 controller tests can assert on user-visible feedback. ``FakeHidHelper``
 mimics the helper subprocess seam for shell tests (startup, restart,
-disconnect, line delivery).
+disconnect, line delivery). ``FakeClock``, ``SpawnedFakeHidHelper`` and
+``find_control`` are the shared test fixtures used across shell and layer
+tests.
 """
 
 from F1HidMain.feedback import BUTTON_LED_BRIGHTNESS, LedState
+
+
+class FakeClock:
+    def __init__(self, now=0.0):
+        self.now = float(now)
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += float(seconds)
 
 
 class FakeSurfaceOutput:
@@ -142,3 +155,22 @@ class FakeHidHelper:
     def close(self):
         self.closed += 1
         self.running = False
+
+
+class SpawnedFakeHidHelper(FakeHidHelper):
+    """FakeHidHelper subclass that records instances spawned by the shell."""
+
+    instances = []
+
+    def __init__(self, helper_path=None, *args, **kwargs):
+        super(SpawnedFakeHidHelper, self).__init__(
+            helper_path, *args, **kwargs
+        )
+        type(self).instances.append(self)
+
+
+def find_control(surface, cc):
+    for control in surface.controls:
+        if control.message_identifier() == cc:
+            return control
+    raise AssertionError("No registered control for CC %d" % cc)

@@ -39,16 +39,8 @@ from F1HidMain.palette import (
     MIXER_SOLO_RGB,
     dim_rgb,
 )
-from tests.fakes.f1hid import FakeSurfaceOutput
+from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
 from tests.fakes.live import FakeScene, FakeSong, FakeTrack
-
-
-class FakeClock:
-    def __init__(self, now=0.0):
-        self.now = now
-
-    def __call__(self):
-        return self.now
 
 
 class FailingTrackFlagBackend(LomLiveBackend):
@@ -185,7 +177,7 @@ class MixerDeclarationTests(MixerTestCase):
 
 
 class MixerPadLayoutTests(MixerTestCase):
-    """Row order bottom-to-top: Arm, Solo, Activator/Mute, Select Track."""
+    """Row order bottom-to-top: Arm, Solo, Track Activator, Select Track."""
 
     def test_arm_row_is_bottom_and_shows_red_bright_or_dim(self):
         song = self.make_song()
@@ -206,7 +198,8 @@ class MixerPadLayoutTests(MixerTestCase):
         song = self.make_song()
         song.tracks[3].mute = True
         self.make_controller(song)
-        # Row 1 pads 4-7: muted lane 4 is dim amber, unmuted lane 1 bright.
+        # Row 1 pads 4-7: Track Activator off (lane 4) is dim amber;
+        # Track Activator on (lane 1) is bright.
         self.assertEqual(self.surface.pad_rgb(7), dim_rgb(MIXER_ACTIVATOR_RGB))
         self.assertEqual(self.surface.pad_rgb(4), MIXER_ACTIVATOR_RGB)
 
@@ -258,7 +251,7 @@ class TrackControlActionTests(MixerTestCase):
         self.assertIn("F1: Track 2 Solo ON", self.surface.statuses)
         self.assertEqual(self.surface.pad_rgb(9), MIXER_SOLO_RGB)
 
-    def test_activator_pad_press_toggles_mute(self):
+    def test_track_activator_pad_press_toggles_track_activator(self):
         song = self.make_song()
         self.make_controller(song)
         self.pad_tap(5)  # row 1, lane 2
@@ -750,6 +743,90 @@ class MixerExternalStateTests(MixerTestCase):
         self.controller.tick()
         self.controller.tick()
         self.assertEqual(self.surface.pad_rgb(9), before)
+
+
+class MixerExternalLaneScalingTests(MixerTestCase):
+    def test_external_track_reorder_resets_fader_scaling_on_touch(self):
+        song = self.make_song()
+        controller = self.make_controller(song)
+        old_lane = song.tracks[0].mixer_device
+        old_lane.volume.value = 0.75
+        controller.handle(FaderValue(index=0, value=9600))
+        controller.handle(FaderValue(index=0, value=16383))
+        self.assertAlmostEqual(
+            old_lane.volume.value,
+            mixer_layer.TRACK_VOLUME_FADER_MAX_CC / 127.0,
+            places=6,
+        )
+        # Reorder tracks externally so lane 1 is now a track with a
+        # different volume; touching the fader must seed, not jump it.
+        song.tracks[0], song.tracks[1] = song.tracks[1], song.tracks[0]
+        new_lane = song.tracks[0].mixer_device
+        new_lane.volume.value = 0.25
+        controller.handle(FaderValue(index=0, value=16383))
+        self.assertAlmostEqual(new_lane.volume.value, 0.25)
+
+    def test_external_track_replacement_resets_knob_scaling_on_touch(self):
+        song = self.make_song()
+        controller = self.make_controller(song)
+        old_lane = song.tracks[0].mixer_device
+        old_lane.panning.value = 0.0
+        controller.handle(KnobValue(index=0, value=8192))
+        controller.handle(KnobValue(index=0, value=16383))
+        self.assertAlmostEqual(old_lane.panning.value, 1.0)
+        # Replace the lane track externally; the new track's pan starts
+        # at the bottom rail and must not jump on the next knob touch.
+        replacement = FakeTrack(name="Replacement", clip_slots_count=4)
+        replacement.mixer_device.panning.value = -1.0
+        song.tracks[0] = replacement
+        controller.handle(KnobValue(index=0, value=16383))
+        self.assertAlmostEqual(replacement.mixer_device.panning.value, -1.0)
+
+    def test_external_track_shrink_clamp_resets_scaling_after_refresh(self):
+        song = self.make_song(track_count=6)
+        controller = self.make_controller(song)
+        controller.handle(EncoderDelta(delta=1))
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(self.mixer_handler().track_offset, 2)
+        lane = song.tracks[2].mixer_device
+        lane.volume.value = 0.75
+        controller.handle(FaderValue(index=0, value=9600))
+        controller.handle(FaderValue(index=0, value=16383))
+        self.assertAlmostEqual(
+            lane.volume.value,
+            mixer_layer.TRACK_VOLUME_FADER_MAX_CC / 127.0,
+            places=6,
+        )
+        # Shrinking the external track list clamps the window offset back
+        # to lane 1 (track 1); the next fader touch must reseed.
+        song.tracks = song.tracks[:2]
+        controller.handle(Refresh())
+        self.assertEqual(self.mixer_handler().track_offset, 0)
+        first_lane = song.tracks[0].mixer_device
+        first_lane.volume.value = 0.75
+        controller.handle(FaderValue(index=0, value=16383))
+        self.assertAlmostEqual(first_lane.volume.value, 0.75)
+
+    def test_external_scene_offset_change_keeps_lane_scaling(self):
+        song = self.make_song(track_count=4, scene_count=6)
+        controller = self.make_controller(song)
+        mixer = song.tracks[0].mixer_device
+        mixer.volume.value = 0.75
+        controller.handle(FaderValue(index=0, value=9600))
+        controller.handle(FaderValue(index=0, value=16383))
+        self.assertAlmostEqual(
+            mixer.volume.value,
+            mixer_layer.TRACK_VOLUME_FADER_MAX_CC / 127.0,
+            places=6,
+        )
+        self.press("BROWSE")
+        controller.handle(EncoderDelta(delta=1))
+        self.release("BROWSE")
+        self.assertEqual(self.mixer_handler().scene_offset, 1)
+        # The lane track did not change, so value scaling stays engaged:
+        # moving the fader down follows the new physical position.
+        controller.handle(FaderValue(index=0, value=8192))
+        self.assertAlmostEqual(mixer.volume.value, 64 / 127.0, places=6)
 
 
 class MixerLayerChangeTests(MixerTestCase):

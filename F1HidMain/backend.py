@@ -4,6 +4,11 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, Sequence
 
+from .layer_helpers import (
+    live_object_identity as _object_identity,
+    live_pointer_or_id,
+    same_live_object as _same_live_object,
+)
 from .safety import finite_float
 from .scale import normalize_live_scale_catalog
 
@@ -530,28 +535,6 @@ def recording_quantization_from_member(member, namespace=None):
     return None
 
 
-def _object_identity(obj):
-    if obj is None:
-        return None
-    ptr = getattr(obj, "_live_ptr", None)
-    if ptr is not None:
-        try:
-            return ("ptr", int(ptr))
-        except (TypeError, ValueError):
-            pass
-    return ("obj", id(obj))
-
-
-def _same_live_object(first, second) -> bool:
-    if first is None or second is None:
-        return False
-    if first is second:
-        return True
-    first_id = _object_identity(first)
-    second_id = _object_identity(second)
-    return first_id is not None and first_id == second_id
-
-
 def _safe_attribute(source, name, default=None):
     if source is None:
         return default
@@ -1026,7 +1009,6 @@ class LomLiveBackend:
             track = None
         if track is not None:
             return track
-        slot_ptr = getattr(slot, "_live_ptr", None)
         try:
             tracks = getattr(self._song, "tracks", None) or ()
         except Exception:
@@ -1037,14 +1019,8 @@ class LomLiveBackend:
             except Exception:
                 continue
             for candidate_slot in slots:
-                if candidate_slot is slot:
+                if _same_live_object(candidate_slot, slot):
                     return candidate
-                if slot_ptr is not None:
-                    try:
-                        if getattr(candidate_slot, "_live_ptr", None) == slot_ptr:
-                            return candidate
-                    except Exception:
-                        pass
         return None
 
     def _highlighted_clip_slot(self):
@@ -1626,9 +1602,7 @@ class LomLiveBackend:
         if clip is None:
             return SelectedClipState(ClipKind.NONE)
         length = _clip_length(clip)
-        identity = getattr(clip, "_live_ptr", None)
-        if identity is None:
-            identity = id(clip)
+        identity = live_pointer_or_id(clip)
         if getattr(clip, "is_audio_clip", False):
             return SelectedClipState(
                 ClipKind.AUDIO, length=length, identity=identity
@@ -1690,9 +1664,7 @@ class LomLiveBackend:
                 if name.casefold() == scale_name.strip().casefold():
                     intervals = tuple(entry_intervals)
                     break
-        identity = getattr(clip, "_live_ptr", None)
-        if identity is None:
-            identity = id(clip)
+        identity = live_pointer_or_id(clip)
         return ClipScaleState(
             root_note=root_note,
             scale_name=scale_name,

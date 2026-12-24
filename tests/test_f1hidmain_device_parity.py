@@ -32,7 +32,7 @@ from F1HidMain.events import (
     PadRelease,
     Refresh,
 )
-from tests.fakes.f1hid import FakeSurfaceOutput
+from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
 from tests.fakes.live import (
     FakeChain,
     FakeDevice,
@@ -41,17 +41,6 @@ from tests.fakes.live import (
     FakeSong,
     FakeTrack,
 )
-
-
-class FakeClock:
-    def __init__(self, now=0.0):
-        self.now = float(now)
-
-    def __call__(self):
-        return self.now
-
-    def advance(self, seconds):
-        self.now += seconds
 
 
 def send_control(controller, position, cc):

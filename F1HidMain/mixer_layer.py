@@ -2,7 +2,7 @@
 
 Pads form four lane columns over the Session window: physical rows
 bottom-to-top are Arm (pads 12-15, red), Solo (8-11, blue),
-Activator/Mute (4-7, amber) and Select Track (0-3, white), bright
+Track Activator (4-7, amber) and Select Track (0-3, white), bright
 engaged/selected and dim otherwise. F1-F4 control the lane track
 volumes with value-scaling takeover and the V2 108/127 ceiling; K1-K4
 control the lane track pans (uncapped, value scaling); S1-S4 stop the
@@ -21,6 +21,23 @@ feedback on Refresh/tick.
 """
 
 from .feedback import LedState, PadColour
+from .layer_helpers import (
+    MIDI_CC_MAX,
+    SESSION_WINDOW_EMPTY_MESSAGE,
+    TRACK_VOLUME_FADER_MAX_CC,
+    TRACK_VOLUME_FADER_MAX_NORM,
+    VALUE_SCALING_LATCH_TOLERANCE,
+    VALUE_SCALING_LATCH_TOLERANCE_CC,
+    WINDOW_HEIGHT,
+    WINDOW_WIDTH,
+    effective_held_modifier,
+    lane_track_identities,
+    read_session_window_state,
+    scaled_absolute_target as _scaled_absolute_target,
+    session_window_message,
+    track_volume_display_code,
+    value_scaling_norm as _value_scaling_norm,
+)
 from .layers import (
     ACTION_DETAIL_VIEW_TOGGLE,
     ACTION_LAYER_MENU,
@@ -42,27 +59,11 @@ from .palette import (
     dim_rgb,
 )
 
-# The Mixer/Track window is the same 4x4 Session Window viewport of
-# regular tracks and scenes (lane columns = window tracks).
-WINDOW_WIDTH = 4
-WINDOW_HEIGHT = 4
 LANE_COUNT = 4
 S_BUTTONS = ("S1", "S2", "S3", "S4")
 # Buttons that act as Mixer modifiers (encoder scene scroll, reserved
 # pad/S combos).
 MIXER_MODIFIER_BUTTONS = ("BROWSE",)
-
-MIDI_CC_MAX = 127
-VALUE_SCALING_LATCH_TOLERANCE_CC = 1.5
-VALUE_SCALING_LATCH_TOLERANCE = (
-    VALUE_SCALING_LATCH_TOLERANCE_CC / float(MIDI_CC_MAX)
-)
-# V2 parity: only track volumes are capped at 108/127; pans, sends and
-# device parameters stay uncapped.
-TRACK_VOLUME_FADER_MAX_CC = 108
-TRACK_VOLUME_FADER_MAX_NORM = (
-    TRACK_VOLUME_FADER_MAX_CC / float(MIDI_CC_MAX)
-)
 
 NO_LANE_TRACK_MESSAGE = "F1: no track in this lane"
 TRACK_CONTROL_FAILED_MESSAGE = "F1HidMain: failed to change track state"
@@ -70,62 +71,12 @@ SELECT_TRACK_FAILED_MESSAGE = "F1HidMain: failed to select track"
 STOP_TRACK_FAILED_MESSAGE = "F1HidMain: failed to stop track clip"
 PAN_WRITE_FAILED_MESSAGE = "F1HidMain: failed to set track pan"
 MIXER_WRITE_FAILED_MESSAGE = "F1HidMain: failed to set mixer control"
-SESSION_WINDOW_EMPTY_MESSAGE = (
-    "F1: Session window — no tracks or scenes"
-)
-
-
-def _value_scaling_norm(parameter_norm, previous_norm, delta):
-    """Scaled absolute target (V2 value-scaling takeover math)."""
-    if delta > 0:
-        remaining = max(1.0 - previous_norm, 1.0 / MIDI_CC_MAX)
-        target_norm = parameter_norm + (
-            delta * (1.0 - parameter_norm) / remaining
-        )
-    else:
-        remaining = max(previous_norm, 1.0 / MIDI_CC_MAX)
-        target_norm = parameter_norm + (
-            delta * parameter_norm / remaining
-        )
-    return max(0.0, min(1.0, target_norm))
-
-
-def _scaled_absolute_target(
-    parameter_norm, previous_cc, cc, engaged, max_norm=1.0
-):
-    """V2 takeover: seed, converge with scaling, then track 1:1."""
-    max_norm = max(0.0, min(1.0, float(max_norm)))
-    raw_control_norm = cc / float(MIDI_CC_MAX)
-    control_norm = min(raw_control_norm, max_norm)
-    if engaged:
-        return control_norm, True
-    if previous_cc is None:
-        if (
-            abs(control_norm - parameter_norm)
-            <= VALUE_SCALING_LATCH_TOLERANCE
-        ):
-            return None, True
-        return None, False
-    previous_norm = max(
-        0.0, min(1.0, previous_cc / float(MIDI_CC_MAX))
-    )
-    delta = raw_control_norm - previous_norm
-    if delta == 0:
-        return None, False
-    target_norm = min(
-        max_norm,
-        _value_scaling_norm(parameter_norm, previous_norm, delta),
-    )
-    engaged_now = (
-        abs(target_norm - control_norm) <= VALUE_SCALING_LATCH_TOLERANCE
-    )
-    return target_norm, engaged_now
 
 
 def _mixer_bindings():
     bindings = {}
     # Pads form four lane columns; physical rows bottom-to-top Arm,
-    # Solo, Activator/Mute, Select Track (each pad its own action).
+    # Solo, Track Activator, Select Track (each pad its own action).
     for index in range(WINDOW_WIDTH * WINDOW_HEIGHT):
         bindings[pad_control(index)] = "mixer.track.tap.%d" % index
     bindings["SYNC"] = ACTION_TRANSPORT_TOGGLE
@@ -172,6 +123,7 @@ class MixerLayerHandler(LayerHandler):
         self._track_offset = 0
         self._scene_offset = 0
         self._window_state = None
+        self._lane_identities = None
         self._fader_positions = [None] * LANE_COUNT
         self._fader_engaged = [False] * LANE_COUNT
         self._knob_positions = [None] * LANE_COUNT
@@ -272,7 +224,7 @@ class MixerLayerHandler(LayerHandler):
         if row == 0:
             self._select_track(track_state, track_name)
         elif row == 1:
-            self._toggle_activator(track_state, track_name)
+            self._toggle_track_activator(track_state, track_name)
         elif row == 2:
             self._toggle_solo(track_state, track_name)
         else:
@@ -296,7 +248,7 @@ class MixerLayerHandler(LayerHandler):
             "F1: Selected track — %s" % track_name
         )
 
-    def _toggle_activator(self, track_state, track_name):
+    def _toggle_track_activator(self, track_state, track_name):
         backend = self._context.backend
         target_active = bool(track_state.mute)
         changed = self._safe_bool(
@@ -349,6 +301,7 @@ class MixerLayerHandler(LayerHandler):
     # -- lane mixing ----------------------------------------------------------
 
     def _handle_volume_fader(self, index, cc):
+        self._refresh_window()
         track_state = self._lane_track_state(index)
         if track_state is None:
             return
@@ -380,16 +333,14 @@ class MixerLayerHandler(LayerHandler):
         if not written:
             self._context.report_error(MIXER_WRITE_FAILED_MESSAGE)
             return
-        code = min(
-            TRACK_VOLUME_FADER_MAX_CC,
-            int(round(target_norm * MIDI_CC_MAX)),
-        )
+        code = track_volume_display_code(target_norm)
         self._context.display.show(code)
         self._context.show_info(
             "F1: %s Volume — %d" % (self._track_label(track_state), code)
         )
 
     def _handle_pan_knob(self, index, cc):
+        self._refresh_window()
         track_state = self._lane_track_state(index)
         if track_state is None:
             return
@@ -469,7 +420,7 @@ class MixerLayerHandler(LayerHandler):
         self._context.refresh_feedback()
         if state.track_count > 0:
             self._context.display.show(self._track_offset + 1)
-        self._context.show_info(self._session_window_message())
+        self._context.show_info(session_window_message(self._window_state))
 
     def _move_scene(self, delta):
         self._refresh_window()
@@ -487,31 +438,7 @@ class MixerLayerHandler(LayerHandler):
             self._window_state.scene_count > 0
         ):
             self._context.display.show(self._scene_offset + 1)
-        self._context.show_info(self._session_window_message())
-
-    def _session_window_message(self):
-        state = self._window_state
-        if (
-            state is None
-            or state.track_count <= 0
-            or state.scene_count <= 0
-        ):
-            return SESSION_WINDOW_EMPTY_MESSAGE
-        track_end = min(state.track_count, self._track_offset + WINDOW_WIDTH)
-        scene_end = min(
-            state.scene_count, self._scene_offset + WINDOW_HEIGHT
-        )
-        return (
-            "F1: Session window — tracks %d-%d of %d, scenes %d-%d of %d"
-            % (
-                self._track_offset + 1,
-                track_end,
-                state.track_count,
-                self._scene_offset + 1,
-                scene_end,
-                state.scene_count,
-            )
-        )
+        self._context.show_info(session_window_message(self._window_state))
 
     # -- feedback ------------------------------------------------------------
 
@@ -563,47 +490,32 @@ class MixerLayerHandler(LayerHandler):
 
     # -- helpers ---------------------------------------------------------------
 
-    def _held_modifiers(self):
-        held = self._context.held_buttons()
-        if not held:
-            return []
-        return [
-            name for name in MIXER_MODIFIER_BUTTONS if name in held
-        ]
-
     def _effective_modifier(self, modifier):
-        """Active Mixer modifier across a physically held press.
-
-        A consumed modifier stays functional while physically held (V2
-        pressed-button semantics); consumption only suppresses its
-        release-time tap. Once released, only a still-held modifier
-        applies.
-        """
-        held = self._held_modifiers()
-        if modifier is not None and modifier not in held:
-            held = held + [modifier]
-        return modifier if modifier is not None else (
-            held[0] if held else None
+        """Active Mixer modifier across a physically held press."""
+        return effective_held_modifier(
+            self._context.held_buttons(),
+            modifier,
+            MIXER_MODIFIER_BUTTONS,
         )
 
     def _refresh_window(self):
-        backend = self._context.backend
-        state = None
-        if callable(getattr(backend, "session_window_state", None)):
-            try:
-                state = backend.session_window_state(
-                    self._track_offset,
-                    self._scene_offset,
-                    WINDOW_WIDTH,
-                    WINDOW_HEIGHT,
-                )
-            except Exception:
-                state = None
+        state = read_session_window_state(
+            self._context.backend,
+            self._track_offset,
+            self._scene_offset,
+        )
         self._window_state = state
         if state is not None:
-            # Offsets clamp when tracks/scenes shrink.
+            # Offsets clamp when tracks/scenes shrink. A lane change
+            # (window moved or the lane tracks changed) re-engages value
+            # scaling on the next fader/knob movement.
+            track_offset_changed = state.track_offset != self._track_offset
             self._track_offset = state.track_offset
             self._scene_offset = state.scene_offset
+            identities = lane_track_identities(state)
+            if track_offset_changed or identities != self._lane_identities:
+                self._lane_identities = identities
+                self._reset_mixer_scaling(faders=True, knobs=True)
 
     def _lane_track_state(self, lane):
         return self._track_at(self._window_state, lane)

@@ -15,6 +15,22 @@ consumed-modifier suppression.
 """
 
 from .feedback import LedState, PadColour
+from .layer_helpers import (
+    MIDI_CC_MAX,
+    SESSION_WINDOW_EMPTY_MESSAGE,
+    TRACK_VOLUME_FADER_MAX_CC,
+    TRACK_VOLUME_FADER_MAX_NORM,
+    VALUE_SCALING_LATCH_TOLERANCE,
+    VALUE_SCALING_LATCH_TOLERANCE_CC,
+    WINDOW_HEIGHT,
+    WINDOW_WIDTH,
+    lane_track_identities,
+    read_session_window_state,
+    scaled_absolute_target as _scaled_absolute_target,
+    session_window_message,
+    track_volume_display_code,
+    value_scaling_norm as _value_scaling_norm,
+)
 from .layers import (
     ACTION_DETAIL_VIEW_TOGGLE,
     ACTION_LAYER_MENU,
@@ -32,24 +48,6 @@ from .layers import (
 )
 from .palette import CLIP_STOPPED_BRIGHTNESS, clip_pad_rgb, dim_rgb
 from .safety import safe_bool, safe_call
-
-# The Session window is a 4x4 viewport of regular tracks and scenes.
-WINDOW_WIDTH = 4
-WINDOW_HEIGHT = 4
-
-MIDI_CC_MAX = 127
-
-# V2 track-volume fader ceiling: physical CC values above 108 clamp the
-# written normalized volume (and the displayed code) to 108/127. Only
-# track volumes are capped; sends, pans and device parameters are not.
-TRACK_VOLUME_FADER_MAX_CC = 108
-TRACK_VOLUME_FADER_MAX_NORM = TRACK_VOLUME_FADER_MAX_CC / float(MIDI_CC_MAX)
-
-# Value-scaling takeover latch tolerance (V2 device-controls value).
-VALUE_SCALING_LATCH_TOLERANCE_CC = 1.5
-VALUE_SCALING_LATCH_TOLERANCE = (
-    VALUE_SCALING_LATCH_TOLERANCE_CC / float(MIDI_CC_MAX)
-)
 
 # Buttons that act as Clip Grid modifiers (pad and encoder combos).
 CLIP_MODIFIER_BUTTONS = ("BROWSE", "CAPTURE", "REVERSE")
@@ -86,55 +84,6 @@ NO_LANE_TRACK_MESSAGE = "F1: no track in this lane"
 NO_SENDS_MESSAGE = "F1: no sends available"
 MIXER_WRITE_FAILED_MESSAGE = "F1HidMain: failed to set mixer control"
 STOP_TRACK_FAILED_MESSAGE = "F1HidMain: failed to stop track clip"
-SESSION_WINDOW_EMPTY_MESSAGE = "F1: Session window — no tracks or scenes"
-
-
-def _value_scaling_norm(parameter_norm, previous_norm, delta):
-    """Scale a parameter value by a control delta (V2 takeover math)."""
-    if delta > 0:
-        remaining = max(1.0 - previous_norm, 1.0 / MIDI_CC_MAX)
-        target_norm = parameter_norm + (
-            delta * (1.0 - parameter_norm) / remaining
-        )
-    else:
-        remaining = max(previous_norm, 1.0 / MIDI_CC_MAX)
-        target_norm = parameter_norm + (
-            delta * parameter_norm / remaining
-        )
-    return max(0.0, min(1.0, target_norm))
-
-
-def _scaled_absolute_target(
-    parameter_norm, previous_cc, cc, engaged, max_norm=1.0
-):
-    """Absolute-CC takeover target (V2 ShiftPage mixer math).
-
-    Returns ``(target_norm, engaged_now)``; ``target_norm`` is ``None``
-    when the movement must not write (seeding or scaling toward the
-    parameter). ``max_norm`` caps the reachable range (track volumes use
-    the 108/127 ceiling; sends are uncapped).
-    """
-    max_norm = max(0.0, min(1.0, float(max_norm)))
-    raw_control_norm = cc / float(MIDI_CC_MAX)
-    control_norm = min(raw_control_norm, max_norm)
-    if engaged:
-        return control_norm, True
-    if previous_cc is None:
-        if abs(control_norm - parameter_norm) <= VALUE_SCALING_LATCH_TOLERANCE:
-            return None, True
-        return None, False
-    previous_norm = max(0.0, min(1.0, previous_cc / float(MIDI_CC_MAX)))
-    delta = raw_control_norm - previous_norm
-    if delta == 0:
-        return None, False
-    target_norm = min(
-        max_norm,
-        _value_scaling_norm(parameter_norm, previous_norm, delta),
-    )
-    engaged_now = (
-        abs(target_norm - control_norm) <= VALUE_SCALING_LATCH_TOLERANCE
-    )
-    return target_norm, engaged_now
 
 
 def _slot_recording_blocked(slot):
@@ -563,7 +512,7 @@ class SessionLayerHandler(LayerHandler):
         self._context.refresh_feedback()
         if state.track_count > 0:
             self._context.display.show(self._track_offset + 1)
-        self._context.show_info(self._session_window_message())
+        self._context.show_info(session_window_message(self._window_state))
 
     def _move_scene(self, delta):
         self._refresh_window()
@@ -584,33 +533,7 @@ class SessionLayerHandler(LayerHandler):
             and self._window_state.scene_count > 0
         ):
             self._context.display.show(self._scene_offset + 1)
-        self._context.show_info(self._session_window_message())
-
-    def _session_window_message(self):
-        state = self._window_state
-        if (
-            state is None
-            or state.track_count <= 0
-            or state.scene_count <= 0
-        ):
-            return SESSION_WINDOW_EMPTY_MESSAGE
-        track_end = min(
-            state.track_count, state.track_offset + WINDOW_WIDTH
-        )
-        scene_end = min(
-            state.scene_count, state.scene_offset + WINDOW_HEIGHT
-        )
-        return (
-            "F1: Session window — tracks %d-%d of %d, scenes %d-%d of %d"
-            % (
-                state.track_offset + 1,
-                track_end,
-                state.track_count,
-                state.scene_offset + 1,
-                scene_end,
-                state.scene_count,
-            )
-        )
+        self._context.show_info(session_window_message(self._window_state))
 
     # -- mixer: volumes and sends --------------------------------------------
 
@@ -648,10 +571,7 @@ class SessionLayerHandler(LayerHandler):
         ):
             self._context.report_error(MIXER_WRITE_FAILED_MESSAGE)
             return
-        code = min(
-            TRACK_VOLUME_FADER_MAX_CC,
-            int(round(target_norm * MIDI_CC_MAX)),
-        )
+        code = track_volume_display_code(target_norm)
         self._context.display.show(code)
         self._context.show_info(
             "F1: %s Volume — %d"
@@ -945,18 +865,11 @@ class SessionLayerHandler(LayerHandler):
     # -- helpers -------------------------------------------------------------
 
     def _refresh_window(self):
-        backend = self._context.backend
-        state = None
-        if callable(getattr(backend, "session_window_state", None)):
-            try:
-                state = backend.session_window_state(
-                    self._track_offset,
-                    self._scene_offset,
-                    WINDOW_WIDTH,
-                    WINDOW_HEIGHT,
-                )
-            except Exception:
-                state = None
+        state = read_session_window_state(
+            self._context.backend,
+            self._track_offset,
+            self._scene_offset,
+        )
         self._window_state = state
         if state is not None:
             track_offset_changed = state.track_offset != self._track_offset
@@ -964,12 +877,7 @@ class SessionLayerHandler(LayerHandler):
             self._scene_offset = state.scene_offset
             # A lane change (window moved or the lane tracks changed)
             # re-engages value scaling on the next fader/knob movement.
-            identities = tuple(
-                getattr(track, "identity", None)
-                if track is not None
-                else None
-                for track in state.tracks
-            )
+            identities = lane_track_identities(state)
             if track_offset_changed or identities != self._lane_identities:
                 self._lane_identities = identities
                 self._reset_mixer_scaling(faders=True, knobs=True)

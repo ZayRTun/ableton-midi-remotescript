@@ -56,7 +56,12 @@ from F1HidMain.sequencer_steps import (
     LOOP_RECORDING_MESSAGE,
 )
 from F1HidMain.session_layer import CLIP_RECORDING_MESSAGE
-from tests.fakes.f1hid import FakeHidHelper, FakeSurfaceOutput
+from tests.fakes.f1hid import (
+    FakeClock,
+    FakeSurfaceOutput,
+    SpawnedFakeHidHelper as FakeSpawnedHelper,
+    find_control,
+)
 from tests.fakes.framework import (
     FakeCInstance,
     install_fake_framework,
@@ -75,17 +80,6 @@ from tests.fakes.live import (
 from tests.fakes.surface import FakeNoteBridge
 
 install_fake_framework()
-
-
-class FakeClock:
-    def __init__(self, now=0.0):
-        self.now = float(now)
-
-    def __call__(self):
-        return self.now
-
-    def advance(self, seconds):
-        self.now += seconds
 
 
 def make_melodic_song(
@@ -1653,21 +1647,6 @@ class F1BridgeParityTests(RecordingPlaybackTestCase):
                 RecordQuantization.SIXTEENTH_TRIPLET
             ],
         )
-
-
-class FakeSpawnedHelper(FakeHidHelper):
-    instances = []
-
-    def __init__(self, *args, **kwargs):
-        super(FakeSpawnedHelper, self).__init__(*args, **kwargs)
-        FakeSpawnedHelper.instances.append(self)
-
-
-def find_control(surface, cc):
-    for control in surface.controls:
-        if control.message_identifier() == cc:
-            return control
-    raise AssertionError("No registered control for CC %d" % cc)
 
 
 class F1BridgeShellParityTests(unittest.TestCase):

@@ -248,6 +248,102 @@ class HelperProcessTests(unittest.TestCase):
                 any("startup failed" in line for line in logs)
             )
 
+    def test_immediate_exit_reports_stderr_promptly_without_timeout(self):
+        script = (
+            "#!/bin/sh\n"
+            "printf 'error: no MIDI destination matches IAC Driver Bus 1\\n' >&2\n"
+            "exit 1\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path, _ = write_fake_helper(directory, script=script)
+            logs = []
+            helper = F1HidHelper(
+                path, log_message=logs.append, startup_timeout=5.0
+            )
+            started = time.monotonic()
+            self.assertFalse(helper.start())
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 1.0)
+            self.assertFalse(helper.is_running())
+            self.assertTrue(
+                any(
+                    "helper startup failed" in line
+                    and "no MIDI destination matches IAC Driver Bus 1"
+                    in line
+                    for line in logs
+                ),
+                logs,
+            )
+            self.assertFalse(
+                any("timed out" in line for line in logs), logs
+            )
+
+    def test_empty_stdout_exit_is_reported_as_startup_failure(self):
+        script = "#!/bin/sh\nexit 0\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path, _ = write_fake_helper(directory, script=script)
+            logs = []
+            helper = F1HidHelper(
+                path, log_message=logs.append, startup_timeout=5.0
+            )
+            started = time.monotonic()
+            self.assertFalse(helper.start())
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 1.0)
+            self.assertFalse(helper.is_running())
+            self.assertTrue(
+                any(
+                    "helper startup failed" in line
+                    and "exited before READY" in line
+                    for line in logs
+                ),
+                logs,
+            )
+            self.assertFalse(
+                any("timed out" in line for line in logs), logs
+            )
+
+    def test_non_ready_line_failure_log_includes_stderr(self):
+        script = (
+            "#!/bin/sh\n"
+            "printf 'BOOM something failed\\n'\n"
+            "printf 'error: MIDI destination unavailable\\n' >&2\n"
+            "exit 1\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path, _ = write_fake_helper(directory, script=script)
+            logs = []
+            helper = F1HidHelper(
+                path, log_message=logs.append, startup_timeout=5.0
+            )
+            started = time.monotonic()
+            self.assertFalse(helper.start())
+            self.assertLess(time.monotonic() - started, 1.0)
+            self.assertFalse(helper.is_running())
+            failure = [line for line in logs if "startup failed" in line]
+            self.assertEqual(len(failure), 1, logs)
+            self.assertIn("BOOM something failed", failure[0])
+            self.assertIn(
+                "error: MIDI destination unavailable", failure[0]
+            )
+
+    def test_valid_ready_handshake_is_not_blocked_by_exit_detection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, _ = write_fake_helper(
+                directory, ready="READY midi=IAC Driver Bus 1"
+            )
+            logs = []
+            helper = F1HidHelper(
+                path, log_message=logs.append, startup_timeout=5.0
+            )
+            self.assertTrue(helper.start())
+            self.assertTrue(helper.is_running())
+            self.assertEqual(helper.destination_name, "IAC Driver Bus 1")
+            self.assertFalse(
+                any("startup failed" in line for line in logs), logs
+            )
+            helper.close()
+
     def test_extra_args_are_passed_to_the_process(self):
         with tempfile.TemporaryDirectory() as directory:
             argv_log = os.path.join(directory, "argv.log")

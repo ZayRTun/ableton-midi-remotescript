@@ -10,28 +10,8 @@ while recording. Status messages use the ``F1HidMain:`` error prefix.
 """
 
 from .backend import ClipKind, RecordQuantization, TrackMode
+from .layer_helpers import same_live_object
 from .safety import safe_bool, safe_call
-
-
-def _same_live_object(first, second) -> bool:
-    if first is None or second is None:
-        return False
-    if first is second:
-        return True
-    for obj in (first, second):
-        ptr = getattr(obj, "_live_ptr", None)
-        if ptr is not None:
-            try:
-                first_ptr = getattr(first, "_live_ptr", None)
-                second_ptr = getattr(second, "_live_ptr", None)
-                return (
-                    first_ptr is not None
-                    and second_ptr is not None
-                    and int(first_ptr) == int(second_ptr)
-                )
-            except (TypeError, ValueError):
-                return False
-    return False
 
 DEFAULT_RECORD_QUANTIZATION = RecordQuantization.SIXTEENTH
 RECORD_QUANTIZATION_CYCLE = (
@@ -196,8 +176,8 @@ class RecordingSession:
         track = safe_call(self._backend.selected_track)
         slot = safe_call(self._backend.selected_clip_slot)
         if not (
-            _same_live_object(track, self._context_track)
-            and _same_live_object(slot, self._context_slot)
+            same_live_object(track, self._context_track)
+            and same_live_object(slot, self._context_slot)
         ):
             return self.stop(report_status)
         return False

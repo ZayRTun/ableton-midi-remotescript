@@ -31,6 +31,7 @@ from .backend import (
 )
 from .device_controls import DeviceControls
 from .feedback import PadColour
+from .layer_helpers import live_object_identity
 from .long_notes import find_chord_event_match
 from .safety import finite_float, safe_bool, safe_call
 from .scale import (
@@ -96,18 +97,6 @@ class ActiveSelection:
     pad_index: int
     display_code: object = None
     drum_note: object = None
-
-
-def live_object_identity(obj):
-    if obj is None:
-        return None
-    ptr = getattr(obj, "_live_ptr", None)
-    if ptr is not None:
-        try:
-            return ("ptr", int(ptr))
-        except (TypeError, ValueError):
-            pass
-    return ("obj", id(obj))
 
 
 def _scale_role_colour(role, present):

@@ -10,7 +10,10 @@ from tests.fakes.framework import (
     install_fake_framework,
     reset_fake_framework,
 )
-from tests.fakes.f1hid import FakeHidHelper
+from tests.fakes.f1hid import (
+    SpawnedFakeHidHelper as FakeSpawnedHelper,
+    find_control,
+)
 from tests.fakes.live import (
     FakeClip,
     FakeScene,
@@ -19,19 +22,6 @@ from tests.fakes.live import (
 )
 
 install_fake_framework()
-
-
-class FakeSpawnedHelper(FakeHidHelper):
-    def __init__(self, helper_path, *args, **kwargs):
-        super().__init__(helper_path, *args, **kwargs)
-        FakeSpawnedHelper.instances.append(self)
-
-
-def find_control(surface, cc):
-    for control in surface.controls:
-        if control.message_identifier() == cc:
-            return control
-    raise AssertionError("No registered control for CC %d" % cc)
 
 
 class F1HidMainShellTests(unittest.TestCase):

@@ -24,7 +24,7 @@ from F1HidMain.events import (
     Refresh,
 )
 from F1HidMain.feedback import LedState
-from tests.fakes.f1hid import FakeSurfaceOutput
+from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
 from tests.fakes.live import FakeDevice, FakeDeviceParameter, FakeSong, FakeTrack
 
 # Spec colours: populated device slots dim blue, populated bank slots dim
@@ -33,17 +33,6 @@ DEVICE_SLOT_DIM_RGB = (0, 0, 32)
 DEVICE_BANK_DIM_RGB = (32, 21, 0)
 SELECTED_RGB = (127, 127, 127)
 OFF_RGB = (0, 0, 0)
-
-
-class FakeClock:
-    def __init__(self, now=0.0):
-        self.now = float(now)
-
-    def __call__(self):
-        return self.now
-
-    def advance(self, seconds):
-        self.now += seconds
 
 
 def make_device(name="Device", parameter_count=8, value=0.5, parameters=None):
@@ -472,6 +461,47 @@ class BankWindowScrollTests(DeviceLayerTestCase):
             "F1HidMain: no context device parameter available",
         )
 
+    def test_browse_encoder_scrolls_repeated_steps_while_held(self):
+        device = make_device("Drift", parameter_count=96)
+        controller = self.make_device_controller([device])
+        controller.handle(ButtonPress(name="BROWSE"))
+        for expected_offset, expected_last_bank in ((1, 9), (2, 10), (3, 11)):
+            controller.handle(EncoderDelta(delta=1))
+            handler = controller._handlers["DEVICE"]
+            self.assertEqual(handler.bank_offset, expected_offset)
+            self.assertEqual(
+                self.last_status(),
+                "F1: Parameter bank window — banks %d-%d of 12"
+                % (expected_offset + 1, expected_last_bank),
+            )
+        statuses_before_release = list(self.surface.statuses)
+        displays_before_release = list(self.surface.displays)
+        controller.handle(ButtonRelease(name="BROWSE"))
+        # Releasing the consumed modifier never fires a stray tap or
+        # changes feedback.
+        self.assertEqual(self.surface.statuses, statuses_before_release)
+        self.assertEqual(self.surface.displays, displays_before_release)
+        self.assertEqual(controller.active_layer, "DEVICE")
+        self.assertIsNone(controller.active_modifier)
+        self.assertTrue(self.surface.is_off("BROWSE"))
+        self.assertEqual(controller.held_buttons, frozenset())
+
+    def test_plain_encoder_scrolls_devices_again_after_browse_release(self):
+        devices = [make_device("Dev %d" % index) for index in range(10)]
+        device = devices[0]
+        device.parameters.extend(
+            FakeDeviceParameter(name="Extra %d" % index, value=0.5)
+            for index in range(88)
+        )
+        controller = self.make_device_controller(devices)
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(EncoderDelta(delta=1))
+        controller.handle(ButtonRelease(name="BROWSE"))
+        self.assertEqual(controller._handlers["DEVICE"].bank_offset, 1)
+        controller.handle(EncoderDelta(delta=1))
+        self.assertEqual(controller._handlers["DEVICE"].device_offset, 1)
+        self.assertEqual(controller._handlers["DEVICE"].bank_offset, 1)
+
 
 class DeviceToggleTests(DeviceLayerTestCase):
     def test_encoder_push_toggles_settable_is_active(self):
@@ -607,6 +637,51 @@ class ReservedControlsTests(DeviceLayerTestCase):
         # Bank 1 stays selected (pad 8 white, no bank status shown).
         self.assertEqual(self.surface.pad_rgb(8), SELECTED_RGB)
         self.assertEqual(self.surface.statuses, [])
+
+    def test_browse_held_blocks_device_pad_after_encoder_consumes_it(self):
+        devices = [
+            make_device("Device A", parameter_count=72),
+            make_device("Device B"),
+        ]
+        controller = self.make_device_controller(devices)
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(EncoderDelta(delta=1))
+        self.pad_press(controller, 1)
+        controller.handle(ButtonRelease(name="BROWSE"))
+        self.assertIs(self.backend.selected_device(), devices[0])
+        self.assertEqual(
+            self.surface.statuses,
+            ["F1: Parameter bank window — banks 2-9 of 9"],
+        )
+
+    def test_browse_held_blocks_knob_and_fader_after_encoder_consumes_it(self):
+        device = make_device("Drift", parameter_count=72)
+        controller = self.make_device_controller([device])
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(EncoderDelta(delta=1))
+        controller.handle(KnobValue(index=0, value=16383))
+        controller.handle(FaderValue(index=0, value=16383))
+        controller.handle(ButtonRelease(name="BROWSE"))
+        self.assertAlmostEqual(device.parameters[0].value, 0.5)
+        self.assertAlmostEqual(device.parameters[4].value, 0.5)
+
+    def test_browse_held_blocks_size_and_toggle_after_encoder_consumes_it(self):
+        device = make_device("Drift", parameter_count=72)
+        device.is_active = True
+        controller = self.make_device_controller([device])
+        controller.handle(ButtonPress(name="BROWSE"))
+        controller.handle(EncoderDelta(delta=1))
+        self.press(controller, "SIZE")
+        self.press(controller, "ENCODER_PUSH")
+        controller.handle(ButtonRelease(name="BROWSE"))
+        self.assertIs(device.is_active, True)
+        self.assertEqual(
+            controller._handlers["DEVICE"].display_idle_value(), 1
+        )
+        self.assertEqual(
+            self.surface.statuses,
+            ["F1: Parameter bank window — banks 2-9 of 9"],
+        )
 
     def test_shared_buttons_keep_their_jobs(self):
         device = make_device("Drift", parameter_count=8)
