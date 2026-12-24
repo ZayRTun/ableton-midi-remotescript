@@ -291,18 +291,51 @@ class F1HidSurface:
         self._restart_interval = restart_interval
         self._ping_timeout = ping_timeout
         self._last_restart_attempt = -restart_interval
+        self._last_failure_log_at = -restart_interval
         self._down = False
+
+    def note_initial_start_failure(self):
+        """Record a failed startup attempt so the first restart is rate-limited."""
+        self._down = True
+        self._last_restart_attempt = time.monotonic()
+        self._last_failure_log_at = self._last_restart_attempt
+
+    def _log_failure(self, message):
+        now = time.monotonic()
+        if now - self._last_failure_log_at < self._restart_interval:
+            return
+        self._last_failure_log_at = now
+        self._log_message(message)
+        self._show_status(message)
+
+    def _mark_down(self):
+        self._down = True
+        try:
+            self._helper.close()
+        except Exception:
+            pass
 
     def _send(self, line):
         if self._helper is None or self._down:
             return False
-        if not self._helper.send_line(line):
-            self._down = True
-            try:
-                self._helper.close()
-            except Exception:
-                pass
+        try:
+            sent = self._helper.send_line(line)
+        except Exception as error:
+            self._mark_down()
             self._log_message(
+                "F1HidMain: HID helper send failed; restart pending: %r"
+                % (error,)
+            )
+            self._show_status(
+                "F1HidMain: HID helper send failed; restart pending"
+            )
+            return False
+        if not sent:
+            self._mark_down()
+            self._log_message(
+                "F1HidMain: HID helper send failed; restart pending"
+            )
+            self._show_status(
                 "F1HidMain: HID helper send failed; restart pending"
             )
             return False
@@ -376,7 +409,11 @@ class F1HidSurface:
         """Send ``ping`` and wait for the helper's ``PONG`` reply."""
         if self._helper is None:
             return False
-        if not self._helper.send_line("ping"):
+        try:
+            sent = self._helper.send_line("ping")
+        except Exception:
+            sent = False
+        if not sent:
             return False
         deadline = time.monotonic() + self._ping_timeout
         while True:
@@ -407,16 +444,31 @@ class F1HidSurface:
         """
         if self._helper is None:
             return False
-        if self._helper.is_running():
+        try:
+            running = self._helper.is_running()
+        except Exception as error:
+            self._log_failure(
+                "F1HidMain: HID helper status check failed: %r" % (error,)
+            )
+            running = False
+        if running:
             return False
         now = time.monotonic()
         if now - self._last_restart_attempt < self._restart_interval:
             return False
         self._last_restart_attempt = now
-        if self._helper.start():
+        try:
+            restarted = self._helper.start()
+        except Exception as error:
+            self._log_failure(
+                "F1HidMain: HID helper restart failed: %r" % (error,)
+            )
+            return False
+        if restarted:
             self._down = False
             self._log_message("F1HidMain: HID helper restarted")
             return True
+        self._log_failure("F1HidMain: HID helper restart failed")
         return False
 
     def close(self):

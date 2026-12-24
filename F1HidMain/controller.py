@@ -40,6 +40,7 @@ from .recording import (
 )
 from .sequencer_state import (
     MISSING_BRIDGE_MESSAGE,
+    PANIC_MESSAGE,
     ROOT_WRITE_FAILED_MESSAGE,
     SCALE_WRITE_FAILED_MESSAGE,
 )
@@ -106,6 +107,8 @@ UNDO_FAILED_MESSAGE = "F1HidMain: failed to undo the last action"
 QUANTIZATION_FAILED_MESSAGE = RECORD_FAILED_MESSAGE
 VIEW_FAILED_MESSAGE = "F1HidMain: failed to toggle Clip/Device detail view"
 STOP_ALL_CLIPS_FAILED_MESSAGE = "F1HidMain: failed to stop all clips"
+STALE_INPUT_MESSAGE = "F1HidMain: released stale input state"
+INPUT_STALE_TIMEOUT_SECONDS = 8.0
 
 # Display error codes (latched until the next display action).
 ERROR_CODE_BRIDGE = 90
@@ -113,6 +116,7 @@ ERROR_CODE_PARAMETER = 91
 ERROR_CODE_CLIP = 93
 ERROR_CODE_RECORD = 94
 ERROR_CODE_ACTION = 95
+ERROR_CODE_STALE_INPUT = 96
 ERROR_CODE_OTHER = 99
 
 
@@ -140,8 +144,10 @@ class HidController:
         # Input tracking (ticket 33 adds the watchdog on top of these).
         self._input_started = False
         self._handling_event = False
+        self._in_refresh_state = False
         self._refresh_pending = False
-        self._last_input_at = None
+        self._callback_error_times = {}
+        self._last_input_at = self._now()
         self._held_buttons = set()
         self._held_pads = set()
         # Single active modifier with bright LED; consumed modifiers had
@@ -243,9 +249,27 @@ class HidController:
 
     # -- event entry point --------------------------------------------------
 
+    def _log_event_error(self, source, error):
+        now = time.monotonic()
+        last = self._callback_error_times.get(source)
+        if last is not None and now - last < 2.0:
+            return
+        self._callback_error_times[source] = now
+        self._log_message(
+            "F1HidMain: %s callback failed: %r" % (source, error)
+        )
+
     def handle(self, event):
+        try:
+            self._handle_event(event)
+        except Exception as error:
+            self._log_event_error(
+                "refresh" if isinstance(event, Refresh) else "event", error
+            )
+
+    def _handle_event(self, event):
         if isinstance(event, Refresh):
-            if self._handling_event:
+            if self._handling_event or self._in_refresh_state:
                 self._refresh_pending = True
                 return
             self._refresh_state()
@@ -255,13 +279,18 @@ class HidController:
         self._handling_event = True
         try:
             self._handle_input_event(event)
-        finally:
-            self._handling_event = False
             if self._settle_recording_context():
                 self._refresh_after_record_change()
-            if self._refresh_pending:
-                self._refresh_pending = False
-                self._refresh_state()
+        finally:
+            self._handling_event = False
+            self._process_pending_refresh()
+
+    def _process_pending_refresh(self):
+        if self._handling_event or self._in_refresh_state:
+            return
+        while self._refresh_pending:
+            self._refresh_pending = False
+            self._refresh_state()
 
     def _handle_input_event(self, event):
         if isinstance(event, PadPress):
@@ -310,6 +339,12 @@ class HidController:
         if name not in BUTTON_CONTROLS:
             return
         self._held_buttons.add(name)
+        if name == "ENCODER_PUSH" and "TYPE" in self._held_buttons:
+            # TYPE + ENCODER_PUSH is the live-show panic gesture: it takes
+            # precedence over every layer/mode action and releases all
+            # held inputs/notes.
+            self.panic_release_inputs()
+            return
         if name == "SHIFT":
             self._open_layer_menu()
             return
@@ -457,12 +492,65 @@ class HidController:
             self._active_modifier = None
             self._render_button_leds()
 
-    def _release_held_inputs(self):
-        """Drop all held state without writing partial data."""
+    def _has_pressed_input_state(self):
+        if (
+            self._held_pads
+            or self._held_buttons
+            or self._active_modifier is not None
+            or self._shift_held
+            or self._consumed_modifiers
+        ):
+            return True
+        for handler in self._handlers.values():
+            getter = getattr(handler, "has_held_state", None)
+            if not callable(getter):
+                continue
+            if safe_bool(getter):
+                return True
+        return False
+
+    def _release_bridge_notes(self):
+        bridge = self._available_bridge()
+        if bridge is None:
+            return
+        release_all = getattr(bridge, "release_all_notes", None)
+        if callable(release_all):
+            safe_call(release_all)
+
+    def _clear_held_input_state(self):
         self._held_buttons.clear()
         self._held_pads.clear()
         self._active_modifier = None
         self._consumed_modifiers.clear()
+
+    def _release_held_inputs(self, message=None, render=True):
+        """Drop all held state without writing partial data."""
+        self._active_handler().release_holds()
+        self._release_bridge_notes()
+        self._clear_held_input_state()
+        self._last_input_at = self._now()
+        if render:
+            self._render_feedback()
+            self._refresh_display()
+        if message is not None:
+            self._report_status(message)
+
+    def panic_release_inputs(self):
+        """Release all held inputs/notes immediately (live-show panic)."""
+        self._shift_held = False
+        self._display.set_hold(False)
+        self._release_held_inputs(PANIC_MESSAGE)
+
+    def _check_input_watchdog(self):
+        if not self._has_pressed_input_state():
+            return
+        if self._last_input_at is None:
+            return
+        if self._now() - self._last_input_at < INPUT_STALE_TIMEOUT_SECONDS:
+            return
+        self._shift_held = False
+        self._display.set_hold(False)
+        self._release_held_inputs(STALE_INPUT_MESSAGE)
 
     # -- SHIFT layer menu ----------------------------------------------------
 
@@ -496,7 +584,8 @@ class HidController:
         # as the native session highlight.
         previous.release_holds()
         previous.on_layer_deactivated()
-        self._release_held_inputs()
+        self._release_bridge_notes()
+        self._clear_held_input_state()
         self._layer = layer
         handler = self._handlers[layer]
         handler.on_layer_activated()
@@ -748,10 +837,19 @@ class HidController:
         self._active_handler().render_bottom_leds(self._surface)
 
     def _refresh_state(self):
-        self._settle_recording_context()
-        self._active_handler().refresh()
-        self._render_feedback()
-        self._refresh_display()
+        if self._in_refresh_state:
+            self._refresh_pending = True
+            return
+        self._in_refresh_state = True
+        try:
+            self._settle_recording_context()
+            self._active_handler().refresh()
+            self._render_feedback()
+            self._refresh_display()
+        finally:
+            self._in_refresh_state = False
+            if not self._handling_event:
+                self._process_pending_refresh()
 
     def _refresh_display(self):
         handler = self._active_handler()
@@ -767,23 +865,31 @@ class HidController:
         """Repaint pads, LEDs and the display (after a helper restart)."""
         self._active_handler().refresh()
         self._render_feedback()
+        self._refresh_display()
         self._display.force_refresh()
         self._surface.resend()
 
     def release_all(self):
-        """Drop held state (disconnect cleanup)."""
-        handler = self._active_handler()
-        handler.release_holds()
-        handler.on_layer_deactivated()
-        self._release_held_inputs()
+        """Drop held state and clear output (disconnect cleanup)."""
+        self._active_handler().on_layer_deactivated()
         self._shift_held = False
         self._display.set_hold(False)
-        self._render_feedback()
+        self._release_held_inputs()
+        clear = getattr(self._surface, "clear", None)
+        if callable(clear):
+            safe_call(clear)
 
     # -- periodic tick ---------------------------------------------------------
 
     def tick(self):
         """Refresh LEDs from the backend and expire display transients."""
+        try:
+            self._tick_state()
+        except Exception as error:
+            self._log_event_error("tick", error)
+
+    def _tick_state(self):
+        self._check_input_watchdog()
         if self._settle_recording_context():
             self._active_handler().refresh()
             self._render_feedback()
@@ -797,12 +903,16 @@ class HidController:
         self._surface.show_status(message)
 
     def _error_display_code_for(self, message):
+        if isinstance(message, str) and message == PANIC_MESSAGE:
+            return ERROR_CODE_STALE_INPUT
         if not isinstance(message, str) or not message.startswith(
             "F1HidMain:"
         ):
             return None
         if message == MISSING_BRIDGE_MESSAGE:
             return ERROR_CODE_BRIDGE
+        if message == STALE_INPUT_MESSAGE:
+            return ERROR_CODE_STALE_INPUT
         if message in (COPY_RECORDING_MESSAGE, LOOP_RECORDING_MESSAGE):
             return ERROR_CODE_CLIP
         if message in (

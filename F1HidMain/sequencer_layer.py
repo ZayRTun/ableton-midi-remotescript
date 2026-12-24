@@ -113,6 +113,11 @@ class SequencerLayerHandler(LayerHandler):
         self._keys.release_holds()
         self._steps.release_holds()
 
+    def has_held_state(self):
+        return bool(
+            self._keys.has_held_state() or self._steps.has_held_state()
+        )
+
     def refresh(self):
         if self._mode == KEYS_MODE:
             self._keys.refresh()

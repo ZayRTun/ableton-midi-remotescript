@@ -413,6 +413,16 @@ class StepsSubMode(LayerHandler):
         self._step_knob_cc = [None] * 4
         self._model.clear_drum_page_display_override()
 
+    def has_held_state(self):
+        return bool(
+            self._held_step_index is not None
+            or self._held_step_indices
+            or self._held_step_batch_mode
+            or self._long_note_gesture is not None
+            or self._dim_pick_voices
+            or self._dim_pick_pad_index is not None
+        )
+
     def on_layer_deactivated(self):
         self.release_holds()
 

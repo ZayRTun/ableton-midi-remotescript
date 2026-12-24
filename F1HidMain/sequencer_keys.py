@@ -25,7 +25,6 @@ from .sequencer_state import (
     OVERLAY_ACTIVE_MESSAGE,
     OVERLAY_BLOCKED_BUTTONS,
     OVERLAY_ROOT_PAD_COUNT,
-    PANIC_MESSAGE,
     ROOT_NAMES,
     ROOT_WRITE_FAILED_MESSAGE,
     TYPE_HOLD_SECONDS,
@@ -100,12 +99,19 @@ class KeysSubMode:
     def release_holds(self):
         self._release_held_pads()
         self.cancel_type_gesture()
+        self._overlay_active = False
+        self._overlay_bank_index = None
         self._model.clear_drum_page_display_override()
+
+    def has_held_state(self):
+        return bool(
+            self._held_pads
+            or self._type_pressed_at is not None
+            or self._overlay_active
+        )
 
     def on_deactivated(self):
         self.release_holds()
-        self._overlay_active = False
-        self._overlay_bank_index = None
 
     def _after_model_refresh(self, previous_selection):
         if (
@@ -221,11 +227,6 @@ class KeysSubMode:
     def handle_button_action(self, action, name, modifier):
         if name == "TYPE":
             self._resolve_type_release()
-            return True
-        if name == "ENCODER_PUSH" and (
-            modifier == "TYPE" or self._type_pressed_at is not None
-        ):
-            self._panic_release()
             return True
         if self._overlay_active:
             if name == "S3":
@@ -512,11 +513,6 @@ class KeysSubMode:
             self._context.report_error(NO_ACTIVE_SELECTION_MESSAGE)
             return
         self._model.audition_selection(selection)
-
-    def _panic_release(self):
-        self.cancel_type_gesture()
-        self._release_held_pads()
-        self._context.show_info(PANIC_MESSAGE)
 
     # -- feedback ----------------------------------------------------------
 
