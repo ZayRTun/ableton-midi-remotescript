@@ -1,0 +1,122 @@
+"""Recording test doubles for the F1HidMain feedback surface and helper.
+
+``FakeSurfaceOutput`` records every SurfaceOutput call so headless
+controller tests can assert on user-visible feedback. ``FakeHidHelper``
+mimics the helper subprocess seam for shell tests (startup, restart,
+disconnect, line delivery).
+"""
+
+from F1HidMain.feedback import BUTTON_LED_BRIGHTNESS, LedState
+
+
+class FakeSurfaceOutput:
+    """Recording SurfaceOutput: every call is appended to a list."""
+
+    __module__ = __name__
+
+    def __init__(self):
+        self.pad_colours = {}
+        self.pad_calls = []
+        self.button_leds = {}
+        self.button_calls = []
+        self.bottom_leds = {}
+        self.displays = []
+        self.statuses = []
+        self.clears = 0
+        self.resends = 0
+        self.ping_results = []
+
+    # -- SurfaceOutput protocol -------------------------------------------
+
+    def set_pad_colour(self, index, colour):
+        self.pad_calls.append((index, colour))
+        self.pad_colours[index] = colour
+
+    def set_button_led(self, name, state):
+        self.button_calls.append((name, state))
+        self.button_leds[name] = state
+
+    def set_bottom_leds(self, index, a, b):
+        self.bottom_leds[index] = (a, b)
+
+    def show_display(
+        self, left, right, left_dot=False, right_dot=False, brightness=127
+    ):
+        self.displays.append(
+            (left, right, bool(left_dot), bool(right_dot), brightness)
+        )
+
+    def show_status(self, message):
+        self.statuses.append(message)
+
+    def clear(self):
+        self.clears += 1
+
+    def resend(self):
+        self.resends += 1
+
+    def ping(self):
+        self.ping_results.append("ping")
+        return True
+
+    # -- test helpers -----------------------------------------------------
+
+    def button_brightness(self, name):
+        state = self.button_leds.get(name)
+        if state is None:
+            return None
+        return BUTTON_LED_BRIGHTNESS.get(state)
+
+    def last_display(self):
+        return self.displays[-1] if self.displays else None
+
+    def is_bright(self, name):
+        return self.button_leds.get(name) is LedState.BRIGHT
+
+    def is_dim(self, name):
+        return self.button_leds.get(name) is LedState.DIM
+
+    def is_off(self, name):
+        return self.button_leds.get(name) is LedState.OFF
+
+
+class FakeHidHelper:
+    """Scripted stand-in for the F1HidHelper subprocess client."""
+
+    __module__ = __name__
+
+    def __init__(self, helper_path, log_message=None, startup_timeout=5.0,
+                 restart_interval=2.0, args=None):
+        self.helper_path = helper_path
+        self.log_message = (
+            log_message if log_message is not None else (lambda m: None)
+        )
+        self.destination_name = "IAC Driver Bus 1"
+        self.lines = []
+        self.running = False
+        self.starts = 0
+        self.closed = 0
+        self.fail_start = False
+
+    def start(self):
+        self.starts += 1
+        if self.fail_start:
+            return False
+        self.running = True
+        return True
+
+    def is_running(self):
+        return self.running
+
+    def send_line(self, line):
+        if not self.running:
+            return False
+        self.lines.append(line)
+        return True
+
+    def read_line(self, timeout=0.0):
+        return None
+
+    def close(self):
+        self.closed += 1
+        self.running = False
