@@ -152,9 +152,14 @@ class F1HidMainShellTests(unittest.TestCase):
         knob_lsb.receive_value(9)
         encoder.receive_value(5)
         encoder.receive_value(0)
-        # Knobs/faders/encoder are reserved until layer handlers land:
-        # no feedback, no errors.
-        self.assertEqual(helper.lines, [])
+        # Ticket 23: knob/encoder events reach the Session layer handler
+        # and are safe on an empty song (informational statuses, no
+        # callback failures, no error codes).
+        self.assertIn("F1: no sends available", self.c_instance.messages)
+        self.assertIn(
+            "F1: Session window — no tracks or scenes",
+            self.c_instance.messages,
+        )
         self.assertFalse(
             any("callback failed" in line for line in self.c_instance.logs)
         )
