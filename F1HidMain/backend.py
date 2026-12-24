@@ -799,6 +799,15 @@ def _match_raw_note(
     return None
 
 
+def _extend_clip_end_marker(clip, max_end: float) -> None:
+    current_end = finite_float(getattr(clip, "end_marker", 0.0), 0.0)
+    if max_end > current_end + 1e-6:
+        try:
+            clip.end_marker = float(max_end)
+        except Exception:
+            pass
+
+
 def _modified_raw_note(raw, update: ClipNoteUpdate):
     (
         pitch,
@@ -1944,15 +1953,23 @@ class LomLiveBackend:
         modifications = [
             _modified_raw_note(raw, update) for raw, update in matched
         ]
+        max_end = 0.0
+        for raw, update in matched:
+            _, start_time, duration, _, _ = _note_target_values(raw, update)
+            max_end = max(max_end, float(start_time) + float(duration))
         apply = getattr(clip, "apply_note_modifications", None)
         has_ids = all(_note_id(raw) is not None for raw, _ in matched)
         if apply is not None and has_ids:
             try:
                 apply(modifications)
+                _extend_clip_end_marker(clip, max_end)
                 return True
             except Exception:
                 pass
-        return self._fallback_update_notes(clip, matched, tolerance)
+        updated = self._fallback_update_notes(clip, matched, tolerance)
+        if updated:
+            _extend_clip_end_marker(clip, max_end)
+        return updated
 
     def _fallback_update_notes(self, clip, matched, tolerance: float) -> bool:
         old_ids = [_note_id(raw) for raw, _ in matched]

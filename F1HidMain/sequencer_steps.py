@@ -21,9 +21,22 @@ stay live device controls, and S1-S4 apply presets for the armed parameter.
 TYPE is the preset-parameter modifier (TYPE+S1 Velocity, S2 Gate, S3 Nudge,
 S4 Ratchet); it never opens the Keys overlay and has no Pitch preset.
 
-Seams for later tickets: long-note range gesture and dim-pad pick (#30),
-page copy (#31: ``_copy_extended_pages`` hook and pending-copy loop
-reminder), recording/quantization/F1Bridge parity (#32).
+Seams for later tickets: page copy (#31: ``_copy_extended_pages`` hook and
+pending-copy loop reminder), recording/quantization/F1Bridge parity (#32).
+
+Ticket 30 adds the long-note pad gesture (hold a start step pad and press a
+later end pad on the same 16-step page; Melodic Notes/Chords only) and
+dim-pad picking (hold a dim occupied step and press encoder push). The
+gesture builds an in-memory range draft with no clip writes until every
+gesture pad releases; the final release commits clear/update/add in one undo
+group. Invalid ranges and Drum tracks are ignored with status and suppress
+the release toggle; ``release_holds``/context refresh discard the draft.
+Long notes commit only the start event Gate duration (inclusive length) and
+clear covered events after it; continuation cells are inferred from clip
+note durations and breathe in the start event's content colour. Dim-pad
+pick activates an occupied step's notes/voicing without editing the clip
+(syncing Keys window/chord formula/inversion for Melodic or cycling other
+Drum voices), and keeps the step on release.
 """
 
 from contextlib import contextmanager
@@ -42,6 +55,17 @@ from .backend import (
 )
 from .feedback import LedState, PadColour
 from .layers import LayerHandler
+from .long_notes import (
+    LongNoteRangeError,
+    breathing_level,
+    cleared_range_notes,
+    continuation_source_step,
+    drum_pick_candidates,
+    event_matches_selection,
+    is_dim_occupied_event,
+    long_note_start_notes,
+    validate_long_note_range,
+)
 from .playback import sequence_step_number_at_position
 from .safety import finite_float, safe_bool, safe_call, safe_float
 from .scale import (
@@ -95,6 +119,39 @@ MULTI_STEP_EDIT_MESSAGE = (
     "F1: Multi-step toggle — release step pads before editing"
 )
 COPY_NOTHING_MESSAGE = "F1: Nothing to copy — no extended pages"
+LONG_NOTE_DRUM_DISABLED_MESSAGE = (
+    "F1: Long notes are disabled on Drum tracks"
+)
+LONG_NOTE_MELODIC_ONLY_MESSAGE = (
+    "F1: Long notes are available on Melodic tracks only"
+)
+LONG_NOTE_OTHER_PAGE_MESSAGE = (
+    "F1: Long-note range must stay on the current 16-step page"
+)
+LONG_NOTE_SAME_STEP_MESSAGE = (
+    "F1: Long-note range needs a later end step"
+)
+LONG_NOTE_END_BEFORE_START_MESSAGE = (
+    "F1: Long-note end must come after the start step"
+)
+LONG_NOTE_HOLD_MESSAGE = (
+    "F1: Long note %d steps — release step pads to commit"
+)
+LONG_NOTE_RANGE_MESSAGES = {
+    LongNoteRangeError.SAME_STEP: LONG_NOTE_SAME_STEP_MESSAGE,
+    LongNoteRangeError.END_BEFORE_START: LONG_NOTE_END_BEFORE_START_MESSAGE,
+    LongNoteRangeError.OTHER_PAGE: LONG_NOTE_OTHER_PAGE_MESSAGE,
+}
+STEP_CONT_MATCHED_COLOURS = (
+    PadColour.STEP_CONT_MATCHED_LOW,
+    PadColour.STEP_CONT_MATCHED_MID,
+    PadColour.STEP_CONT_MATCHED_HIGH,
+)
+STEP_CONT_OTHER_COLOURS = (
+    PadColour.STEP_CONT_OTHER_LOW,
+    PadColour.STEP_CONT_OTHER_MID,
+    PadColour.STEP_CONT_OTHER_HIGH,
+)
 
 STEP_PARAMETER_LABELS = {
     StepParameter.VELOCITY: "Velocity",
@@ -140,6 +197,20 @@ class _HeldStepItem:
     clear_on_release: bool
 
 
+@dataclass
+class _LongNoteGesture:
+    """Long-note range draft built while the gesture pads are held."""
+
+    range: object
+    start_is_new: bool
+    was_empty_clip: bool
+    clip_key: object
+    start_target: object
+    original_start_notes: tuple
+    start_notes: tuple
+    notes_to_clear: tuple
+
+
 class StepsSubMode(LayerHandler):
     """Steps grid, loop/page navigation, drafts, parameters and feedback."""
 
@@ -176,6 +247,13 @@ class StepsSubMode(LayerHandler):
         self._held_step_indices = set()
         self._held_step_batch = []
         self._held_step_batch_mode = False
+        self._held_step_start_global = None
+        self._held_step_release_suppressed = False
+        self._long_note_gesture = None
+        self._dim_pick_voices = ()
+        self._dim_pick_index = -1
+        self._dim_pick_pad_index = None
+        self._last_breath_level = None
         # Armed S preset parameter (persists in memory; default Velocity).
         self._armed_step_parameter = StepParameter.VELOCITY
         # Release-action suppression for S/SIZE modifier gestures and
@@ -232,6 +310,12 @@ class StepsSubMode(LayerHandler):
         return () if target is None else tuple(target.notes)
 
     @property
+    def long_note_range(self):
+        """Pending long-note range while the gesture pads are held."""
+        gesture = self._long_note_gesture
+        return None if gesture is None else gesture.range
+
+    @property
     def pending_loop_beats(self):
         """Loop length (beats) new clips inherit (ticket 32 CAPTURE seam)."""
         return self._working_loop_steps * STEP_BEATS
@@ -281,10 +365,12 @@ class StepsSubMode(LayerHandler):
         if record_changed:
             self._observed_record_state = record_state
         self._refresh_playback_state()
+        breathing_changed = self._tick_breathing()
         if (
             self._playhead_step != previous_head
             or self._step_page != previous_page
             or record_changed
+            or breathing_changed
         ):
             self._context.refresh_feedback()
 
@@ -309,6 +395,12 @@ class StepsSubMode(LayerHandler):
         self._held_step_indices.clear()
         self._held_step_batch = []
         self._held_step_batch_mode = False
+        self._held_step_start_global = None
+        self._held_step_release_suppressed = False
+        self._long_note_gesture = None
+        self._dim_pick_voices = ()
+        self._dim_pick_index = -1
+        self._dim_pick_pad_index = None
 
     def _reset_knob_positions(self):
         self._step_knob_cc = [None] * 4
@@ -544,7 +636,17 @@ class StepsSubMode(LayerHandler):
             ("TYPE", "S1", "S3", "S4")
         ):
             return False
+        if self._long_note_gesture is not None:
+            return True
         if index in self._held_step_indices:
+            if (
+                not batch_modifier
+                and not self._held_step_batch_mode
+                and self._held_step_index == index
+                and len(self._held_step_indices) == 1
+                and not self._held_step_interacted
+            ):
+                self._reject_long_note(LONG_NOTE_SAME_STEP_MESSAGE)
             return True
         if batch_modifier:
             if self._held_step_batch_mode:
@@ -572,9 +674,17 @@ class StepsSubMode(LayerHandler):
             # First pad with SIZE held: hold it as a single step until a
             # second pad while SIZE stays down turns it into a batch.
         elif self._held_step_indices:
-            # A second pad without SIZE held is ignored until release.
+            if (
+                not self._held_step_interacted
+                and self._held_step_index is not None
+                and len(self._held_step_indices) == 1
+            ):
+                self._attempt_long_note(index)
+            # Otherwise a second pad without SIZE held is ignored until
+            # release (ticket 29 single-step edit safety).
             return True
         self._reset_held_step_state()
+        self._held_step_start_global = self._global_step_index(index)
         self._held_step_indices.add(index)
         self._held_step_index = index
         item = self._make_step_hold_item(index)
@@ -593,6 +703,16 @@ class StepsSubMode(LayerHandler):
         if index not in self._held_step_indices:
             return
         self._held_step_indices.discard(index)
+        if self._long_note_gesture is not None:
+            if self._held_step_indices:
+                self._context.refresh_feedback()
+                return
+            gesture = self._long_note_gesture
+            self._reset_held_step_state()
+            self._commit_long_note(gesture)
+            self._context.refresh_feedback()
+            self._settle_display()
+            return
         if self._held_step_batch_mode:
             if not self._held_step_indices:
                 items = list(self._held_step_batch)
@@ -607,6 +727,11 @@ class StepsSubMode(LayerHandler):
                 self._context.refresh_feedback()
             return
         if self._held_step_index == index:
+            if self._held_step_release_suppressed:
+                self._reset_held_step_state()
+                self._context.refresh_feedback()
+                self._settle_display()
+                return
             draft = self._held_step_target
             original = self._held_step_original_target
             new_event = self._held_step_new_event
@@ -633,6 +758,220 @@ class StepsSubMode(LayerHandler):
                 self._commit_held_step_update(original, draft, clip_key)
             self._context.refresh_feedback()
             self._settle_display()
+
+    # -- long-note pad gesture ---------------------------------------------
+
+    def _reject_long_note(self, message):
+        self._held_step_release_suppressed = True
+        self._context.show_info(message)
+
+    def _attempt_long_note(self, end_pad_index):
+        track_mode = self._model.track_mode
+        if track_mode is TrackMode.DRUM:
+            self._reject_long_note(LONG_NOTE_DRUM_DISABLED_MESSAGE)
+            return
+        if track_mode is not TrackMode.MELODIC:
+            self._reject_long_note(LONG_NOTE_MELODIC_ONLY_MESSAGE)
+            return
+        start_global = self._held_step_start_global
+        if start_global is None:
+            start_global = self._global_step_index(self._held_step_index)
+        end_global = self._global_step_index(end_pad_index)
+        long_range, error = validate_long_note_range(
+            start_global, end_global, STEPS_PER_PAGE
+        )
+        if long_range is None:
+            self._reject_long_note(LONG_NOTE_RANGE_MESSAGES[error])
+            return
+        target = self._held_step_target
+        if target is None:
+            self._reject_long_note(NO_TARGET_CLIP_MESSAGE)
+            return
+        state = self._model.reload_clip_state()
+        was_empty_clip = self._held_step_was_empty_clip
+        start_is_new = self._held_step_new_event
+        clip_key = self._held_step_clip_key
+        if was_empty_clip:
+            if state.kind is not ClipKind.EMPTY:
+                self._reject_long_note(STEP_EDIT_FAILED_MESSAGE)
+                return
+        else:
+            if (
+                state.kind is not ClipKind.MIDI
+                or self._clip_copy_key() != clip_key
+            ):
+                self._reject_long_note(STEP_EDIT_FAILED_MESSAGE)
+                return
+            if start_is_new:
+                if self._step_event_notes(
+                    self._model.clip_notes, long_range.start_index
+                ):
+                    self._reject_long_note(STEP_EDIT_FAILED_MESSAGE)
+                    return
+            elif not self._held_target_is_current(target):
+                self._reject_long_note(STEP_EDIT_FAILED_MESSAGE)
+                return
+        notes_to_clear = cleared_range_notes(
+            self._model.clip_notes, long_range, STEP_MATCH_TOLERANCE
+        )
+        original_start_notes = tuple(target.notes)
+        start_notes = long_note_start_notes(
+            original_start_notes, long_range.length_steps
+        )
+        if not start_notes:
+            self._reject_long_note(NO_TARGET_CLIP_MESSAGE)
+            return
+        self._long_note_gesture = _LongNoteGesture(
+            range=long_range,
+            start_is_new=bool(start_is_new),
+            was_empty_clip=bool(was_empty_clip),
+            clip_key=clip_key,
+            start_target=target,
+            original_start_notes=original_start_notes,
+            start_notes=start_notes,
+            notes_to_clear=notes_to_clear,
+        )
+        self._held_step_indices.add(end_pad_index)
+        self._held_step_clear_on_release = False
+        self._context.display.show(long_range.length_steps)
+        self._context.show_info(
+            LONG_NOTE_HOLD_MESSAGE % long_range.length_steps
+        )
+        self._context.refresh_feedback()
+
+    def _long_note_target_valid(self, gesture):
+        if gesture.was_empty_clip:
+            return self._model.clip_kind is ClipKind.EMPTY
+        if self._model.clip_kind is not ClipKind.MIDI:
+            return False
+        if self._clip_copy_key() != gesture.clip_key:
+            return False
+        if gesture.start_is_new:
+            if self._step_event_notes(
+                self._model.clip_notes, gesture.range.start_index
+            ):
+                return False
+        else:
+            if gesture.start_target is None or not self._held_target_is_current(
+                gesture.start_target
+            ):
+                return False
+        if gesture.notes_to_clear:
+            target = HeldStepTarget(
+                step_index=gesture.range.start_index,
+                notes=tuple(gesture.notes_to_clear),
+                root_pitch=None,
+            )
+            if not self._held_target_is_current(target):
+                return False
+        return True
+
+    def _update_long_note_start(
+        self, gesture, notes, report_failure=True
+    ):
+        updates = [
+            ClipNoteUpdate(
+                note_id=old.note_id,
+                original_pitch=old.pitch,
+                original_start_time=old.start_time,
+                pitch=new.pitch,
+                start_time=new.start_time,
+                duration=new.duration,
+                velocity=new.velocity,
+                probability=new.probability,
+            )
+            for old, new in zip(gesture.original_start_notes, notes)
+        ]
+        if not updates:
+            return True
+        updated = safe_bool(
+            self._context.backend.update_clip_notes,
+            updates,
+            STEP_MATCH_TOLERANCE,
+        )
+        if not updated and report_failure:
+            self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+        return updated
+
+    def _add_long_note_start(self, gesture):
+        added = safe_bool(
+            self._context.backend.add_clip_notes, gesture.start_notes
+        )
+        if not added:
+            self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+        return added
+
+    def _remove_long_note_covered_notes(self, gesture):
+        self._model.reload_clip_state()
+        covered = cleared_range_notes(
+            self._model.clip_notes, gesture.range, STEP_MATCH_TOLERANCE
+        )
+        if not covered:
+            return True
+        removed = self._remove_notes_batch(covered)
+        if not removed:
+            self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+        return removed
+
+    def _restore_long_note_covered_notes(self, gesture):
+        notes = tuple(gesture.notes_to_clear)
+        if not notes:
+            return True
+        return safe_bool(self._context.backend.add_clip_notes, notes)
+
+    def _commit_long_note(self, gesture):
+        self._model.reload_clip_state()
+        if not self._long_note_target_valid(gesture):
+            self._after_clip_mutation()
+            self._context.report_error(STEP_EDIT_FAILED_MESSAGE)
+            return False
+        if not gesture.start_notes:
+            return True
+        failed = False
+        with self._undo_transaction():
+            if gesture.was_empty_clip:
+                if not self._create_target_clip():
+                    failed = True
+                else:
+                    self._model.reload_clip_state()
+                    if self._model.clip_kind is not ClipKind.MIDI:
+                        self._context.report_error(
+                            CLIP_CREATE_FAILED_MESSAGE
+                        )
+                        failed = True
+            if not failed:
+                if gesture.start_is_new:
+                    if not self._remove_long_note_covered_notes(gesture):
+                        failed = True
+                    elif not self._add_long_note_start(gesture):
+                        self._restore_long_note_covered_notes(gesture)
+                        failed = True
+                else:
+                    if not self._update_long_note_start(
+                        gesture, gesture.start_notes
+                    ):
+                        failed = True
+                    elif not self._remove_long_note_covered_notes(gesture):
+                        self._update_long_note_start(
+                            gesture,
+                            gesture.original_start_notes,
+                            report_failure=False,
+                        )
+                        failed = True
+        if failed:
+            self._after_clip_mutation()
+            return False
+        self._after_clip_mutation()
+        suffix = self._step_inactive_suffix(gesture.range.start_index)
+        self._context.show_info(
+            "F1: Long note steps %d-%d — REVERSE to restore%s"
+            % (
+                gesture.range.start_index + 1,
+                gesture.range.end_index + 1,
+                suffix,
+            )
+        )
+        return True
 
     # -- button input ------------------------------------------------------
 
@@ -816,26 +1155,14 @@ class StepsSubMode(LayerHandler):
         if self._held_step_batch_mode:
             self._context.show_info(MULTI_STEP_EDIT_MESSAGE)
             return True
-        if self._held_step_index is not None:
-            target = self._held_step_target
-            if target is None:
-                self._context.report_error(
-                    STEP_PARAMETER_NO_TARGET_MESSAGE
-                )
-                return True
-            self._held_step_interacted = True
-            pitches = tuple(
-                sorted({int(note.pitch) for note in target.notes})
-            )
-            if not pitches:
-                self._context.report_error(
-                    STEP_PARAMETER_NO_TARGET_MESSAGE
-                )
-                return True
-            self._model.audition_selection(
-                ActiveSelection(notes=pitches, pad_index=0)
+        if self._long_note_gesture is not None:
+            self._context.show_info(
+                LONG_NOTE_HOLD_MESSAGE
+                % self._long_note_gesture.range.length_steps
             )
             return True
+        if self._held_step_index is not None:
+            return self._handle_held_step_encoder_push()
         if self._s1_copy_gesture_active():
             return self._copy_extended_pages()
         selection = self._model.active_selection
@@ -844,6 +1171,131 @@ class StepsSubMode(LayerHandler):
             return True
         self._model.audition_selection(selection)
         return True
+
+    def _handle_held_step_encoder_push(self):
+        global_index = self._global_step_index(self._held_step_index)
+        if self._dim_pick_can_cycle():
+            return self._advance_dim_pad_pick(global_index)
+        if self._dim_pad_pick_eligible(global_index):
+            return self._begin_dim_pad_pick(global_index)
+        return self._audition_held_draft()
+
+    def _audition_held_draft(self):
+        target = self._held_step_target
+        if target is None:
+            self._context.report_error(STEP_PARAMETER_NO_TARGET_MESSAGE)
+            return True
+        self._held_step_interacted = True
+        pitches = tuple(sorted({int(note.pitch) for note in target.notes}))
+        if not pitches:
+            self._context.report_error(STEP_PARAMETER_NO_TARGET_MESSAGE)
+            return True
+        self._model.audition_selection(
+            ActiveSelection(notes=pitches, pad_index=0)
+        )
+        return True
+
+    def _raw_event_notes(self, global_index):
+        return self._step_event_notes(
+            self._model.clip_notes, global_index
+        )
+
+    def _dim_pad_pick_eligible(self, global_index):
+        if self._held_step_interacted:
+            return False
+        if self._model.clip_kind is not ClipKind.MIDI:
+            return False
+        event_notes = self._raw_event_notes(global_index)
+        selection = self._model.active_selection
+        selected = () if selection is None else selection.notes
+        if not is_dim_occupied_event(event_notes, selected):
+            return False
+        if self._model.track_mode is TrackMode.DRUM:
+            return bool(drum_pick_candidates(event_notes, selected))
+        return self._model.track_mode is TrackMode.MELODIC
+
+    def _dim_pick_can_cycle(self):
+        return (
+            bool(self._dim_pick_voices)
+            and self._dim_pick_pad_index == self._held_step_index
+            and not self._held_step_interacted
+        )
+
+    def _begin_dim_pad_pick(self, global_index):
+        event_notes = self._raw_event_notes(global_index)
+        if not event_notes:
+            return self._audition_held_draft()
+        if self._model.track_mode is TrackMode.DRUM:
+            selection = self._model.active_selection
+            selected = () if selection is None else selection.notes
+            candidates = drum_pick_candidates(event_notes, selected)
+            if not candidates:
+                return self._audition_held_draft()
+            self._dim_pick_voices = candidates
+            self._dim_pick_pad_index = self._held_step_index
+            return self._apply_drum_dim_pick(global_index, 0, event_notes)
+        pitches = tuple(
+            sorted({int(note.pitch) for note in event_notes})
+        )
+        selection = self._model.select_event_pitches(pitches)
+        if selection is None:
+            self._context.report_error(NO_ACTIVE_SELECTION_MESSAGE)
+            return True
+        self._held_step_clear_on_release = False
+        self._announce_dim_pick(selection)
+        self._model.audition_selection(selection)
+        return True
+
+    def _advance_dim_pad_pick(self, global_index):
+        event_notes = self._raw_event_notes(global_index)
+        if not event_notes or not self._dim_pick_voices:
+            return self._audition_held_draft()
+        next_index = (self._dim_pick_index + 1) % len(
+            self._dim_pick_voices
+        )
+        return self._apply_drum_dim_pick(
+            global_index, next_index, event_notes
+        )
+
+    def _apply_drum_dim_pick(self, global_index, index, event_notes):
+        if not self._dim_pick_voices:
+            return True
+        note = self._dim_pick_voices[index]
+        selection = self._model.select_drum_note(note)
+        if selection is None:
+            return True
+        voice_notes = tuple(
+            item
+            for item in event_notes
+            if int(item.pitch) == int(note)
+        )
+        if voice_notes:
+            target = HeldStepTarget(
+                step_index=global_index,
+                notes=voice_notes,
+                root_pitch=None,
+            )
+            self._held_step_original_target = target
+            self._held_step_target = target
+            self._held_step_new_event = False
+            self._held_step_was_empty_clip = False
+            self._held_step_clip_key = self._clip_copy_key()
+            self._held_step_clear_on_release = False
+        self._dim_pick_index = index
+        self._announce_dim_pick(selection)
+        audition_pitches = tuple(
+            sorted({int(item.pitch) for item in event_notes})
+        )
+        if audition_pitches:
+            self._model.audition_selection(
+                ActiveSelection(notes=audition_pitches, pad_index=0)
+            )
+        return True
+
+    def _announce_dim_pick(self, selection):
+        self._context.show_info(
+            "F1: Picked %s" % self._model.selection_label(selection)
+        )
 
     def _s1_copy_gesture_active(self):
         held = self._held_buttons()
@@ -875,6 +1327,12 @@ class StepsSubMode(LayerHandler):
         self._model.clear_drum_page_display_override()
         if self._held_step_batch_mode:
             self._context.show_info(MULTI_STEP_EDIT_MESSAGE)
+            return True
+        if self._long_note_gesture is not None:
+            self._context.show_info(
+                LONG_NOTE_HOLD_MESSAGE
+                % self._long_note_gesture.range.length_steps
+            )
             return True
         if self._held_step_index is not None:
             self._held_step_interacted = True
@@ -972,6 +1430,12 @@ class StepsSubMode(LayerHandler):
         if self._held_step_batch_mode:
             self._context.show_info(MULTI_STEP_EDIT_MESSAGE)
             return True
+        if self._long_note_gesture is not None:
+            self._context.show_info(
+                LONG_NOTE_HOLD_MESSAGE
+                % self._long_note_gesture.range.length_steps
+            )
+            return True
         if self._held_step_index is not None:
             self._held_step_interacted = True
             if modifier is not None:
@@ -1000,6 +1464,12 @@ class StepsSubMode(LayerHandler):
             return False
         if self._held_step_batch_mode:
             self._context.show_info(MULTI_STEP_EDIT_MESSAGE)
+            return True
+        if self._long_note_gesture is not None:
+            self._context.show_info(
+                LONG_NOTE_HOLD_MESSAGE
+                % self._long_note_gesture.range.length_steps
+            )
             return True
         if self._held_step_index is not None:
             self._held_step_interacted = True
@@ -1789,11 +2259,62 @@ class StepsSubMode(LayerHandler):
             return True
         return False
 
+    def _now(self):
+        return finite_float(
+            safe_call(self._context.clock, default=0.0), 0.0
+        )
+
+    def _tick_breathing(self):
+        level = breathing_level(self._now())
+        changed = level != self._last_breath_level
+        self._last_breath_level = level
+        return changed and self._page_has_breathing_continuation()
+
+    def _page_has_breathing_continuation(self):
+        if self._model.clip_kind is not ClipKind.MIDI:
+            return False
+        if self._record_state_active():
+            return False
+        notes = self._model.clip_notes
+        for pad_index in range(STEPS_PER_PAGE):
+            if pad_index in self._held_step_indices:
+                continue
+            global_index = self._global_step_index(pad_index)
+            if global_index >= self._sequence_steps:
+                continue
+            if (
+                self._playhead_step is not None
+                and global_index == self._playhead_step - 1
+            ):
+                continue
+            if self._step_event_notes(notes, global_index):
+                continue
+            if (
+                continuation_source_step(notes, global_index)
+                is not None
+            ):
+                return True
+        return False
+
+    def _selection_matches_event(self, event_notes):
+        selection = self._model.active_selection
+        selected = () if selection is None else selection.notes
+        return event_matches_selection(event_notes, selected)
+
+    def _breathing_colour(self, matched):
+        level = breathing_level(self._now())
+        colours = (
+            STEP_CONT_MATCHED_COLOURS
+            if matched
+            else STEP_CONT_OTHER_COLOURS
+        )
+        return colours[max(0, min(len(colours) - 1, level))]
+
     def _step_pad_colour(self, pad_index):
         global_index = self._global_step_index(pad_index)
         # Priority: held white -> playhead yellow -> recording red ->
-        # outside-loop/occupied content colours -> off. Ticket 30 inserts
-        # long-note breathing continuation inside the content branch.
+        # outside-loop/occupied content colours -> off. Long-note
+        # continuation lives inside the content branch.
         if pad_index in self._held_step_indices:
             return PadColour.WHITE
         inactive = global_index >= self._sequence_steps
@@ -1812,23 +2333,23 @@ class StepsSubMode(LayerHandler):
     def _step_content_colour(self, pad_index, global_index, inactive):
         if self._model.clip_kind is not ClipKind.MIDI:
             return PadColour.OFF
-        event_notes = self._step_event_notes(
-            self._model.clip_notes, global_index
-        )
-        if not event_notes:
+        notes = self._model.clip_notes
+        event_notes = self._step_event_notes(notes, global_index)
+        if event_notes:
+            if inactive:
+                return PadColour.STEP_OUTSIDE_LOOP
+            if self._selection_matches_event(event_notes):
+                return PadColour.STEP_MATCHED
+            return PadColour.STEP_OTHER
+        source_step = continuation_source_step(notes, global_index)
+        if source_step is None:
             return PadColour.OFF
         if inactive:
             return PadColour.STEP_OUTSIDE_LOOP
-        selection = self._model.active_selection
-        if (
-            selection is not None
-            and bool(selection.notes)
-            and set(selection.notes).issubset(
-                {note.pitch for note in event_notes}
-            )
-        ):
-            return PadColour.STEP_MATCHED
-        return PadColour.STEP_OTHER
+        source_notes = self._step_event_notes(notes, source_step)
+        return self._breathing_colour(
+            self._selection_matches_event(source_notes)
+        )
 
     def render_pads(self, surface):
         for pad_index in range(16):

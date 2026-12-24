@@ -31,6 +31,7 @@ from .backend import (
 )
 from .device_controls import DeviceControls
 from .feedback import PadColour
+from .long_notes import find_chord_event_match
 from .safety import finite_float, safe_bool, safe_call
 from .scale import (
     BASE_OCTAVE,
@@ -1166,6 +1167,102 @@ class SequencerEngine:
         self._active_selection = selection
         self._refresh_context()
         return previous
+
+    def select_event_pitches(self, pitches):
+        """Make a step event's exact pitches the active selection.
+
+        Melodic dim-pad pick seam: syncs the Keys window to the event's
+        root degree and, when the voicing matches a chord formula /
+        inversion in the active family, syncs the chord formula index and
+        inversion so new steps reuse the same voicing.
+        """
+        if self._track_mode is not TrackMode.MELODIC or self._scale is None:
+            return None
+        target = tuple(sorted({int(pitch) for pitch in pitches or ()}))
+        if not target:
+            return None
+        scale = self._scale
+        picker_chords = self._picker_mode is PickerMode.CHORDS
+        match = None
+        if len(target) >= 2:
+            match = find_chord_event_match(
+                scale,
+                target,
+                preferred_formula_index=(
+                    self.current_chord_formula_index()
+                    if picker_chords
+                    else None
+                ),
+                preferred_inversion=(
+                    self._chord_inversion if picker_chords else None
+                ),
+            )
+        if match is not None:
+            family = chord_formula_family(scale)
+            self._chord_formula_indices[family] = match.formula_index
+            self._chord_inversion = match.inversion
+            root_degree = match.degree
+        else:
+            root_degree = scale.degree_position_for_pitch(target[0])
+        display_code = None
+        if root_degree is not None:
+            degree = max(
+                self._melodic_min_degree,
+                min(self._melodic_max_degree, int(root_degree)),
+            )
+            window = self._melodic_window_start
+            if degree < window:
+                window = degree
+            elif degree > window + PICKER_NOTE_COUNT - 1:
+                window = degree - (PICKER_NOTE_COUNT - 1)
+            window = self._clamp_melodic_window(window)
+            local_index = degree - window
+            if not 0 <= local_index < PICKER_NOTE_COUNT:
+                window = self._clamp_melodic_window(degree)
+                local_index = degree - window
+                if not 0 <= local_index < PICKER_NOTE_COUNT:
+                    local_index = max(0, min(PICKER_NOTE_COUNT - 1, local_index))
+                    window = self._melodic_window_start
+            self._melodic_window_start = window
+            display_code = scale.degree_number(degree)
+        else:
+            current = self._active_selection
+            local_index = (
+                max(0, min(PICKER_NOTE_COUNT - 1, int(current.pad_index)))
+                if current is not None
+                else 0
+            )
+        selection = ActiveSelection(
+            notes=target,
+            pad_index=local_index,
+            display_code=display_code,
+        )
+        self._active_selection = selection
+        self._refresh_context()
+        return selection
+
+    def select_drum_note(self, note):
+        """Activate a Drum voice present at a picked step."""
+        if self._track_mode is not TrackMode.DRUM:
+            return None
+        try:
+            note = int(note) % 128
+        except (TypeError, ValueError):
+            return None
+        start = int(self._drum_window_start)
+        local_index = (note - start) % 128
+        if local_index >= DRUM_PAGE_SIZE:
+            self._drum_window_start = note
+            local_index = 0
+        selection = ActiveSelection(
+            notes=(note,),
+            pad_index=local_index,
+            display_code=local_index + 1,
+            drum_note=note,
+        )
+        self._active_selection = selection
+        self._refresh_context()
+        return selection
 
     def cycle_melodic_selection(self, delta):
         if self._scale is None:

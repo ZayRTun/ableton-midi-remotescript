@@ -543,6 +543,9 @@ class HidController:
         if not safe_bool(self._backend.undo):
             self._report_status(UNDO_FAILED_MESSAGE)
             return
+        self._active_handler().refresh()
+        self._render_feedback()
+        self._refresh_display()
         self._show_info("F1: Undo")
 
     def _toggle_detail_view(self):
