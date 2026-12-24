@@ -25,6 +25,7 @@ from _Framework.InputControlElement import MIDI_CC_TYPE
 from .backend import LomLiveBackend
 from .control_map import REGISTERED_CCS, MIDI_CHANNEL, ControlTranslator
 from .controller import HidController
+from .events import Refresh
 from .helper_client import (
     F1HidHelper,
     F1HidSurface,
@@ -70,10 +71,16 @@ class F1HidMain(ControlSurface):
             session_highlight=self._set_native_session_highlight,
         )
         self._controller.set_bridge(self._find_bridge())
+        if not self._controller.bridge_available:
+            self._controller.report_missing_bridge()
         self._poll_task = None
+        self._view_listeners = []
         self._transport_listeners = []
+        self._song_time_listeners = []
         self._start_poll()
+        self._observe_view()
         self._observe_transport()
+        self._observe_song_time()
         self.request_rebuild_midi_map()
         self.log_message("F1HidMain loaded controls=%d" % len(self.controls))
         self.show_message("F1HidMain loaded")
@@ -223,6 +230,143 @@ class F1HidMain(ControlSurface):
 
     # -- transport listeners ------------------------------------------------------------
 
+    # -- view / track / scene listeners -----------------------------------------
+
+    def _observe_view(self):
+        view = getattr(self.song(), "view", None)
+        if view is None:
+            return
+        attribute = "highlighted_clip_slot"
+        add_listener = getattr(view, "add_%s_listener" % attribute, None)
+        remove_listener = getattr(
+            view, "remove_%s_listener" % attribute, None
+        )
+        if not callable(add_listener) or not callable(remove_listener):
+            return
+        callback = self._on_highlighted_clip_slot_changed
+        try:
+            add_listener(callback)
+            self._view_listeners.append((remove_listener, callback))
+        except Exception:
+            self.log_message(
+                "F1HidMain: could not observe Song.view.%s" % attribute
+            )
+
+    def _on_highlighted_clip_slot_changed(self, *args):
+        try:
+            if self._backend is not None:
+                self._backend.prefer_highlighted_clip_slot()
+            self._refresh_from_live()
+        except Exception as error:
+            self._log_callback_error("highlighted_clip_slot", error)
+
+    def _remove_view_listeners(self):
+        for remove_listener, callback in self._view_listeners:
+            try:
+                remove_listener(callback)
+            except Exception:
+                pass
+        self._view_listeners = []
+
+    def _on_track_list_changed(self, *args):
+        try:
+            super_method = getattr(
+                super(F1HidMain, self), "_on_track_list_changed", None
+            )
+            if callable(super_method):
+                try:
+                    super_method()
+                except Exception:
+                    pass
+            self._refresh_from_live()
+        except Exception as error:
+            self._log_callback_error("track_list", error)
+
+    def _on_scene_list_changed(self, *args):
+        try:
+            super_method = getattr(
+                super(F1HidMain, self), "_on_scene_list_changed", None
+            )
+            if callable(super_method):
+                try:
+                    super_method()
+                except Exception:
+                    pass
+            self._refresh_from_live()
+        except Exception as error:
+            self._log_callback_error("scene_list", error)
+
+    def _on_selected_track_changed(self):
+        try:
+            super_method = getattr(
+                super(F1HidMain, self), "_on_selected_track_changed", None
+            )
+            if callable(super_method):
+                try:
+                    super_method()
+                except Exception:
+                    pass
+            if self._backend is not None:
+                self._backend.prefer_selected_track()
+            self._refresh_from_live()
+        except Exception as error:
+            self._log_callback_error("selected_track", error)
+
+    def _on_selected_scene_changed(self):
+        try:
+            super_method = getattr(
+                super(F1HidMain, self), "_on_selected_scene_changed", None
+            )
+            if callable(super_method):
+                try:
+                    super_method()
+                except Exception:
+                    pass
+            self._refresh_from_live()
+        except Exception as error:
+            self._log_callback_error("selected_scene", error)
+
+    def _refresh_from_live(self):
+        try:
+            if self._controller is None:
+                return
+            self._ensure_bridge()
+            self._controller.handle(Refresh())
+        except Exception as error:
+            self._log_callback_error("refresh", error)
+
+    def _observe_song_time(self):
+        song = self.song()
+        callback = self._on_current_song_time_changed
+        add_listener = getattr(song, "add_current_song_time_listener", None)
+        remove_listener = getattr(
+            song, "remove_current_song_time_listener", None
+        )
+        if not callable(add_listener) or not callable(remove_listener):
+            return
+        try:
+            add_listener(callback)
+            self._song_time_listeners.append((remove_listener, callback))
+        except Exception:
+            self.log_message(
+                "F1HidMain: could not observe Song.current_song_time"
+            )
+
+    def _on_current_song_time_changed(self, *args):
+        try:
+            if self._controller is not None:
+                self._controller.tick()
+        except Exception as error:
+            self._log_callback_error("song_time", error)
+
+    def _remove_song_time_listeners(self):
+        for remove_listener, callback in self._song_time_listeners:
+            try:
+                remove_listener(callback)
+            except Exception:
+                pass
+        self._song_time_listeners = []
+
     def _observe_transport(self):
         song = self.song()
         callback = self._on_song_is_playing_changed
@@ -257,7 +401,9 @@ class F1HidMain(ControlSurface):
 
     def disconnect(self):
         self._stop_poll()
+        self._remove_view_listeners()
         self._remove_transport_listeners()
+        self._remove_song_time_listeners()
         if self._controller is not None:
             self._controller.release_all()
         try:

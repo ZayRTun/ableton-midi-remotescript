@@ -396,6 +396,19 @@ class LayerHandler:
         """Optional layer override for a top button LED (``None`` = default)."""
         return None
 
+    # -- shared recording seams (ticket 32) --------------------------------
+
+    def recording_available(self):
+        """Whether CAPTURE recording is available in the layer's current state."""
+        return True
+
+    def pending_record_length(self):
+        """Record length (beats) for a new clip, or ``None`` for the 1-bar default."""
+        return None
+
+    def apply_pending_scale_to_selected_clip(self):
+        """Apply the layer's pending working scale to a newly recorded clip."""
+
     # -- lifecycle ---------------------------------------------------------
 
     def refresh(self):

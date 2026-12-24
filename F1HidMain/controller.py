@@ -22,14 +22,32 @@ press. Only one modifier is active at a time.
 import time
 
 from . import device_layer, mixer_layer, sequencer_layer, session_layer
-from .backend import RecordQuantization
+from .backend import (
+    BAR_BEATS,
+    ClipKind,
+    SelectedClipState,
+    TrackMode,
+)
 from .device_controls import PARAMETER_WRITE_FAILED_MESSAGE
+from .recording import (
+    DEFAULT_RECORD_QUANTIZATION,
+    RECORD_FAILED_MESSAGE,
+    RECORD_QUANTIZATION_CYCLE,
+    RECORD_QUANTIZATION_DISPLAY_CODES,
+    RECORD_STEPS_MODE_MESSAGE,
+    RECORD_UNAVAILABLE_MESSAGE,
+    RecordingSession,
+)
 from .sequencer_state import (
     MISSING_BRIDGE_MESSAGE,
     ROOT_WRITE_FAILED_MESSAGE,
     SCALE_WRITE_FAILED_MESSAGE,
 )
-from .sequencer_steps import LOOP_WRITE_FAILED_MESSAGE
+from .sequencer_steps import (
+    COPY_RECORDING_MESSAGE,
+    LOOP_RECORDING_MESSAGE,
+    LOOP_WRITE_FAILED_MESSAGE,
+)
 from .display import DisplayState
 from .events import (
     ButtonPress,
@@ -82,34 +100,9 @@ LAYER_PAD_DIM_COLOURS = {
     "SEQUENCER": PadColour.LAYER_SEQUENCER_DIM,
 }
 
-# Record-quantization cycle and display codes (V2 convention; codes >= 100
-# show the right dot). The full recording session port lands with the
-# sequencer tickets.
-RECORD_QUANTIZATION_CYCLE = (
-    RecordQuantization.OFF,
-    RecordQuantization.QUARTER,
-    RecordQuantization.EIGHTH,
-    RecordQuantization.EIGHTH_TRIPLET,
-    RecordQuantization.SIXTEENTH,
-    RecordQuantization.SIXTEENTH_TRIPLET,
-    RecordQuantization.THIRTY_SECOND,
-)
-RECORD_QUANTIZATION_DISPLAY_CODES = {
-    RecordQuantization.OFF: 0,
-    RecordQuantization.QUARTER: 4,
-    RecordQuantization.EIGHTH: 8,
-    RecordQuantization.EIGHTH_TRIPLET: 108,
-    RecordQuantization.SIXTEENTH: 16,
-    RecordQuantization.SIXTEENTH_TRIPLET: 116,
-    RecordQuantization.THIRTY_SECOND: 32,
-}
-
 TRANSPORT_FAILED_MESSAGE = "F1HidMain: failed to toggle Song transport"
 UNDO_FAILED_MESSAGE = "F1HidMain: failed to undo the last action"
-RECORD_FAILED_MESSAGE = "F1HidMain: failed to update Live recording state"
-QUANTIZATION_FAILED_MESSAGE = (
-    "F1HidMain: failed to set record quantization"
-)
+QUANTIZATION_FAILED_MESSAGE = RECORD_FAILED_MESSAGE
 VIEW_FAILED_MESSAGE = "F1HidMain: failed to toggle Clip/Device detail view"
 STOP_ALL_CLIPS_FAILED_MESSAGE = "F1HidMain: failed to stop all clips"
 
@@ -154,6 +147,9 @@ class HidController:
         # their gesture and must not fire their release-time tap.
         self._active_modifier = None
         self._consumed_modifiers = set()
+        self._recording_session = RecordingSession(
+            backend, log_message=self._log_message
+        )
         self._declarations = {
             declaration.name: declaration
             for declaration in declarations_from_modules(LAYER_MODULES)
@@ -216,6 +212,14 @@ class HidController:
         return self._last_input_at
 
     @property
+    def recording(self):
+        return self._recording_session.recording
+
+    @property
+    def record_quantization(self):
+        return self._recording_session.quantization
+
+    @property
     def bridge_available(self):
         bridge = self._bridge
         if bridge is None:
@@ -228,6 +232,10 @@ class HidController:
     def set_bridge(self, bridge):
         """Install the F1Bridge control surface used for audition notes."""
         self._bridge = bridge
+
+    def report_missing_bridge(self):
+        """Report the missing F1Bridge status (startup parity)."""
+        self._report_status(MISSING_BRIDGE_MESSAGE)
 
     def _available_bridge(self):
         return self._bridge if self.bridge_available else None
@@ -248,6 +256,8 @@ class HidController:
             self._handle_input_event(event)
         finally:
             self._handling_event = False
+            if self._settle_recording_context():
+                self._refresh_after_record_change()
             if self._refresh_pending:
                 self._refresh_pending = False
                 self._refresh_state()
@@ -509,35 +519,124 @@ class HidController:
         self._refresh_display()
 
     def _cycle_record_quantization(self):
-        current = safe_call(
-            self._backend.song_recording_quantization,
-            default=RECORD_QUANTIZATION_CYCLE[0],
+        failed = []
+
+        def report_status(message):
+            failed.append(message)
+            self._report_status(message)
+
+        self._recording_session.cycle_quantization(
+            self._display.show, report_status
         )
-        if current not in RECORD_QUANTIZATION_CYCLE:
-            current = RECORD_QUANTIZATION_CYCLE[0]
-        index = RECORD_QUANTIZATION_CYCLE.index(current)
-        quantization = RECORD_QUANTIZATION_CYCLE[
-            (index + 1) % len(RECORD_QUANTIZATION_CYCLE)
-        ]
-        if not safe_bool(
-            self._backend.set_song_recording_quantization, quantization
-        ):
-            self._report_status(QUANTIZATION_FAILED_MESSAGE)
+        if failed:
             return
-        self._display.show(RECORD_QUANTIZATION_DISPLAY_CODES[quantization])
         self._show_info(
-            "F1: Record quantization — %s" % quantization.value
+            "F1: Record quantization — %s"
+            % self._recording_session.quantization.value
         )
 
-    def _toggle_session_record(self):
-        enabled = not safe_bool(self._backend.song_session_record)
-        if not safe_bool(self._backend.set_song_session_record, enabled):
-            self._report_status(RECORD_FAILED_MESSAGE)
-            return
-        self._render_button_leds()
-        self._show_info(
-            "F1: Record %s" % ("on" if enabled else "off")
+    def _recording_blocked_by_layer(self):
+        handler = self._active_handler()
+        allowed = safe_call(
+            getattr(handler, "recording_available", None), default=True
         )
+        return not bool(allowed)
+
+    def _toggle_session_record(self):
+        if self._recording_blocked_by_layer():
+            self._report_status(RECORD_STEPS_MODE_MESSAGE)
+            return
+        if self._recording_session.recording:
+            if self._stop_recording():
+                self._refresh_after_record_change()
+            return
+        self._begin_recording()
+
+    def _begin_recording(self):
+        backend = self._backend
+        clip_state = safe_call(backend.selected_clip_state, default=None)
+        if not isinstance(clip_state, SelectedClipState):
+            clip_state = SelectedClipState(ClipKind.NONE)
+        was_empty = clip_state.kind is ClipKind.EMPTY
+        track_mode = safe_call(backend.selected_track_mode, default=None)
+        if not isinstance(track_mode, TrackMode):
+            track_mode = TrackMode.NONE
+        sequencer = self._handlers.get("SEQUENCER")
+        record_length = safe_call(
+            getattr(sequencer, "pending_record_length", None), default=None
+        )
+        if record_length is None:
+            record_length = BAR_BEATS
+        if not self._recording_session.begin(
+            track_mode,
+            clip_state,
+            self._report_status,
+            record_length=record_length,
+        ):
+            return
+        if was_empty:
+            new_state = safe_call(
+                backend.selected_clip_state, default=None
+            )
+            if (
+                isinstance(new_state, SelectedClipState)
+                and new_state.kind is ClipKind.MIDI
+            ):
+                sequencer = self._handlers.get("SEQUENCER")
+                apply_scale = getattr(
+                    sequencer, "apply_pending_scale_to_selected_clip", None
+                )
+                if callable(apply_scale):
+                    safe_call(apply_scale)
+        self._refresh_after_record_change()
+        if not self.bridge_available:
+            self._report_status(MISSING_BRIDGE_MESSAGE)
+
+    def _stop_recording(self):
+        if not self._recording_session.stop(self._report_status):
+            return False
+        self._render_button_leds()
+        return True
+
+    def _refresh_after_record_change(self):
+        self._active_handler().refresh()
+        self._render_feedback()
+
+    def _handle_record_context_change(self):
+        if self._recording_session.handle_context_change(
+            self._report_status
+        ):
+            self._render_button_leds()
+            return True
+        return False
+
+    def _recording_context_invalid(self):
+        track_mode = safe_call(
+            self._backend.selected_track_mode, default=None
+        )
+        if not isinstance(track_mode, TrackMode):
+            track_mode = TrackMode.NONE
+        clip_state = safe_call(
+            self._backend.selected_clip_state, default=None
+        )
+        if not isinstance(clip_state, SelectedClipState):
+            clip_state = SelectedClipState(ClipKind.NONE)
+        return (
+            track_mode is TrackMode.NONE
+            or clip_state.kind not in (ClipKind.EMPTY, ClipKind.MIDI)
+        )
+
+    def _settle_recording_context(self):
+        changed = self._handle_record_context_change()
+        if not self._recording_session.recording:
+            return changed
+        if (
+            self._recording_blocked_by_layer()
+            or self._recording_context_invalid()
+        ):
+            if self._stop_recording():
+                changed = True
+        return changed
 
     def _undo_last_action(self):
         if not safe_bool(self._backend.undo):
@@ -641,6 +740,7 @@ class HidController:
         self._active_handler().render_bottom_leds(self._surface)
 
     def _refresh_state(self):
+        self._settle_recording_context()
         self._active_handler().refresh()
         self._render_feedback()
         self._refresh_display()
@@ -676,6 +776,9 @@ class HidController:
 
     def tick(self):
         """Refresh LEDs from the backend and expire display transients."""
+        if self._settle_recording_context():
+            self._active_handler().refresh()
+            self._render_feedback()
         self._render_button_leds()
         self._active_handler().tick()
         self._refresh_display()
@@ -692,6 +795,8 @@ class HidController:
             return None
         if message == MISSING_BRIDGE_MESSAGE:
             return ERROR_CODE_BRIDGE
+        if message in (COPY_RECORDING_MESSAGE, LOOP_RECORDING_MESSAGE):
+            return ERROR_CODE_CLIP
         if message in (
             PARAMETER_WRITE_FAILED_MESSAGE,
             ROOT_WRITE_FAILED_MESSAGE,

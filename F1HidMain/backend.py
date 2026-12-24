@@ -1734,6 +1734,8 @@ class LomLiveBackend:
         target = finite_float(length_beats, -1.0)
         if target <= 0.0 or target > MAX_SEQUENCE_BEATS + 1e-6:
             return False
+        if self._slot_recording_or_queued(self._selected_clip_slot()):
+            return False
         clip = self._selected_clip()
         if clip is None or not _clip_is_midi(clip):
             return False
