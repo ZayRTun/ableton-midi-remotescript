@@ -118,6 +118,17 @@ def dim_rgb(rgb, factor=LAYER_DIM_FACTOR):
     )
 
 
+# Long-note continuation breathing (ticket 30): low-brightness variants of
+# the start event colours at three levels (slow triangular breathing).
+STEP_CONT_MATCHED_RGBS = tuple(
+    dim_rgb(STEP_MATCHED_RGB, factor) for factor in (0.20, 0.35, 0.50)
+)
+STEP_CONT_OTHER_RGBS = tuple(
+    dim_rgb(STEP_OTHER_DIM_BLUE_RGB, factor)
+    for factor in (0.20, 0.35, 0.50)
+)
+
+
 def _channels_8bit(rgb):
     return ((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF)
 
