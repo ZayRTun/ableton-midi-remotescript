@@ -1,0 +1,613 @@
+# F1HidMain hardware verification and manual checklist
+
+Date: 2026-12-24
+
+## Status summary
+
+- **Verified automatically in this session:** helper build and Rust unit
+  tests, full Python suite, helper device enumeration, help output, real-F1
+  `--test-lights` frame writes (HID reports accepted), bridge `READY`/`PONG`
+  handshake and frame-command writes to the real F1, stdin-close and
+  SIGINT/SIGTERM/quit cleanup exit paths, invalid-command and missing-IAC
+  error paths, `--fps 30` bridge mode, and helper/controller performance
+  measurements (see [f1hidmain-performance.md](f1hidmain-performance.md)).
+- **Verified only by automated headless/Live-shell/fake-helper tests:**
+  `F1HidMain` script loading/shell registration, input translation,
+  all layer mappings/gestures, display/feedback rendering, Live-show
+  safeguards, error-code latching, and helper restart/resend logic. The
+  worktree package was **not installed or loaded in Ableton Live** during
+  this session (Live 12.4.17 was running with the legacy `F1Main` +
+  `F1Bridge` scripts instead).
+- **Not hardware/human-verified in this session (manual checklist below):**
+  physical button/pad/knob/fader input delivery and gestures, audible
+  F1Bridge notes/recording, visible LED/display colours and orientation,
+  hotplug/unplug/reconnect, 60 Hz visual flicker stability, real Live LOM
+  behavior/latency, and all Live end-to-end interactions.
+
+Environment:
+
+- macOS 27.2.1 (build 26B131), Apple M1 Pro, 8 cores (shared machine).
+- Traktor Kontrol F1 connected in native mode: serial `E56F529B`, USB
+  VID/PID `0x17CC/0x1120`, usage page `0xFF01` (from `ioreg` and helper
+  `--list`).
+- Live 12.4.17 running in the background with the legacy `F1Main` and
+  `F1Bridge` Remote Scripts (and legacy `F1Main/f1-hid-helper`); do not
+  confuse this with `F1HidMain` being loaded.
+- macOS **Input Monitoring** permission was **not granted** to the worktree
+  helper binary during these runs, so input-report delivery to the helper
+  could not be verified here (`warning: Input Monitoring is not granted...`).
+
+## A. Recorded automatic/helper verification evidence
+
+Commands were run from worktree root
+`/Users/zayar/py_code/ableton-12-remotescript/worktrees/f1hidmain-ticket-34`
+on branch `ticket/34`.
+
+### A1. Build and test suites
+
+| Command | Observed result |
+|---|---|
+| `bash F1HidMain/build_helper.sh` | Compiled release crate and printed `Built .../F1HidMain/f1-hid-helper`; exit 0. Binary `F1HidMain/f1-hid-helper` is gitignored. |
+| `cd F1HidMain/helper && cargo test` | `15 passed; 0 failed` (includes new `loop_wait_hits_frame_and_keepalive_deadlines` test; 14 prior helper tests). |
+| `python3 -m unittest discover -s tests -q` | `Ran 1374 tests ... OK`. |
+
+### A2. Device detection/enumeration
+
+```text
+$ ioreg -p IOUSB -l -w 0 | grep -i -B2 -A10 "Kontrol F1"
+... "USB Product Name" = "Traktor Kontrol F1"
+    "kUSBSerialNumberString" = "E56F529B"
+    "idVendor" = 6092  (0x17CC)
+    "idProduct" = 4384 (0x1120)
+$ hidutil list | grep -i "17cc\|1120\|kontrol\|f1"
+0x17cc   0x1120    0x2130000  65281     0     0x1001393be USB AppleUserHIDDevice Traktor Kontrol F1 ...
+```
+
+```text
+$ F1HidMain/f1-hid-helper --list
+warning: Input Monitoring is not granted. Grant it in System Settings > Privacy & Security > Input Monitoring.
+0: serial=E56F529B product=Traktor Kontrol F1 usage_page=0xFF01 usage=0x0
+EXIT=0
+```
+
+`usage_page=0xFF01` confirms the connected F1 is in native HID mode.
+
+### A3. Help and debug modes
+
+```text
+$ F1HidMain/f1-hid-helper --help        # EXIT=0
+f1-hid-helper: dumb HID bridge for F1HidMain
+modes:
+  (bridge)                 read frame commands on stdin, send inputs as MIDI (default)
+  --watch                 print decoded controls to stdout (no MIDI)
+  --test-lights           cycle pads, display segments and button LEDs
+  --list                  list matching F1 HID interfaces
+options:
+  --seize                 open the HID device exclusively
+  --midi <substring>      CoreMIDI destination (default "IAC Driver Bus 1")
+  --channel <0-15>        MIDI channel (default 12)
+  --fps <1-240>            output frame rate (default 60; use 30 if 60 flickers)
+  --interval-ms <ms>      delay between --test-lights steps (default 600)
+  --verbose, -v           log events and commands to stderr
+  --help, -h              this help
+```
+
+`--watch` ran for 3 s, attached the real F1 and exited 0 on SIGINT:
+
+```text
+$ F1HidMain/f1-hid-helper --watch --verbose
+warning: Input Monitoring is not granted. ...
+watching F1 HID input (Ctrl-C to stop); no MIDI is sent
+attached F1 E56F529B
+```
+
+No decoded input lines appeared because no physical control was pressed and
+Input Monitoring was not granted. Input decoding itself is covered by Rust
+unit tests (`decodes_input_report`, `rejects_bad_input_reports`,
+`maps_controls_to_fixed_ccs`, `analog14_emits_only_on_change`,
+`encoder_delta_wraps_and_clamps`, etc.).
+
+Real-F1 light test (output report writes accepted by the device):
+
+```text
+$ F1HidMain/f1-hid-helper --test-lights --interval-ms 120
+warning: Input Monitoring is not granted. ...
+F1 E56F529B test lights
+[1/11] all display segments on
+[2/11] display glyphs L / r
+[3/11] pads red
+[4/11] pads green
+[5/11] pads blue
+[6/11] pads white
+[7/11] pad corners: top-left red, top-right green, bottom-left blue, bottom-right white
+[8/11] top buttons on
+[9/11] bottom buttons LED a only
+[10/11] bottom buttons LED b only
+[11/11] all off
+done
+EXIT=0
+```
+
+The helper wrote every 81-byte output report to the real F1 without error;
+visual colour/orientation confirmation remains a human checklist item.
+
+### A4. Bridge mode handshake, frame writes and error paths
+
+```text
+$ printf 'ping\ndisp 55 121 0 0 127\npad 0 127 0 0\npad 15 0 127 0\nbtn shift 127\nbottom 1 127 0\nresend\nping\nquit\n' | \
+    F1HidMain/f1-hid-helper --verbose
+warning: Input Monitoring is not granted. ...
+READY midi=IAC Driver Bus 1
+PONG
+ok disp 55 121 0 0 127
+ok pad 0 127 0 0
+ok pad 15 0 127 0
+ok btn shift 127
+ok bottom 1 127 0
+ok resend
+PONG
+attached F1 E56F529B
+EXIT=0
+```
+
+- `READY midi=IAC Driver Bus 1` confirms CoreMIDI found the `IAC Driver
+  Bus 1` destination and the helper sent input-side setup successfully.
+- All frame commands were accepted (`ok ...`) and the helper attached the
+  real F1 (`attached F1 E56F529B`) and wrote the frames.
+- `ping` -> `PONG` works; `quit` exits 0 and writes the all-off frame on the
+  exit path.
+
+Exit/cleanup paths exercised on the running helper after attach:
+
+| Scenario | Observed |
+|---|---|
+| stdin EOF after `pad`/`disp` commands (after attach) | helper exited 0; both commands `ok`; clear-frame exit path executed. |
+| SIGTERM after attach | helper exited 0. |
+| SIGINT after attach | helper exited 0. |
+| `quit` after `ping` | `PONG`, exit 0 (stdin close path too). |
+| malformed/out-of-range commands then `ping`/`quit` | `ERROR malformed command: bogus command`, `ERROR pad index out of range 0..15: 99`, then `PONG`, exit 0; helper stayed alive. |
+| `--midi "No Such Destination XYZ"` | exit 1; `error: no MIDI destination matches "No Such Destination XYZ"; available destinations: ["IAC Driver Bus 1", "IAC Driver from_python"]` (also confirms both IAC ports exist). |
+| `printf 'ping\npad 0 127 0 0\nquit\n' \| helper --fps 30` | `READY midi=IAC Driver Bus 1`, `PONG`, exit 0. |
+
+### A5. Performance measurements (summary)
+
+Full methodology/results are in
+[f1hidmain-performance.md](f1hidmain-performance.md). Key figures (real F1
+attached, sequential runs):
+
+| Run | Result |
+|---|---|
+| Idle 10 s | 0.093 s helper CPU (0.93% of one core), 7.75 MB max RSS, exit 0. |
+| 60 Hz stream 10 s (600 frames / 11,400 commands, all 16 pads animated every frame) | Driver achieved 60.07 Hz; helper CPU 0.297 s (2.98% of one core), 7.78 MB max RSS, exit 0, no errors. |
+| 30 Hz fallback (`--fps 30`) 10 s (300 frames / 5,700 commands) | Driver achieved 30.09 Hz; helper CPU 0.191 s (1.92%), 7.73 MB max RSS, exit 0, no errors. |
+| `--verbose` 60 Hz 3 s | 3,420 `ok` lines (one per command), `attached F1 E56F529B`, zero errors/write failures, exit 0. |
+| 200k-update burst | 200,000 frame updates accepted in 0.183 s (~1.09M lines/s); 7.56 MB max RSS; exit 0. |
+| Python `HidController.handle` (Python 3.11.15, fake backend/surface) | Medians 6-286 µs per representative gesture (e.g. Session pad tap 204 µs, SHIFT layer switch 286 µs, Steps pad commit 195 µs, Device 14-bit knob 20 µs, Refresh render 168 µs); max outliers up to ~9.4 ms from GC/scheduler. |
+
+Scheduling audit fix: a fixed 10 ms run-loop poll was quantizing dirty frame
+writes (20 ms / ~50 Hz at the 60 Hz target, 40 ms / ~25 Hz at 30 Hz). The
+helper now computes the next deadline, wakes the run loop from the stdin
+thread, and clamps waits to 10 ms; the Rust scheduling test asserts exact
+16/33/4 ms offsets for 60/30/240 FPS. Actual USB write timestamps are not
+instrumented; verbose command acceptance and zero write errors are the
+available hardware write evidence.
+
+### A6. Not verified automatically (must be done by a human)
+
+- Physical input reports arriving from the F1 (`--watch` and bridge MIDI
+  input) — currently blocked by macOS Input Monitoring permission and absence
+  of physical interaction; verify `--watch --verbose` prints events after
+  granting permission and pressing controls.
+- Visual LED/display colours, orientation, pad rows/columns, brightness,
+  flicker, and display glyph/dot legibility on the physical F1.
+- Any actual `F1HidMain` load in Ableton Live (Control Surface row,
+  `Log.txt` lines, LOM behavior, timing, recording).
+- Physical hotplug/unplug/reconnect behavior.
+- All manual gestures and audible F1Bridge audition/recording.
+
+## B. Manual hardware/Live verification checklist (human required)
+
+Tick only after observing the real F1 and Live. Record observed colours,
+display values, status texts, timing, and Log.txt excerpts in section B13.
+
+### B0. Setup and test material
+
+- [ ] `F1HidMain` copied with built `f1-hid-helper`; new Control Surface row
+  configured `Input = IAC Driver (Bus 1)`, `Output = None`; `F1Bridge` row
+  unchanged (`Input/Output = None`); old `F1Main` row disabled/removed.
+- [ ] IAC Driver online with `Bus 1` and `from_python`; MIDI Ports has
+  `IAC Driver (Bus 1)` input enabled (Track off) and `IAC Driver
+  (from_python)` input Track ON.
+- [ ] F1 native mode confirmed (`--list` usage_page `0xFF01`), Controller
+  Editor/Traktor quit, `NIHardwareAgent` disabled, macOS **Input
+  Monitoring** granted to the helper/Live/terminal.
+- [ ] Test Set prepared: a MIDI track with a Drum Rack (populated pads),
+  a MIDI track with a melodic device (e.g. Drift), an audio track with an
+  audio clip, an empty MIDI track with no devices, at least 4 tracks/scenes,
+  clips with distinct clip colours, and a target track routed from
+  `IAC Driver (from_python)` / Monitor In / Armed / audible for F1Bridge.
+
+### B1. Install, helper startup and debug modes
+
+- [ ] Log.txt after Live loads: `F1HidMain: transport=hid
+  destination='IAC Driver Bus 1'`, `F1HidMain loaded controls=46`, status
+  `F1HidMain loaded`, no Python traceback; `F1Bridge: helper output ready ->
+  IAC Driver from_python` and `F1Bridge loaded` still present.
+- [ ] `F1HidMain/f1-hid-helper --test-lights --interval-ms 150`: observe
+  every step visually: all segments on; `L / r` glyphs; all pads red, green,
+  blue, white; pad corners top-left red, top-right green, bottom-left blue,
+  bottom-right white; top button LEDs on; bottom LED halves step through
+  A-only then B-only; final all-off. Confirms RGB order and row orientation.
+- [ ] `--watch --verbose`: pressing each pad/button and turning knobs,
+  faders and encoder prints the expected decoded lines and CCs (pads 0-15
+  row-major, buttons, 14-bit pairs, relative encoder, SHIFT as CC 47); no
+  MIDI is sent in watch mode.
+- [ ] Bridge mode manual: `READY midi=IAC Driver Bus 1`, `ping` -> `PONG`,
+  scripted `pad`/`btn`/`bottom`/`disp` commands change the F1, `quit` and
+  stdin close clear all lights; SIGINT/SIGTERM clear all lights.
+- [ ] Missing helper/IAC/device errors: temporarily rename helper or use a
+  bad `--midi`; confirm logged error texts from `docs/f1hidmain-setup.md`
+  and script stays loaded; restore.
+- [ ] With Live loaded, physically disconnect/reconnect the F1: helper logs
+  detach/release, reattach on reconnect, lights redraw and controls resume
+  without restarting Live.
+- [ ] With Live loaded, kill the helper process: next poll restarts it
+  (rate-limited ~2 s), logs `F1HidMain: HID helper restarted`, and pads/LEDs/
+  display repaint to current state.
+
+### B2. SHIFT layer menu and global input policy
+
+- [ ] Startup always enters Session layer (clip grid), not a previously used
+  layer; layer/sub-mode/window state resets on Live reload.
+- [ ] Hold SHIFT: top row pads show Session **green**, Mixer/Track **blue**,
+  Device **amber**, Sequencer **fuchsia**; active layer pad bright, other
+  three dim; remaining 12 pads off; SHIFT LED bright only while held; display
+  shows the layer number (1-4); status shows `F1: Layer — <name>`.
+- [ ] Press a layer pad while SHIFT held: that layer latches; display/status
+  confirm; releasing SHIFT returns all pads to the new layer; pressing SHIFT
+  alone and releasing does nothing else; only one modifier can be active and
+  its LED is bright.
+- [ ] Changing layers cancels uncommitted step holds/drafts, releases
+  audition notes, and leaves no partial clip edits; no automatic layer jump
+  when Live selection/context changes.
+- [ ] Tap/hold policy: non-modifier buttons fire on press (e.g. SYNC, QUANT,
+  S2 in Steps); modifier-role buttons fire their tap on release unless
+  consumed (e.g. Session BROWSE/CAPTURE/REVERSE, Sequencer TYPE/S1/S3/S4/
+  SIZE, Mixer/Device BROWSE); pads react on press immediately.
+- [ ] Reserved controls do nothing and keep normal LED state: Session
+  BROWSE tap, Mixer BROWSE/SIZE taps, Device BROWSE tap and S1-S4.
+
+### B3. Session layer (clip grid and mixer)
+
+- [ ] Grid shows a 4x4 window of regular tracks/scenes; top-left pad = first
+  visible track/scene; clips show exact Live clip colours; clips without a
+  usable colour fall back to track colour then dim white; empty slots off.
+- [ ] Tap an occupied clip pad: launches/restarts under Live launch
+  quantization; selected/highlighted clip follows; playing clip full
+  brightness, stopped clip about 25% brightness, queued clip beat-synced
+  brightness pulse, recording clip red beat-synced pulse.
+- [ ] Tap an empty MIDI clip slot pad: creates a 1-bar MIDI clip and targets
+  it; status `F1: Created 1-bar clip — <Track> / Scene <N>`; empty audio/
+  unsupported slot gives safe status and no crash.
+- [ ] `BROWSE`+pad launches the scene across all regular tracks (not just
+  visible four lanes); `CAPTURE`+pad duplicates the clip to the first empty
+  same-track slot scanning forward with one wrap; `REVERSE`+pad deletes the
+  clip; recording/queued-to-record clip refuses duplicate/delete with status.
+- [ ] Using two clip-grid modifiers together reports `F1: use one Clip Grid
+  modifier at a time` and does not act.
+- [ ] Faders control lane track volumes with value-scaling takeover (no
+  jumps), display `F1: <Track> Volume — <0-108>`, values above 108 clamp at
+  108/127; knobs control lane track sends for the active send slot; `SIZE`
+  tap cycles active send slots (wrapping) with display slot number and
+  `F1: Send slot N/M — <name>`; no sends reports `F1: no sends available`.
+- [ ] `S1`-`S4` stop lane clips; S LEDs show active clips and blink while a
+  stop is pending; encoder turn scrolls tracks; `BROWSE`+encoder scrolls
+  scenes; encoder push stops all clips (`F1: Stopped all clips`); window
+  offsets clamp and never auto-follow Live selection.
+- [ ] Session `SYNC` play/stop (LED follows live transport), `QUANT` cycles
+  recording quantization, `CAPTURE` record toggle, `REVERSE` undo, `TYPE`
+  toggles Clip/Device detail view (TYPE LED off hidden, dim Clip View, bright
+  Device View); `BROWSE` tap is inert.
+- [ ] Display transients last ~2 s then return to Session idle (active send
+  slot number, when sends exist); all static states stay calm (no idle
+  animation).
+
+### B4. Mixer/Track layer
+
+- [ ] Pads form four lane columns; physical rows bottom-to-top are Arm
+  (red), Solo (blue), Activator/Mute (amber), Select Track (white); engaged/
+  selected pads bright, other populated pads dim, empty lanes off/inert with
+  `F1: no track in this lane`.
+- [ ] Tapping Arm/Solo/Activator toggles the Live track state on the correct
+  lane; status `F1: <Track> Arm/Solo/Track Activator ON/OFF`; Select Track
+  selects the Live track/context without recentering the window.
+- [ ] Faders control lane volumes (108/127 ceiling, value scaling); knobs
+  control lane pans (0-127 uncapped, value scaling); status/display show
+  track number and volume/pan; external Live changes refresh pad and S-LED
+  state on tick.
+- [ ] `S1`-`S4` stop lane clips with active/pending LED feedback; encoder
+  turn scrolls tracks; `BROWSE`+encoder scrolls scenes; encoder push stops
+  all clips; `SYNC`/`QUANT`/`CAPTURE`/`REVERSE`/`TYPE` keep their Session
+  jobs; `BROWSE` and `SIZE` taps are reserved/inert.
+- [ ] Display after transient returns to last Mixer value (no invented idle
+  glyph).
+
+### B5. Device layer
+
+- [ ] Top two pad rows select up to eight devices on the selected track:
+  populated slots dim blue, selected device bright white, empty slots off.
+- [ ] Bottom two pad rows select up to eight parameter banks of the selected
+  device: populated banks dim amber, selected bank bright white, empty off.
+- [ ] Device selection follows Live's selected/blue-hand device; with no
+  blue-hand device it falls back to the first device with real parameters
+  (including nested rack chains); Drum layers use the active drum pad's
+  chain context; missing devices/parameters show safe `F1:`/`F1HidMain:`
+  statuses without crashing.
+- [ ] `K1-K4`/`F1-F4` drive the eight parameters of the active bank
+  (positions 1-4 / 5-8) with value-scaling takeover: no value jumps on
+  touch, first CC seeds physical position, re-engaging after bank/device/
+  track change never jumps; continuous parameters show 0-127 and status name;
+  quantized parameters step through options showing option number and option
+  name; write failures keep coherent state and report
+  `F1HidMain: failed to set device parameter`.
+- [ ] Drift device shows three curated personal banks (`Osc 1 + Amp Env`,
+  `Filter + Filter Env`, `Osc 2 + Character`) then compacted `Default 1...`
+  banks; other devices show automatic default banks; utility parameters
+  `Device On`/`Device Active` are absent; bank memory is per track+device
+  (restore, start bank 1, clamp when parameter count changes).
+- [ ] Encoder turn scrolls the device window only when more than eight
+  devices exist; `BROWSE`+encoder scrolls the bank window only when more
+  than eight banks exist; both show window status messages.
+- [ ] Encoder push toggles the selected device on/off (`F1: <device> on/off`,
+  failure status); `SIZE` tap cycles parameter banks (wrapping) showing bank
+  number; `TYPE` toggles Clip/Device detail view; `BROWSE` tap and `S1-S4`
+  are reserved; `SYNC`/`QUANT`/`CAPTURE`/`REVERSE` keep their shared jobs.
+- [ ] Device display idle shows the active parameter bank number.
+
+### B6. Sequencer layer — Keys view (Melodic)
+
+- [ ] `BROWSE` tap toggles Keys/Steps; entering Keys shows `KE` on display
+  and status `F1: Keys view — <scale summary>`; entering Steps shows `St`
+  and `F1: Steps view`; BROWSE LED bright in Steps, off in Keys.
+- [ ] Melodic Keys 16-pad window starts at C3/MIDI 60 (octave 3 scale root
+  for root C; bottom-left pad 1); pads ascend consecutive scale degrees
+  left-to-right, bottom-to-top; encoder turn scrolls across the full MIDI
+  0-127 range; default selection is bright white.
+- [ ] Scale-role colours are distinct from green and white: root warm
+  yellow, third cyan/teal, fifth fuchsia, seventh violet; bright when present
+  in the selected clip, dim when absent; non-role in-scale dim blue;
+  out-of-range/empty off. No green/cyan confusion.
+- [ ] Scale catalog has three banks; selecting a root/scale writes the
+  selected clip's root/scale (never global Song root/scale); new empty MIDI
+  clips created later inherit the pending F1 scale/root; Chromatic runs in
+  F1-local mode and exits on clip change/external scale change; selected
+  scale already active is a safe no-op.
+- [ ] `TYPE` tap toggles Notes/Chords (TYPE LED state confirms); holding
+  `TYPE` ~0.5 s opens the Scale/Key overlay: pads 1-12 select roots C-B,
+  encoder cycles scales in the active bank, `S3`/`S4` switch scale banks,
+  `TYPE` tap exits; while open, conflicting controls report status and do
+  nothing; overlay only opens in Melodic Keys (not Drum/Steps).
+- [ ] `S1` cycles chord formulas; `S2` cycles inversions 0-2; status/display
+  report formula/inversion; scale-bound families (8) and Chromatic families
+  (15) behave; selected chord voicing matches pad highlight; `S3`/`S4` jump
+  the whole 16-note window down/up one octave keeping pad position and show
+  octave status/display, with limit/wrap behavior as expected.
+- [ ] `S1`/`S2` in Drum Keys are reserved (no chord editing); `S3`/`S4` act
+  as drum octave/page controls (see B7).
+- [ ] Pad tap selects and auditions the note/chord through F1Bridge (note
+  on/off audible on routed target track; release stops note); encoder push
+  auditions the active selection; empty/unsupported targets give safe
+  status; missing F1Bridge reports `F1HidMain: F1Bridge control surface not
+  found; audition will be silent` and latches display `90` until the next
+  display action.
+- [ ] `K1-K4`/`F1-F4` stay live context device controls with value-scaling
+  takeover while in Keys view.
+
+### B7. Sequencer layer — Keys view (Drum)
+
+- [ ] On a Drum track, Keys shows a cyclic 16-note page anchored at C1/MIDI
+  36 (bottom-left local pad 1); local pad numbers 1-16 are shown on
+  display/status; populated pads not in clip are dim blue, populated pads
+  present in clip dim green, empty pads off, active populated pad bright
+  white.
+- [ ] Plain encoder turn moves selection one note at a time within the
+  current 16-note page, wrapping within the page and showing local pad
+  number 1-16; empty pads are selectable and encoder push gives
+  `F1HidMain: drum pad is empty` without crashing.
+- [ ] `S3`/`S4` tap jump the whole 16-note window down/up one octave keeping
+  the same local pad position, display the new window start note (including
+  dot convention >99/100-127), and show octave/status; repeated jumps wrap
+  through the documented page starts (`36↔52↔68↔84↔100↔116↔4↔20↔36`).
+- [ ] `S3`/`S4` + encoder turn jump 16-note drum pages, display the new page
+  start note and suppress the S page-select tap on release; S3/S4 do not
+  show octave-unavailable errors when held for page jumps.
+- [ ] Encoder push on a populated pad auditions it; layered voices at the
+  same step/selection behave consistently; drum rack detection works when
+  the Drum Rack is nested inside a rack chain.
+
+### B8. Sequencer layer — Steps view core
+
+- [ ] `BROWSE` from Keys enters Steps (`St`); pads are steps 1-16 of the
+  selected page; four pages cover 64 steps; display idle shows the current
+  page number 1-4; `S1`-`S4` tap page select 1-4 (S2 fires on press, S1/S3/S4
+  on release) with status `F1: Page N/4 — steps X-Y`.
+- [ ] Holding `S1` and turning the encoder changes loop length 16/32/48/64
+  with clamping and status `F1: Loop length ...`; `S1`+encoder push while
+  S1 held (no step held) copies extended pages (see B10); loop edits and copy
+  are refused/guarded on recording or queued-to-record clips.
+- [ ] `SIZE` tap toggles auto-follow with status `F1: Auto-follow ON/OFF`;
+  when ON the visible page follows the playing clip's page transitions,
+  locks while a step is held, and manual page tap turns auto-follow OFF.
+- [ ] Playhead pad is bright solid yellow on the playing selected clip's
+  current step; it follows the clip loop/wrap correctly and takes priority
+  over continuation/white; a recording/armed selected clip shows red; no
+  idle animation appears when nothing is playing.
+- [ ] Step colours: held/active selection bright white; occupied matching
+  the active selection bright green; occupied other-notes dim blue; occupied
+  outside current loop very dim grey; playhead bright yellow; recording/
+  armed red; long-note continuation steps breathe low brightness in the
+  start event's content colour.
+- [ ] Pressing a step pad reacts immediately; releasing without any other
+  interaction toggles the step (empty step adds active selection, occupied
+  step clears), committed as one undo action; empty-clip creation happens
+  once inside that same undo group.
+- [ ] Pressing a step pad then touching any knob/fader/encoder/S button
+  while held commits the draft on release as one undo action; no partial
+  writes occur before release; outside-loop occupied steps remain visible
+  and editable with a status message; invalid/no-target operations report
+  status.
+- [ ] `SIZE`+multiple step pads batch-toggles them; while multiple step pads
+  are held, knob/fader/encoder movement is ignored with status
+  `F1: Multi-step toggle — release step pads before editing`.
+- [ ] Step editing while a step is held: `K1` Velocity, `K2` Gate
+  (25%/50%/75% sub-steps, whole steps 1-16, Slide in Melodic), `K3` Nudge
+  0-99, `K4` Ratchet 1-4; display/status identify step and parameter;
+  Gate/Ratchet readback/caps and ratchet velocity ramp to 50% at last hit
+  behave; `F1-F4` stay live device parameters; encoder edits Pitch
+  diatonically on Melodic tracks (updating active selection and Keys
+  window) or drum voice/page on Drum tracks; relative movement never jumps.
+- [ ] `TYPE`+`S1`/`S2`/`S3`/`S4` assigns the preset target Velocity/Gate/
+  Nudge/Ratchet (works with or without a step held, persists in memory,
+  suppresses TYPE tap/overlay and S page-select; S LEDs show armed target
+  bright while TYPE held and others dim); no Pitch preset target exists.
+- [ ] While a step is held, `S1`-`S4` apply presets for the armed parameter:
+  Velocity 32/64/96/127; Gate 1/2/4/Slide (or 16 for Drum); Nudge 0/33/66/
+  99; Ratchet 1/2/3/4, with status confirmation; presets do not edit other
+  parameters.
+
+### B9. Long notes and dim-pad pick
+
+- [ ] On Melodic Notes/Chords, hold a start step pad and press a later end
+  step pad on the same 16-step page: range draft covers inclusive steps on
+  release; empty start creates active selection notes, occupied start keeps
+  its pitches; covered later events are cleared and start Gate spans the
+  inclusive length; one undo restores the original range; continuation pads
+  breathe in the start event colour with low brightness; status confirms
+  long-note range and commit/undo.
+- [ ] Invalid long-note ranges (end before/at start, other page) do nothing
+  except status; Drum tracks disable the long-note gesture with status and
+  suppress toggle; Gate remains editable on Drum via K2.
+- [ ] Dim-pad pick (Melodic): hold an occupied dim step (dim blue/grey) and
+  press encoder push -> auditions its notes and makes its exact notes the
+  active selection without modifying/clearing the step; on release the step
+  remains and turns bright because it matches the active selection; a
+  recognizable chord pick syncs chord formula/inversion so new steps reuse
+  the voicing; subsequent Pitch edits transpose diatonically and update the
+  Keys window/selection.
+- [ ] Dim-pad pick (Drum): hold a dim occupied step and encoder push cycles
+  through other voices present at that step across repeated pushes; step
+  content is not damaged; release keeps the step.
+- [ ] Encoder push on a bright, empty, or already-edited held step auditions
+  the held draft and marks it edited rather than picking/clobbering it.
+
+### B10. Page copy and extension
+
+- [ ] Prepare a clip with notes on page 1 (and for 32/48/64 targets, notes
+  across source pages); extend loop with `S1`+encoder then hold `S1` and
+  press encoder push (no step held) to copy source pages into target pages:
+  tiling map `16→32`, `16→48`, `32→64`, `48→64`, accumulating from the
+  original baseline on repeated extensions.
+- [ ] Copied notes preserve pitch/chords/drums/velocity/gate/slide/nudge/
+  ratchet/timing and non-F1 note fields; overlapping notes are untouched;
+  target pages are atomically replaced.
+- [ ] Status/display show copy result and pending-copy reminders; success
+  updates baseline; undo restores old target notes and pending state; copy
+  failure restores originals, keeps pending copy and reports failure;
+  recording/queued-to-record clips are refused; empty source/no pending copy
+  gives safe status; copy does nothing while a step is held; pending-copy
+  memory is per clip identity.
+
+### B11. Recording, playback and F1Bridge parity
+
+- [ ] `QUANT` cycles Live's recording quantization (while stopped stores
+  choice; applies on record or immediately if recording); display/status
+  confirm; failures report `F1HidMain:` and latched error code.
+- [ ] `CAPTURE` toggles recording from Keys/Select on a valid selected MIDI
+  slot: arms/restores the selected track, uses Live/recording length rules
+  (empty clip created as required), applies pending quantization, stops and
+  restores arm state; already-armed track stays armed; blocked in Steps with
+  `F1HidMain: record is only available in Select mode`; audio/empty slots
+  rejected with status; recording/queued clips refuse delete/duplicate/page
+  copy/loop edits.
+- [ ] F1Bridge audition/recording actually produces sound on the target
+  track (MIDI From `IAC Driver (from_python)`, Monitor In, Armed, instrument
+  audible); Log.txt shows `F1Bridge note on`/`note off`; missing F1Bridge
+  shows status/message and latched code `90` and recovers when F1Bridge is
+  enabled.
+- [ ] Playback/playhead: start playback and verify playhead moves correctly
+  across loop length/pages/loop origin; auto-follow follows page transitions
+  and locks while a step is held; manual page tap turns auto-follow off;
+  edited/copied clips keep note fields and loop length; selected clip
+  targeting follows Live's highlighted clip slot and manual clip selection
+  wins; audio/non-MIDI statuses are safe.
+
+### B12. Live-show safeguards and error paths
+
+- [ ] Panic: hold any controls/step/overlay/menu then press
+  `TYPE`+`ENCODER_PUSH` -> all held inputs/notes release, drafts cancelled,
+  display clears held transient, status `F1: Panic — released held controls`,
+  error code `96` latches on display until next display action; works across
+  all four layers and Keys/Steps/overlay; suppresses audition/pick/TYPE tap.
+- [ ] Watchdog: hold a pad/button/note without releasing for >8 s ->
+  held state/notes release automatically with
+  `F1HidMain: released stale input state` and latched code `96`; next input
+  works normally.
+- [ ] Disconnect cleanup: quit/disable the `F1HidMain` Control Surface row
+  or disconnect Live -> held notes/inputs release, session highlight hides,
+  helper stops, all F1 lights clear, no stuck notes/LEDs; reconnect/restore
+  reloads cleanly on Session.
+- [ ] Physical USB hotplug: unplug F1 while Live runs -> helper releases held
+  CCs (no stuck notes), pads/LEDs clear; replug -> helper reattaches
+  automatically, full state resumes without restarting Live.
+- [ ] Helper restart: kill helper while Live runs -> no crash, rate-limited
+  restart (~2 s), log `F1HidMain: HID helper restarted`, entire pad/LED/
+  display feedback resent; repeated failures log rate-limited status rather
+  than spamming.
+- [ ] Error-code latching and prefixes: trigger representative errors
+  (missing bridge 90, parameter/root/scale/loop write failure 91, clip-related
+  failure or copy/loop blocked by recording 93, record/quantization failure
+  94, transport/undo/detail/stop-all failure 95, panic/stale release 96,
+  other failure such as device select/toggle/track state/pan/scene launch 99); display
+  latches the code after transient and clears on next display action;
+  informational status is `F1: ...`, errors/blocked statuses are
+  `F1HidMain: ...`; Log.txt has no traceback. Check callback/log rate limiting
+  does not spam during rapid control changes.
+- [ ] Reserved controls and safe failure paths: pressing unused/reserved
+  controls (Session BROWSE tap; Mixer BROWSE/SIZE taps; Device BROWSE/S1-S4;
+  etc.) does nothing and leaves LEDs in their normal state; failed Live
+  operations show status/error instead of crashing or silently doing nothing.
+
+### B13. Performance, flicker and sign-off
+
+- [ ] 60 Hz animation stability on real F1/Live: run an animated state
+  (playing/queued clips, breathing long note, moving playhead) continuously
+  for at least 60 s; no visible flicker, LED resets/blanking, stuck pads, or
+  display glitches; helper stays alive (record helper CPU/RSS with
+  `ps -o pid=,pcpu=,rss=,time= -p <helper-pid>` and any observed issues).
+- [ ] Input latency: measure press-to-sound/feedback latency with physical
+  controls (e.g. `--watch --verbose` receipt plus timestamped MIDI monitor on
+  IAC Bus 1, and Live audio/visual observation); record typical and worst
+  values under the same 60 Hz animation load.
+- [ ] 30 Hz fallback if flicker appears: apply `--fps 30` as documented in
+  [f1hidmain-setup.md](f1hidmain-setup.md) (installed `main.py` args or
+  manual helper test), restart/toggle row, verify visuals stabilize with no
+  flicker/blanking, record observations. Confirm normal 60 Hz works on the
+  test unit.
+- [ ] Record a summary of hardware results here (date, unit serial, Live
+  version, pass/fail per section, observed latencies/CPU/RSS, flicker
+  observations, any deviations): ________________________________________.
+
+## C. Known verification status for this commit
+
+- Helper output frame path, debug modes, exit cleanup code path, error
+  handling, 60 Hz/30 Hz streams, coalescing burst, and host-side performance
+  were exercised on real F1 serial `E56F529B`.
+- Input-report hardware delivery, visual LED/display verification, Live
+  integration, hotplug, flicker, physical gestures, audible audition/
+  recording, and all manual checklist items remain pending human execution
+  because:
+  1. the worktree helper binary lacked macOS Input Monitoring permission;
+  2. no physical human interaction was performed (do not fake presses);
+  3. `F1HidMain` was intentionally kept in the worktree and not installed
+     into Live's User Library during automated work (Live 12.4.17 was running
+     the legacy `F1Main`/`F1Bridge` setup).
