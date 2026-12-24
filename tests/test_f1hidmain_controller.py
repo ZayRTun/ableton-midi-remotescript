@@ -171,6 +171,54 @@ class ShiftLayerMenuTests(ControllerTestCase):
             controller.handle(PadRelease(index=index))
         self.assertEqual(controller.active_layer, "SESSION")
 
+    def test_poll_tick_keeps_layer_menu_pads_visible_while_shift_held(self):
+        controller = self.make_controller()
+        for layer_index, layer in enumerate(LAYERS):
+            controller.handle(ButtonPress(name="SHIFT"))
+            controller.handle(PadPress(index=layer_index))
+            controller.handle(PadRelease(index=layer_index))
+            controller.handle(ButtonRelease(name="SHIFT"))
+            self.assertEqual(controller.active_layer, layer)
+            controller.handle(ButtonPress(name="SHIFT"))
+            self.assertEqual(
+                self.surface.pad_colours[layer_index],
+                {
+                    "SESSION": PadColour.LAYER_SESSION,
+                    "MIXER": PadColour.LAYER_MIXER,
+                    "DEVICE": PadColour.LAYER_DEVICE,
+                    "SEQUENCER": PadColour.LAYER_SEQUENCER,
+                }[layer],
+            )
+            for _ in range(3):
+                controller.tick()
+            expected = (
+                PadColour.LAYER_SESSION,
+                PadColour.LAYER_MIXER,
+                PadColour.LAYER_DEVICE,
+                PadColour.LAYER_SEQUENCER,
+            )
+            for index in range(4):
+                expected_colour = (
+                    expected[index]
+                    if index == layer_index
+                    else {
+                        "SESSION": PadColour.LAYER_SESSION_DIM,
+                        "MIXER": PadColour.LAYER_MIXER_DIM,
+                        "DEVICE": PadColour.LAYER_DEVICE_DIM,
+                        "SEQUENCER": PadColour.LAYER_SEQUENCER_DIM,
+                    }[LAYERS[index]]
+                )
+                self.assertEqual(
+                    self.surface.pad_colours[index],
+                    expected_colour,
+                    "layer %s pad %d after tick" % (layer, index),
+                )
+            for index in range(4, 16):
+                self.assertEqual(
+                    self.surface.pad_colours[index], PadColour.OFF
+                )
+            controller.handle(ButtonRelease(name="SHIFT"))
+
     def test_pads_without_shift_are_owned_by_the_session_grid(self):
         controller = self.make_controller()
         controller.handle(PadPress(index=0))

@@ -892,7 +892,10 @@ class HidController:
             self._active_handler().refresh()
             self._render_feedback()
         self._render_button_leds()
-        self._active_handler().tick()
+        if not self._shift_held:
+            # The SHIFT layer menu is exclusive: layer ticks must not
+            # repaint their pads over the menu while SHIFT is held.
+            self._active_handler().tick()
         self._refresh_display()
 
     # -- status reporting --------------------------------------------------------
