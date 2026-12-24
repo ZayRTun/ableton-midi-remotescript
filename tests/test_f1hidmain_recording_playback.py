@@ -1350,6 +1350,56 @@ class ClipNoteFieldPreservationTests(RecordingPlaybackTestCase):
         self.assertAlmostEqual(first.velocity_deviation, 12.0)
         self.assertAlmostEqual(first.release_velocity, 80.0)
 
+    def test_long_note_occupied_start_preserves_non_f1_fields(self):
+        song, track, _, _ = make_melodic_song()
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        clip = slot.clip
+        clip.add_new_notes(
+            {
+                "notes": [
+                    note(
+                        60,
+                        0.0,
+                        velocity=77,
+                        mute=True,
+                        probability=0.5,
+                        velocity_deviation=5.0,
+                        release_velocity=99.0,
+                    ),
+                    note(
+                        64,
+                        0.25,
+                        velocity=88,
+                        mute=False,
+                        probability=0.25,
+                        velocity_deviation=1.0,
+                        release_velocity=30.0,
+                    ),
+                    note(67, 0.5),
+                ]
+            }
+        )
+        start_id = clip.notes[0].id
+        self.make_controller(song=song)
+        self.enter_steps()
+        self.pad_press(0)
+        self.pad_press(2)
+        self.assertEqual(self.steps.long_note_range.length_steps, 3)
+        self.pad_release(2)
+        self.pad_release(0)
+        self.assertEqual(len(clip.notes), 1)
+        kept = clip.notes[0]
+        self.assertEqual(kept.id, start_id)
+        self.assertEqual(kept.pitch, 60)
+        self.assertAlmostEqual(kept.start_time, 0.0)
+        self.assertAlmostEqual(kept.duration, 0.75)
+        self.assertEqual(kept.velocity, 77)
+        self.assertTrue(kept.mute)
+        self.assertAlmostEqual(kept.probability, 0.5)
+        self.assertAlmostEqual(kept.velocity_deviation, 5.0)
+        self.assertAlmostEqual(kept.release_velocity, 99.0)
+
     def test_backend_update_preserves_non_f1_fields_when_omitted(self):
         song, track, slot = self.make_rich_clip_song()
         clip = slot.clip
