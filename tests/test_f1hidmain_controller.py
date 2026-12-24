@@ -14,6 +14,7 @@ from F1HidMain.controller import (
     ERROR_CODE_ACTION,
     HidController,
     LAYERS,
+    RECORD_FAILED_MESSAGE,
     RECORD_QUANTIZATION_CYCLE,
     RECORD_QUANTIZATION_DISPLAY_CODES,
 )
@@ -29,7 +30,7 @@ from F1HidMain.events import (
 )
 from F1HidMain.feedback import LedState, PadColour
 from tests.fakes.f1hid import FakeSurfaceOutput
-from tests.fakes.live import FakeSong
+from tests.fakes.live import FakeDevice, FakeSong, FakeTrack
 
 
 class FakeBridge:
@@ -94,6 +95,16 @@ class ControllerTestCase(unittest.TestCase):
     def tap(self, name):
         self.press(name)
         self.release(name)
+
+    def make_record_song(self):
+        track = FakeTrack(
+            name="Synth",
+            devices=[FakeDevice(name="Drift")],
+            clip_slots_count=1,
+        )
+        song = FakeSong(tracks=[track])
+        song.select_track(track)
+        return song, track
 
 
 class ShiftLayerMenuTests(ControllerTestCase):
@@ -185,15 +196,17 @@ class ModifierPolicyTests(ControllerTestCase):
     """Tap/hold policy and the single active modifier with bright LED."""
 
     def test_modifier_consumed_by_pad_press_does_not_fire_tap(self):
-        controller = self.make_controller()
+        song, track = self.make_record_song()
+        controller = self.make_controller(song=song)
         self.press("CAPTURE")
         self.assertEqual(controller.active_modifier, "CAPTURE")
-        # Empty song: the pad gesture is reserved, but it still consumes
-        # the modifier, so the release must not toggle session record.
+        # The pad gesture consumes the modifier, so the release must not
+        # toggle session record.
         controller.handle(PadPress(index=0))
         self.assertIsNone(controller.active_modifier)
         self.release("CAPTURE")
         self.assertFalse(self.song.session_record)
+        self.assertFalse(controller.recording)
         self.assertTrue(self.surface.is_off("CAPTURE"))
 
     def test_modifier_consumed_by_knob_event_does_not_fire_tap(self):
@@ -213,7 +226,8 @@ class ModifierPolicyTests(ControllerTestCase):
         )
 
     def test_only_one_modifier_active_at_a_time(self):
-        controller = self.make_controller()
+        song, track = self.make_record_song()
+        controller = self.make_controller(song=song)
         self.press("CAPTURE")
         self.press("BROWSE")
         self.assertEqual(controller.active_modifier, "CAPTURE")
@@ -234,13 +248,15 @@ class ModifierPolicyTests(ControllerTestCase):
 
     def test_capture_fires_on_press_in_mixer_layer(self):
         # MIXER has no CAPTURE modifier role, so its tap fires on press.
-        controller = self.make_controller()
+        song, track = self.make_record_song()
+        controller = self.make_controller(song=song)
         controller.handle(ButtonPress(name="SHIFT"))
         controller.handle(PadPress(index=1))
         controller.handle(ButtonRelease(name="SHIFT"))
         self.assertEqual(controller.active_layer, "MIXER")
         self.press("CAPTURE")
         self.assertTrue(self.song.session_record)
+        self.assertTrue(controller.recording)
         self.assertIsNone(controller.active_modifier)
 
     def test_layer_menu_is_exclusive_for_buttons(self):
@@ -334,45 +350,54 @@ class TransportButtonTests(ControllerTestCase):
     def test_capture_toggles_session_record_and_led(self):
         # CAPTURE has a modifier role in Session, so its tap fires on
         # release unless a pad/encoder gesture consumed it first.
-        controller = self.make_controller()
+        song, track = self.make_record_song()
+        controller = self.make_controller(song=song)
         self.press("CAPTURE")
         self.assertFalse(self.song.session_record)
         self.assertTrue(self.surface.is_bright("CAPTURE"))
         self.release("CAPTURE")
         self.assertTrue(self.song.session_record)
         self.assertTrue(self.surface.is_bright("CAPTURE"))
+        self.assertEqual(
+            [tuple((note.pitch, note.start_time)) for note in track.clip_slots[0].clip.notes],
+            [],
+        )
         self.tap("CAPTURE")
         self.assertFalse(self.song.session_record)
         self.assertTrue(self.surface.is_off("CAPTURE"))
 
     def test_capture_press_alone_does_not_toggle_record(self):
-        controller = self.make_controller()
+        song, track = self.make_record_song()
+        controller = self.make_controller(song=song)
         self.press("CAPTURE")
         self.assertFalse(self.song.session_record)
         self.release("CAPTURE")
         self.assertTrue(self.song.session_record)
 
     def test_record_failure_reports_error(self):
-        song = FakeSong()
+        song, track = self.make_record_song()
         controller = self.make_controller(
             backend=FailingRecordBackend(song)
         )
         self.tap("CAPTURE")
-        self.assertTrue(
-            any(
-                "failed" in message for message in self.surface.statuses
-            )
-        )
+        self.assertIn(RECORD_FAILED_MESSAGE, self.surface.statuses)
+        self.assertFalse(controller.recording)
+        self.assertFalse(self.song.session_record)
+        self.assertFalse(track.arm)
 
     def test_quant_cycles_record_quantization_with_display_code(self):
         controller = self.make_controller()
+        self.assertEqual(
+            controller.record_quantization,
+            RecordQuantization.SIXTEENTH,
+        )
         self.assertEqual(
             self.backend.song_recording_quantization(),
             RecordQuantization.SIXTEENTH,
         )
         controller.handle(ButtonPress(name="QUANT"))
         self.assertEqual(
-            self.backend.song_recording_quantization(),
+            controller.record_quantization,
             RecordQuantization.SIXTEENTH_TRIPLET,
         )
         self.assertEqual(
@@ -381,24 +406,39 @@ class TransportButtonTests(ControllerTestCase):
                 RecordQuantization.SIXTEENTH_TRIPLET
             ],
         )
-        # Cycling wraps back around to OFF after the full cycle.
+        # Cycling without recording leaves Live's quantization untouched.
+        self.assertEqual(
+            self.backend.song_recording_quantization(),
+            RecordQuantization.SIXTEENTH,
+        )
+        # Cycling wraps back around to the default after the full cycle.
         for _ in range(len(RECORD_QUANTIZATION_CYCLE) - 1):
             controller.handle(ButtonPress(name="QUANT"))
+        self.assertEqual(
+            controller.record_quantization,
+            RecordQuantization.SIXTEENTH,
+        )
         self.assertEqual(
             self.backend.song_recording_quantization(),
             RecordQuantization.SIXTEENTH,
         )
 
     def test_quantization_failure_reports_error(self):
-        song = FakeSong()
+        song, track = self.make_record_song()
         controller = self.make_controller(
             backend=FailingQuantizationBackend(song)
         )
+        # Starting recording logs the failed initial quantization write and
+        # continues with the current Live quantization.
+        self.tap("CAPTURE")
+        self.assertTrue(controller.recording)
+        self.surface.statuses.clear()
         controller.handle(ButtonPress(name="QUANT"))
-        self.assertTrue(
-            any(
-                "failed" in message for message in self.surface.statuses
-            )
+        self.assertIn(RECORD_FAILED_MESSAGE, self.surface.statuses)
+        self.assertTrue(controller.recording)
+        self.assertEqual(
+            controller.record_quantization,
+            RecordQuantization.SIXTEENTH_TRIPLET,
         )
 
     def test_reverse_calls_undo(self):

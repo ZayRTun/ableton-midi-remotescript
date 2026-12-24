@@ -26,6 +26,7 @@ the same physical control.
 
 from .backend import TrackMode
 from .feedback import LedState
+from .safety import safe_call
 from .layers import (
     ACTION_LAYER_MENU,
     ACTION_RECORD_QUANTIZATION_CYCLE,
@@ -126,6 +127,25 @@ class SequencerLayerHandler(LayerHandler):
             self._keys.tick()
         else:
             self._steps.tick()
+
+    # -- shared recording seams (ticket 32) --------------------------------
+
+    def recording_available(self):
+        # CAPTURE record is only available outside Steps (V2 Select mode).
+        return self._mode == KEYS_MODE
+
+    def pending_record_length(self):
+        return self._steps.pending_loop_beats
+
+    def apply_pending_scale_to_selected_clip(self):
+        backend_mode = safe_call(
+            self._context.backend.selected_track_mode,
+            default=TrackMode.NONE,
+        )
+        if backend_mode is not TrackMode.MELODIC:
+            return
+        self._model.ensure_working_initialized()
+        self._model.apply_working_scale_to_clip()
 
     # -- sub-mode switching ------------------------------------------------
 

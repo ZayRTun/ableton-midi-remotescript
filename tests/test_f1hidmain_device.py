@@ -617,7 +617,9 @@ class ReservedControlsTests(DeviceLayerTestCase):
         self.press(controller, "CAPTURE")
         self.assertTrue(self.song.session_record)
         self.press(controller, "TYPE")
-        self.assertEqual(self.backend.detail_view_state(), "device")
+        # Recording into the empty slot created a clip, so Detail opens on
+        # Clip View (the V2 detail-view rule prefers the clip when present).
+        self.assertEqual(self.backend.detail_view_state(), "clip")
         self.press(controller, "REVERSE")
         self.assertEqual(self.song.undo_calls, 1)
 

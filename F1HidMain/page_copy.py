@@ -111,6 +111,13 @@ def build_copied_notes(source_notes, baseline_pages, current_pages):
                     duration=float(note.duration),
                     velocity=int(note.velocity),
                     probability=float(note.probability),
+                    mute=bool(getattr(note, "mute", False)),
+                    velocity_deviation=float(
+                        getattr(note, "velocity_deviation", 0.0)
+                    ),
+                    release_velocity=float(
+                        getattr(note, "release_velocity", 64.0)
+                    ),
                 )
             )
     return tuple(copied)
@@ -125,6 +132,13 @@ def clone_notes(notes):
             duration=float(note.duration),
             velocity=int(note.velocity),
             probability=float(note.probability),
+            mute=bool(getattr(note, "mute", False)),
+            velocity_deviation=float(
+                getattr(note, "velocity_deviation", 0.0)
+            ),
+            release_velocity=float(
+                getattr(note, "release_velocity", 64.0)
+            ),
         )
         for note in notes
     )

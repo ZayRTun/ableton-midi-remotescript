@@ -133,6 +133,10 @@ STEP_PARAMETER_NO_TARGET_MESSAGE = (
 MULTI_STEP_EDIT_MESSAGE = (
     "F1: Multi-step toggle — release step pads before editing"
 )
+LOOP_RECORDING_MESSAGE = (
+    "F1HidMain: cannot change loop length while the selected clip slot "
+    "is recording"
+)
 PENDING_COPY_REMINDER_PREFIX = "F1: Pending page copy — "
 LONG_NOTE_DRUM_DISABLED_MESSAGE = (
     "F1: Long notes are disabled on Drum tracks"
@@ -517,6 +521,8 @@ class StepsSubMode(LayerHandler):
     def _should_inherit_working_loop(
         self, clip_loop, previous_clip_kind, selection_changed
     ):
+        if self._record_state_active():
+            return False
         if not self._working_loop_initialized:
             return False
         if self._model.clip_kind is not ClipKind.MIDI:
@@ -536,6 +542,9 @@ class StepsSubMode(LayerHandler):
         return current_steps == STEPS_PER_BAR
 
     def _apply_working_loop_length_to_selected_clip(self):
+        if self._record_state_active():
+            self._context.report_error(LOOP_RECORDING_MESSAGE)
+            return False
         if not self._working_loop_initialized:
             self._working_loop_steps = STEPS_PER_BAR
             self._working_loop_initialized = True
@@ -1538,6 +1547,9 @@ class StepsSubMode(LayerHandler):
     def _adjust_loop_length(self, delta):
         delta = int(delta)
         if delta == 0:
+            return
+        if self._record_state_active():
+            self._context.report_error(LOOP_RECORDING_MESSAGE)
             return
         pages = max(
             1,
