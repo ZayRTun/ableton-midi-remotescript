@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 F1Bridge/f1bridge-midi-helper
 F1Main/f1-hid-helper
+F1HidMain/f1-hid-helper
