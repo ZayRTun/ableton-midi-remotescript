@@ -46,8 +46,9 @@ Binary: `spikes/F1HidHelper/target/release/f1-hid-helper`
 ./target/release/f1-hid-helper --list
 ```
 
-Expect one line with the F1 serial, product, `usage_page=0x1FF`,
-`usage=0x1`.
+Expect one line with the F1 serial, product, `usage_page=0xFF01` (measured
+on F1 serial `E56F529B`; the HID report descriptor starts with usage page
+`0xFF01`, so the Mixxx preset's `0x1FF` value is not what this unit reports).
 
 ## Test 2: lights and display
 
@@ -209,18 +210,42 @@ template map.
 - HID protocol details still need hardware confirmation (RGB order, pad order,
   display digit order, bottom LED halves).
 
+## Confirmed on hardware (2026-12-24, F1 serial E56F529B)
+
+- `--list` finds the F1 with `usage_page=0xFF01`, `product=Traktor Kontrol F1`.
+- `--test-lights` step-by-step visual check passed: pad RGB order, pad
+  orientation, display digits and segments, all top buttons, both bottom LED
+  halves, and all-off on exit.
+- `--watch` decoded representative controls correctly: pad 0 and pad 15,
+  SHIFT, TYPE, S1, encoder push, knob 1 and knob 4 (12-bit values), fader 1
+  (12-bit values), and encoder deltas including the 0 -> 255 counter wrap.
+- `--watch --midi "IAC Driver Bus 1"` delivered the expected CCs on MIDI
+  channel 12 (one-based 13), including relative CC 42 values for encoder turns.
+- `--bridge --midi "IAC Driver Bus 1"` printed `READY` and `PONG`, and visual
+  output followed the stdin commands (`SE`, pads, `clear`, `Lr`, pads, `clear`).
+- Input worked while the helper still printed the Input Monitoring warning.
+  Do not rely on that for the production helper; check permission when Live
+  launches the helper.
+
+Not yet measured:
+
+- Every remaining pad, button, knob, and fader individually (only the
+  representative set above was exercised).
+- Round-trip latency into Live and chord ordering.
+- Long-running 30 Hz frame stability and flicker under animation.
+
 ## Pass/fail checklist
 
-- `--list` finds the F1 with `usage_page=0x1FF usage=0x1`.
-- `--test-lights` lights every pad, segment, top button and both bottom halves
-  in the right order and colour.
-- `--watch` reports every input exactly once with correct names and values.
-- `--watch --midi <IAC>` appears in a MIDI monitor and, after pointing a Live
-  control surface input at the IAC port, reaches a Remote Script.
-- `--bridge` applies stdin LED commands within a frame and `READY`/`PONG` work.
-- Input reaches Live with acceptable latency and chord ordering.
-- 30 Hz frame updates are stable without flicker or dropped frames.
+- [x] `--list` finds the F1 (`usage_page=0xFF01`).
+- [x] `--test-lights` lights every pad, segment, top button and both bottom
+  halves in the right order and colour.
+- [~] `--watch` reports input with correct names and values (representative
+  controls verified; full sweep pending).
+- [x] `--watch --midi <IAC>` reaches a CoreMIDI listener.
+- [ ] `--watch --midi <IAC>` reaches a Live Remote Script control surface.
+- [x] `--bridge` applies stdin LED commands and `READY`/`PONG` work.
+- [ ] Input reaches Live with acceptable latency and chord ordering.
+- [ ] 30 Hz frame updates are stable without flicker or dropped frames.
 
-If all pass, the next step is the production Rust helper with hotplug and
-restart handling, plus a `SurfaceOutput` HID adapter and input translation in
-`F1Main`.
+Next step is the production Rust helper with hotplug and restart handling,
+plus a `SurfaceOutput` HID adapter and input translation in `F1Main`.

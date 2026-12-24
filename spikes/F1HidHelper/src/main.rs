@@ -951,7 +951,7 @@ unsafe fn find_f1_devices() -> Result<Vec<FoundDevice>, String> {
 fn pick_device(mut devices: Vec<FoundDevice>) -> Option<FoundDevice> {
     if let Some(position) = devices
         .iter()
-        .position(|d| d.usage_page == 0x1FF && d.usage == 0x1)
+        .position(|d| d.usage_page == 0xFF01)
     {
         Some(devices.swap_remove(position))
     } else {
