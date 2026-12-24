@@ -40,7 +40,6 @@ CLIP_CREATE_FAILED_MESSAGE = (
     "F1HidMain: failed to create a clip in the selected clip slot"
 )
 CLIP_LAUNCH_FAILED_MESSAGE = "F1HidMain: failed to launch clip"
-STOP_ALL_CLIPS_FAILED_MESSAGE = "F1HidMain: failed to stop all clips"
 
 
 def _session_bindings():
@@ -135,19 +134,6 @@ class SessionLayerHandler(LayerHandler):
             # reserved until then and consumes the modifier silently.
             return False
         self._press_clip_pad(index)
-        return True
-
-    def handle_button_action(self, action, name, modifier):
-        if action != ACTION_STOP_ALL_CLIPS:
-            return False
-        backend = self._context.backend
-        stopped = self._safe_bool(backend.stop_all_clips)
-        if not stopped:
-            self._context.report_error(STOP_ALL_CLIPS_FAILED_MESSAGE)
-            return True
-        self.refresh()
-        self._context.refresh_feedback()
-        self._context.show_info("F1: Stopped all clips")
         return True
 
     # -- clip grid ---------------------------------------------------------

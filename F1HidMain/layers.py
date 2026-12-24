@@ -18,7 +18,7 @@ base class later tickets override) and ``LayerContext`` (the services the
 controller hands to handlers). None of them import Live APIs.
 """
 
-from typing import Callable, Mapping, Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 from .feedback import LedState, PadColour
 

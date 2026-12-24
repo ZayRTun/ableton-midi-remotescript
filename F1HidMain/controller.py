@@ -1,19 +1,27 @@
-"""Headless controller/router for F1HidMain (ticket 21 foundation).
+"""Headless controller/router for F1HidMain.
 
-``HidController`` accepts semantic input events and owns the state that is
-layer-independent: the active layer and the SHIFT layer menu, the
-transport jobs that every layer shares (SYNC play/stop, QUANT record
-quantization, CAPTURE session record, REVERSE undo, TYPE Clip/Device
-detail view), the display transient state and the feedback renderer.
+``HidController`` accepts semantic input events and owns everything that
+is layer-independent: the active layer (startup ``SESSION``) and the
+SHIFT layer menu, the shared transport/record/undo/detail-view jobs that
+every layer reuses (SYNC, QUANT, CAPTURE, REVERSE, TYPE), the single
+active modifier with its bright LED and the tap/hold policy, held-control
+cleanup on layer changes, the display transient/idle state, and the
+feedback renderer (pads, button LEDs, bottom LED halves, display).
 
-Layer handlers (Session, Mixer/Track, Device, Sequencer) arrive with
-tickets 22+; until they land every layer-specific control (pads outside
-the SHIFT menu, BROWSE, SIZE, S1-S4, encoder, knobs, faders) is reserved:
-it does nothing and keeps its normal LED state.
+Layer-specific controls are delegated to the layer handlers declared in
+``session_layer``, ``mixer_layer``, ``device_layer`` and
+``sequencer_layer``; their tables mark anything the owning ticket has
+not delivered as ``RESERVED`` (no action, normal LED state).
+
+Input policy (architecture contract): non-pad buttons with a modifier
+role fire their tap action on release unless the modifier was consumed;
+buttons without a modifier role fire on press; pads react immediately on
+press. Only one modifier is active at a time.
 """
 
 import time
 
+from . import device_layer, mixer_layer, sequencer_layer, session_layer
 from .backend import RecordQuantization
 from .display import DisplayState
 from .events import (
@@ -27,10 +35,27 @@ from .events import (
     Refresh,
 )
 from .feedback import LedState, PadColour
+from .layers import (
+    ACTION_DETAIL_VIEW_TOGGLE,
+    ACTION_RECORD_QUANTIZATION_CYCLE,
+    ACTION_RECORD_TOGGLE,
+    ACTION_STOP_ALL_CLIPS,
+    ACTION_TRANSPORT_TOGGLE,
+    ACTION_UNDO,
+    BUTTON_CONTROLS,
+    LAYERS,
+    RESERVED,
+    SHARED_ACTIONS,
+    LayerContext,
+    declarations_from_modules,
+    fader_control,
+    knob_control,
+    layer_problems,
+)
 from .safety import safe_bool, safe_call
 
-# Layers in menu order (top-row pads 0-3, left to right).
-LAYERS = ("SESSION", "MIXER", "DEVICE", "SEQUENCER")
+LAYER_MODULES = (session_layer, mixer_layer, device_layer, sequencer_layer)
+
 LAYER_DISPLAY_NAMES = {
     "SESSION": "Session",
     "MIXER": "Mixer/Track",
@@ -82,18 +107,27 @@ QUANTIZATION_FAILED_MESSAGE = (
     "F1HidMain: failed to set record quantization"
 )
 VIEW_FAILED_MESSAGE = "F1HidMain: failed to toggle Clip/Device detail view"
+STOP_ALL_CLIPS_FAILED_MESSAGE = "F1HidMain: failed to stop all clips"
 
 # Display error codes (latched until the next display action).
 ERROR_CODE_BRIDGE = 90
+ERROR_CODE_CLIP = 93
 ERROR_CODE_RECORD = 94
 ERROR_CODE_ACTION = 95
 ERROR_CODE_OTHER = 99
 
 
 class HidController:
-    """Routes semantic events to layer-independent jobs and feedback."""
+    """Routes semantic events to layers, shared jobs and feedback."""
 
-    def __init__(self, backend, surface, log_message=None, clock=None):
+    def __init__(
+        self,
+        backend,
+        surface,
+        log_message=None,
+        clock=None,
+        session_highlight=None,
+    ):
         self._backend = backend
         self._surface = surface
         self._log_message = (
@@ -104,9 +138,36 @@ class HidController:
         self._layer = LAYERS[0]
         self._shift_held = False
         self._bridge = None
+        # Input tracking (ticket 33 adds the watchdog on top of these).
         self._input_started = False
         self._handling_event = False
         self._refresh_pending = False
+        self._last_input_at = None
+        self._held_buttons = set()
+        self._held_pads = set()
+        # Single active modifier with bright LED; consumed modifiers had
+        # their gesture and must not fire their release-time tap.
+        self._active_modifier = None
+        self._consumed_modifiers = set()
+        self._declarations = {
+            declaration.name: declaration
+            for declaration in declarations_from_modules(LAYER_MODULES)
+        }
+        self._context = LayerContext(
+            backend, surface, self._display, self._clock
+        )
+        self._context.show_info = self._show_info
+        self._context.report_error = self._report_status
+        self._context.refresh_feedback = self._request_render
+        self._context.session_highlight = session_highlight
+        self._handlers = {}
+        for module in LAYER_MODULES:
+            declaration = module.DECLARATION
+            self._handlers[declaration.name] = module.HANDLER_CLASS(
+                self._context
+            )
+        self._validate_layer_tables()
+        self._handlers[self._layer].on_layer_activated()
         self._render_feedback()
 
     # -- observable state --------------------------------------------------
@@ -122,6 +183,26 @@ class HidController:
     @property
     def display_value(self):
         return self._display.value
+
+    @property
+    def active_modifier(self):
+        """The single active modifier button name, or ``None``."""
+        return self._active_modifier
+
+    @property
+    def held_buttons(self):
+        """Currently pressed button names (input tracking seam)."""
+        return frozenset(self._held_buttons)
+
+    @property
+    def held_pads(self):
+        """Currently pressed pad indices (input tracking seam)."""
+        return frozenset(self._held_pads)
+
+    @property
+    def last_input_at(self):
+        """Monotonic timestamp of the last input event (watchdog seam)."""
+        return self._last_input_at
 
     @property
     def bridge_available(self):
@@ -147,6 +228,7 @@ class HidController:
             self._refresh_state()
             return
         self._input_started = True
+        self._last_input_at = self._now()
         self._handling_event = True
         try:
             self._handle_input_event(event)
@@ -166,46 +248,197 @@ class HidController:
         elif isinstance(event, ButtonRelease):
             self._dispatch_button_release(event.name)
         elif isinstance(event, EncoderDelta):
-            pass  # reserved until layer handlers land (tickets 22+)
+            self._dispatch_encoder(event.delta)
         elif isinstance(event, KnobValue):
-            pass  # reserved until layer handlers land (tickets 22+)
+            self._dispatch_knob(event.index, event.value)
         elif isinstance(event, FaderValue):
-            pass  # reserved until layer handlers land (tickets 22+)
+            self._dispatch_fader(event.index, event.value)
+
+    # -- pads ----------------------------------------------------------------
+
+    def _dispatch_pad_press(self, index):
+        if not 0 <= index < 16:
+            return
+        self._held_pads.add(index)
+        if self._shift_held:
+            # Layer menu: top-row pads latch a layer, the rest is inert.
+            if index < len(LAYERS):
+                self._select_layer(LAYERS[index])
+            return
+        modifier = self._active_modifier
+        handler = self._active_handler()
+        handler.handle_pad_press(index, modifier)
+        if modifier is not None:
+            # Any control event while a modifier is held uses it up, so
+            # the modifier's own release never fires a stray tap.
+            self._consume_modifier(modifier)
+
+    def _dispatch_pad_release(self, index):
+        self._held_pads.discard(index)
+        if self._shift_held:
+            return
+        self._active_handler().handle_pad_release(index)
+
+    # -- buttons ---------------------------------------------------------------
+
+    def _dispatch_button_press(self, name):
+        if name not in BUTTON_CONTROLS:
+            return
+        self._held_buttons.add(name)
+        if name == "SHIFT":
+            self._open_layer_menu()
+            return
+        if self._shift_held:
+            # The layer menu is exclusive: only SHIFT and the layer pads
+            # are live while it is open.
+            return
+        declaration = self._active_declaration()
+        action = declaration.binding(name)
+        if action is not RESERVED and action not in SHARED_ACTIONS:
+            handler = self._active_handler()
+            handler.handle_button_press(name, action, self._active_modifier)
+        if declaration.is_modifier(name):
+            if self._active_modifier is None:
+                self._active_modifier = name
+                self._render_button_leds()
+            # A modifier press never fires its tap; the release does.
+            return
+        self._fire_button_action(name, action)
+
+    def _dispatch_button_release(self, name):
+        self._held_buttons.discard(name)
+        if name == "SHIFT":
+            if self._shift_held:
+                self._close_layer_menu()
+            return
+        if self._shift_held:
+            return
+        declaration = self._active_declaration()
+        action = declaration.binding(name)
+        layer_owned = action is not RESERVED and action not in SHARED_ACTIONS
+        handler = self._active_handler()
+        if name in self._consumed_modifiers:
+            self._consumed_modifiers.discard(name)
+            if self._active_modifier == name:
+                self._active_modifier = None
+                self._render_button_leds()
+            return
+        if name == self._active_modifier:
+            # Modifier-role tap fires on release unless it was consumed.
+            self._active_modifier = None
+            self._render_button_leds()
+            self._fire_button_action(name, action)
+            if layer_owned:
+                handler.handle_button_release(name, action)
+            return
+        if layer_owned:
+            handler.handle_button_release(name, action)
+
+    def _fire_button_action(self, name, action):
+        """Run a button's tap action at the policy-correct moment."""
+        declaration = self._active_declaration()
+        if action is RESERVED:
+            # Reserved controls do nothing and keep their LED state.
+            if self._active_modifier is not None:
+                self._consume_modifier(self._active_modifier)
+            return
+        if action in SHARED_ACTIONS:
+            # Shared jobs are layer-independent and ignore modifiers.
+            self._run_shared_action(action)
+            return
+        handler = self._active_handler()
+        handled = handler.handle_button_action(
+            action, name, self._active_modifier
+        )
+        if self._active_modifier is not None:
+            self._consume_modifier(self._active_modifier)
+
+    def _run_shared_action(self, action):
+        if action == ACTION_TRANSPORT_TOGGLE:
+            self._toggle_transport()
+        elif action == ACTION_RECORD_QUANTIZATION_CYCLE:
+            self._cycle_record_quantization()
+        elif action == ACTION_RECORD_TOGGLE:
+            self._toggle_session_record()
+        elif action == ACTION_UNDO:
+            self._undo_last_action()
+        elif action == ACTION_DETAIL_VIEW_TOGGLE:
+            self._toggle_detail_view()
+        elif action == ACTION_STOP_ALL_CLIPS:
+            self._stop_all_clips()
+
+    def _stop_all_clips(self):
+        if not safe_bool(self._backend.stop_all_clips):
+            self._report_status(STOP_ALL_CLIPS_FAILED_MESSAGE)
+            return
+        self._active_handler().refresh()
+        self._render_feedback()
+        self._show_info("F1: Stopped all clips")
+
+    # -- analog controls ---------------------------------------------------------
+
+    def _dispatch_encoder(self, delta):
+        if self._shift_held:
+            return
+        declaration = self._active_declaration()
+        if (
+            declaration.binding("ENCODER_TURN") is RESERVED
+            and self._active_modifier is None
+        ):
+            return
+        modifier = self._active_modifier
+        self._active_handler().handle_encoder(delta, modifier)
+        if modifier is not None:
+            self._consume_modifier(modifier)
+
+    def _dispatch_knob(self, index, value):
+        self._dispatch_analog(index, value, "knob", knob_control)
+
+    def _dispatch_fader(self, index, value):
+        self._dispatch_analog(index, value, "fader", fader_control)
+
+    def _dispatch_analog(self, index, value, kind, control_for):
+        if not 0 <= index < 4:
+            return
+        if self._shift_held:
+            return
+        control = control_for(index)
+        declaration = self._active_declaration()
+        if (
+            declaration.binding(control) is RESERVED
+            and self._active_modifier is None
+        ):
+            return
+        modifier = self._active_modifier
+        handler = self._active_handler()
+        if kind == "knob":
+            handler.handle_knob(index, value, modifier)
+        else:
+            handler.handle_fader(index, value, modifier)
+        if modifier is not None:
+            self._consume_modifier(modifier)
+
+    # -- modifiers -----------------------------------------------------------
+
+    def _consume_modifier(self, name):
+        """Mark ``name`` used: its release must not fire the tap action."""
+        self._consumed_modifiers.add(name)
+        if self._active_modifier == name:
+            self._active_modifier = None
+            self._render_button_leds()
+
+    def _release_held_inputs(self):
+        """Drop all held state without writing partial data."""
+        self._held_buttons.clear()
+        self._held_pads.clear()
+        self._active_modifier = None
+        self._consumed_modifiers.clear()
 
     # -- SHIFT layer menu ----------------------------------------------------
 
-    def _dispatch_pad_press(self, index):
-        if self._shift_held and 0 <= index < len(LAYERS):
-            self._select_layer(LAYERS[index])
-            return
-        # Pads outside the menu are owned by layer handlers (tickets 22+).
-
-    def _dispatch_pad_release(self, index):
-        # Draft/commit pad semantics arrive with the layer handlers.
-        return
-
-    def _dispatch_button_press(self, name):
-        if name == "SHIFT":
-            self._open_layer_menu()
-        elif name == "SYNC":
-            self._toggle_transport()
-        elif name == "QUANT":
-            self._cycle_record_quantization()
-        elif name == "CAPTURE":
-            self._toggle_session_record()
-        elif name == "REVERSE":
-            self._undo_last_action()
-        elif name == "TYPE":
-            self._toggle_detail_view()
-        # BROWSE, SIZE, S1-S4 and ENCODER_PUSH are reserved until the
-        # layer handlers land (tickets 22+).
-
-    def _dispatch_button_release(self, name):
-        if name == "SHIFT":
-            self._close_layer_menu()
-        # Buttons without a modifier role fire on press; nothing to do.
-
     def _open_layer_menu(self):
+        if self._shift_held:
+            return
         self._shift_held = True
         self._display.set_hold(True)
         self._show_layer_number()
@@ -217,6 +450,8 @@ class HidController:
     def _close_layer_menu(self):
         self._shift_held = False
         self._display.set_hold(False)
+        # Releasing SHIFT returns the pads to the active layer.
+        self._active_handler().refresh()
         self._render_feedback()
 
     def _select_layer(self, layer):
@@ -224,9 +459,17 @@ class HidController:
             self._show_layer_number()
             self._render_feedback()
             return
-        # A layer change cancels uncommitted holds and drafts; audition
-        # note release joins with the layer handlers (tickets 22+).
+        previous = self._handlers[self._layer]
+        # A layer change cancels uncommitted holds and drafts, releases
+        # audition notes, clears held state and never writes partial
+        # data; the previous layer also drops exclusive Live state such
+        # as the native session highlight.
+        previous.release_holds()
+        previous.on_layer_deactivated()
+        self._release_held_inputs()
         self._layer = layer
+        handler = self._handlers[layer]
+        handler.on_layer_activated()
         self._show_layer_number()
         self._show_info("F1: Layer — %s" % LAYER_DISPLAY_NAMES[layer])
         self._render_feedback()
@@ -299,12 +542,25 @@ class HidController:
     def refresh_transport_led(self):
         self._render_button_leds()
 
+    def _active_handler(self):
+        return self._handlers[self._layer]
+
+    def _active_declaration(self):
+        return self._declarations[self._layer]
+
+    def _request_render(self):
+        """Layer-requested incremental feedback repaint."""
+        self._render_feedback()
+
     def _render_feedback(self):
         self._render_pads()
         self._render_button_leds()
+        self._render_bottom_leds()
 
     def _render_pads(self):
         if self._shift_held:
+            # Layer menu: active layer pad bright, other layer pads dim,
+            # remaining pads off.
             for index, layer in enumerate(LAYERS):
                 if layer == self._layer:
                     self._surface.set_pad_colour(
@@ -317,10 +573,7 @@ class HidController:
             for index in range(len(LAYERS), 16):
                 self._surface.set_pad_colour(index, PadColour.OFF)
             return
-        # Layer content rendering arrives with the layer handlers
-        # (tickets 22+); pads are off until then.
-        for index in range(16):
-            self._surface.set_pad_colour(index, PadColour.OFF)
+        self._active_handler().render_pads(self._surface)
 
     def _render_button_leds(self):
         if self._shift_held:
@@ -336,9 +589,14 @@ class HidController:
         else:
             self._surface.set_button_led("CAPTURE", LedState.OFF)
         self._render_type_led()
-        for name in ("QUANT", "REVERSE", "BROWSE", "SIZE", "S1", "S2",
-                     "S3", "S4", "ENCODER_PUSH"):
+        for name in ("QUANT", "REVERSE", "BROWSE", "SIZE"):
             self._surface.set_button_led(name, LedState.OFF)
+        # The S button LEDs are the bottom LED halves owned by the active
+        # layer; ENCODER_PUSH has no hardware LED.
+        if self._active_modifier is not None:
+            self._surface.set_button_led(
+                self._active_modifier, LedState.BRIGHT
+            )
 
     def _render_type_led(self):
         state = safe_call(self._backend.detail_view_state, default="hidden")
@@ -350,22 +608,32 @@ class HidController:
             led = LedState.OFF
         self._surface.set_button_led("TYPE", led)
 
+    def _render_bottom_leds(self):
+        self._active_handler().render_bottom_leds(self._surface)
+
     def _refresh_state(self):
+        self._active_handler().refresh()
         self._render_feedback()
         self._refresh_display()
 
     def _refresh_display(self):
-        # Layer-specific idle values arrive with the layer handlers.
-        self._display.refresh(None, None)
+        self._display.refresh(
+            None, self._active_handler().display_idle_value()
+        )
 
     def resend_all_feedback(self):
         """Repaint pads, LEDs and the display (after a helper restart)."""
+        self._active_handler().refresh()
         self._render_feedback()
         self._display.force_refresh()
         self._surface.resend()
 
     def release_all(self):
         """Drop held state (disconnect cleanup)."""
+        handler = self._active_handler()
+        handler.release_holds()
+        handler.on_layer_deactivated()
+        self._release_held_inputs()
         self._shift_held = False
         self._display.set_hold(False)
         self._render_feedback()
@@ -375,6 +643,7 @@ class HidController:
     def tick(self):
         """Refresh LEDs from the backend and expire display transients."""
         self._render_button_leds()
+        self._active_handler().tick()
         self._refresh_display()
 
     # -- status reporting --------------------------------------------------------
@@ -392,8 +661,11 @@ class HidController:
         if message == RECORD_FAILED_MESSAGE:
             return ERROR_CODE_RECORD
         if message in (TRANSPORT_FAILED_MESSAGE, UNDO_FAILED_MESSAGE,
-                       QUANTIZATION_FAILED_MESSAGE, VIEW_FAILED_MESSAGE):
+                       QUANTIZATION_FAILED_MESSAGE, VIEW_FAILED_MESSAGE,
+                       STOP_ALL_CLIPS_FAILED_MESSAGE):
             return ERROR_CODE_ACTION
+        if "clip" in message.casefold() and "failed" in message.casefold():
+            return ERROR_CODE_CLIP
         if "failed" in message.casefold():
             return ERROR_CODE_OTHER
         return None
@@ -404,3 +676,18 @@ class HidController:
         code = self._error_display_code_for(message)
         if code is not None and self._input_started:
             self._display.set_error(code)
+
+    def _validate_layer_tables(self):
+        problems = layer_problems(
+            declarations_from_modules(LAYER_MODULES)
+        )
+        if problems:
+            self._log_message(
+                "F1HidMain: layer table problems: %s" % "; ".join(problems)
+            )
+
+    def _now(self):
+        try:
+            return float(self._clock())
+        except (TypeError, ValueError):
+            return 0.0

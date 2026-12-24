@@ -16,7 +16,15 @@ from F1HidMain.display import (
     number_display,
 )
 from F1HidMain.feedback import LedState, NullSurfaceOutput, PadColour
-from F1HidMain.palette import LAYER_RGB, dim_rgb
+from F1HidMain.palette import (
+    DIM_WHITE_RGB,
+    LIVE_COLOR_INDEX_RGB,
+    LAYER_RGB,
+    RED_RGB,
+    clip_pad_rgb,
+    dim_rgb,
+    rgb_for_live_color,
+)
 
 
 class GlyphMaskTests(unittest.TestCase):
@@ -192,6 +200,49 @@ class PaletteTests(unittest.TestCase):
     def test_dim_scales_channels_down(self):
         dim = dim_rgb((100, 60, 20))
         self.assertEqual(dim, (25, 15, 5))
+
+
+class ClipPaletteTests(unittest.TestCase):
+    """Ticket-22 clip colour resolution: exact RGB, fallbacks, 7-bit."""
+
+    def test_live_color_index_table_covers_live_palette(self):
+        self.assertEqual(len(LIVE_COLOR_INDEX_RGB), 70)
+
+    def test_rgb_for_live_color_prefers_explicit_rgb(self):
+        self.assertEqual(
+            rgb_for_live_color(color_index=0, rgb=0x102030), 0x102030
+        )
+
+    def test_rgb_for_live_color_resolves_index(self):
+        self.assertEqual(
+            rgb_for_live_color(color_index=2, rgb=None),
+            LIVE_COLOR_INDEX_RGB[2],
+        )
+
+    def test_rgb_for_live_color_rejects_garbage(self):
+        self.assertIsNone(rgb_for_live_color(color_index=None, rgb=None))
+        self.assertIsNone(rgb_for_live_color(color_index=999, rgb=0))
+        self.assertIsNone(rgb_for_live_color(color_index=True, rgb=None))
+
+    def test_clip_pad_rgb_is_exact_7bit(self):
+        # 8-bit channels halve into the 7-bit pad space.
+        self.assertEqual(
+            clip_pad_rgb(None, 0xFF3636, None, None), (127, 27, 27)
+        )
+
+    def test_clip_pad_rgb_falls_back_to_track_colour(self):
+        self.assertEqual(
+            clip_pad_rgb(None, None, None, 0x00FF00), (0, 127, 0)
+        )
+
+    def test_clip_pad_rgb_falls_back_to_dim_white(self):
+        self.assertEqual(
+            clip_pad_rgb(None, None, None, None), DIM_WHITE_RGB
+        )
+
+    def test_red_is_full_brightness_7bit(self):
+        self.assertEqual(RED_RGB, (127, 0, 0))
+        self.assertEqual(PadColour.RED.rgb, RED_RGB)
 
 
 class PadColourTests(unittest.TestCase):

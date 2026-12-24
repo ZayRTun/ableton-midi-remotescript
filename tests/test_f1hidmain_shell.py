@@ -11,7 +11,12 @@ from tests.fakes.framework import (
     reset_fake_framework,
 )
 from tests.fakes.f1hid import FakeHidHelper
-from tests.fakes.live import FakeSong
+from tests.fakes.live import (
+    FakeClip,
+    FakeScene,
+    FakeSong,
+    FakeTrack,
+)
 
 install_fake_framework()
 
@@ -278,6 +283,46 @@ class F1HidMainShellTests(unittest.TestCase):
         self.assertIn("quit", helper.lines)
         self.assertFalse(main._controller.shift_menu_open)
         self.assertIsNotNone(main._controller)  # controller stays queryable
+
+    def _make_session_song(self):
+        tracks = [
+            FakeTrack(name="Track %d" % (index + 1), clip_slots_count=4)
+            for index in range(2)
+        ]
+        tracks[0].clip_slots[0]._clip = FakeClip(
+            4.0, name="Verse", color=0xFF3636
+        )
+        song = FakeSong(
+            tracks=tracks,
+            scenes=[FakeScene(name="Scene %d" % (index + 1))
+                    for index in range(4)],
+        )
+        song.select_track(tracks[0])
+        return song
+
+    def test_session_layer_sets_native_session_highlight(self):
+        song = self._make_session_song()
+        c_instance = FakeCInstance(song)
+        main = self.create_main(c_instance)
+        self.assertEqual(c_instance.session_highlights, [(0, 0, 4, 4, False)])
+        main.disconnect()
+        self.assertEqual(
+            c_instance.session_highlights[-1], (-1, -1, -1, -1, False)
+        )
+
+    def test_session_pad_launches_clip_end_to_end(self):
+        song = self._make_session_song()
+        c_instance = FakeCInstance(song)
+        main = self.create_main(c_instance)
+        slot = song.tracks[0].clip_slots[0]
+        pad = find_control(main, control_map.PAD_CCS[0])
+        pad.receive_value(127)
+        pad.receive_value(0)
+        self.assertEqual(len(slot.fire_calls), 1)
+        self.assertIs(song.view.highlighted_clip_slot, slot)
+        self.assertIn(
+            "F1: Launched Track 1 / Scene 1 — Verse", c_instance.messages
+        )
 
 
 if __name__ == "__main__":
