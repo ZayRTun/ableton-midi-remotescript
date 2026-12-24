@@ -87,6 +87,11 @@ KEY_SEVENTH_RGB = (96, 0, 127)
 KEY_SEVENTH_DIM_RGB = (24, 0, 32)
 KEY_DIM_BLUE_RGB = (0, 0, 48)
 
+# Drum Keys view (ticket 28): populated pads that are not in the selected clip
+# stay dim blue; populated pads present in the clip show a dim green presence
+# hint. Empty pads stay off and the active populated selection is WHITE_RGB.
+DRUM_DIM_GREEN_RGB = (0, 48, 0)
+
 KEY_ROLE_RGB = {
     "root": (KEY_ROOT_DIM_RGB, KEY_ROOT_RGB),
     "third": (KEY_THIRD_DIM_RGB, KEY_THIRD_RGB),
