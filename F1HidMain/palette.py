@@ -71,6 +71,29 @@ MIXER_SOLO_RGB = (0, 0, 127)
 MIXER_ACTIVATOR_RGB = (127, 84, 0)
 MIXER_SELECT_RGB = WHITE_RGB
 
+# Melodic Keys view (ticket 27, spec story 103): scale roles are retuned to
+# stay distinct from green and white. Tonic chord tones use warm yellow,
+# third cyan/teal, fifth fuchsia, seventh violet; brightness encodes clip
+# presence (bright = present, dim = absent). Non-role in-scale notes stay
+# dim blue. The active selection is bright white (WHITE_RGB), never bright
+# green.
+KEY_ROOT_RGB = (127, 96, 0)
+KEY_ROOT_DIM_RGB = (32, 24, 0)
+KEY_THIRD_RGB = (0, 127, 127)
+KEY_THIRD_DIM_RGB = (0, 32, 32)
+KEY_FIFTH_RGB = (127, 0, 127)
+KEY_FIFTH_DIM_RGB = (32, 0, 32)
+KEY_SEVENTH_RGB = (96, 0, 127)
+KEY_SEVENTH_DIM_RGB = (24, 0, 32)
+KEY_DIM_BLUE_RGB = (0, 0, 48)
+
+KEY_ROLE_RGB = {
+    "root": (KEY_ROOT_DIM_RGB, KEY_ROOT_RGB),
+    "third": (KEY_THIRD_DIM_RGB, KEY_THIRD_RGB),
+    "fifth": (KEY_FIFTH_DIM_RGB, KEY_FIFTH_RGB),
+    "seventh": (KEY_SEVENTH_DIM_RGB, KEY_SEVENTH_RGB),
+}
+
 
 def dim_rgb(rgb, factor=LAYER_DIM_FACTOR):
     """Scale every channel of an RGB tuple down by ``factor``."""

@@ -24,6 +24,11 @@ import time
 from . import device_layer, mixer_layer, sequencer_layer, session_layer
 from .backend import RecordQuantization
 from .device_controls import PARAMETER_WRITE_FAILED_MESSAGE
+from .sequencer_state import (
+    MISSING_BRIDGE_MESSAGE,
+    ROOT_WRITE_FAILED_MESSAGE,
+    SCALE_WRITE_FAILED_MESSAGE,
+)
 from .display import DisplayState
 from .events import (
     ButtonPress,
@@ -98,9 +103,6 @@ RECORD_QUANTIZATION_DISPLAY_CODES = {
     RecordQuantization.THIRTY_SECOND: 32,
 }
 
-MISSING_BRIDGE_MESSAGE = (
-    "F1HidMain: F1Bridge control surface not found; audition will be silent"
-)
 TRANSPORT_FAILED_MESSAGE = "F1HidMain: failed to toggle Song transport"
 UNDO_FAILED_MESSAGE = "F1HidMain: failed to undo the last action"
 RECORD_FAILED_MESSAGE = "F1HidMain: failed to update Live recording state"
@@ -165,6 +167,8 @@ class HidController:
         self._context.held_buttons = lambda: frozenset(
             self._held_buttons
         )
+        self._context.bridge = self._available_bridge
+        self._context.log_message = self._log_message
         self._handlers = {}
         for module in LAYER_MODULES:
             declaration = module.DECLARATION
@@ -222,6 +226,9 @@ class HidController:
     def set_bridge(self, bridge):
         """Install the F1Bridge control surface used for audition notes."""
         self._bridge = bridge
+
+    def _available_bridge(self):
+        return self._bridge if self.bridge_available else None
 
     # -- event entry point --------------------------------------------------
 
@@ -593,9 +600,19 @@ class HidController:
             self._surface.set_button_led("CAPTURE", LedState.BRIGHT)
         else:
             self._surface.set_button_led("CAPTURE", LedState.OFF)
-        self._render_type_led()
+        handler = self._active_handler()
+        type_override = safe_call(
+            handler.button_led_state, "TYPE", default=None
+        )
+        if type_override is None:
+            self._render_type_led()
+        else:
+            self._surface.set_button_led("TYPE", type_override)
         for name in ("QUANT", "REVERSE", "BROWSE", "SIZE"):
-            self._surface.set_button_led(name, LedState.OFF)
+            override = safe_call(handler.button_led_state, name, default=None)
+            self._surface.set_button_led(
+                name, override if override is not None else LedState.OFF
+            )
         # The S button LEDs are the bottom LED halves owned by the active
         # layer; ENCODER_PUSH has no hardware LED.
         if self._active_modifier is not None:
@@ -663,7 +680,11 @@ class HidController:
             return None
         if message == MISSING_BRIDGE_MESSAGE:
             return ERROR_CODE_BRIDGE
-        if message == PARAMETER_WRITE_FAILED_MESSAGE:
+        if message in (
+            PARAMETER_WRITE_FAILED_MESSAGE,
+            ROOT_WRITE_FAILED_MESSAGE,
+            SCALE_WRITE_FAILED_MESSAGE,
+        ):
             return ERROR_CODE_PARAMETER
         if message == RECORD_FAILED_MESSAGE:
             return ERROR_CODE_RECORD
