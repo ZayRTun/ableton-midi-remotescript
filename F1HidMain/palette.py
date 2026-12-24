@@ -21,6 +21,12 @@ MIXER_LAYER_RGB = (0, 0, 127)
 DEVICE_LAYER_RGB = (127, 84, 0)
 SEQUENCER_LAYER_RGB = (127, 0, 96)
 
+# Device layer pad slots: populated device slots show dim blue, populated
+# parameter bank slots dim amber; the selected device/bank pad is bright
+# white (WHITE_RGB). Only the dim variants are used by the device grid.
+DEVICE_SLOT_RGB = (0, 0, 127)
+DEVICE_BANK_RGB = (127, 84, 0)
+
 # Live 12 palette index (0-69) -> RGB, derived from Live's Push 2 colour
 # table (same source as F1Main; used when a clip only exposes color_index).
 LIVE_COLOR_INDEX_RGB = (
