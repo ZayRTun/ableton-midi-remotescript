@@ -246,6 +246,7 @@ class KeysTestCase(unittest.TestCase):
         )
         settings = SettingsStore(path=None)
         settings.set("VEL", 0)
+        settings.set("TILT", 0)
         self.controller = HidController(
             backend=self.backend,
             surface=self.surface,

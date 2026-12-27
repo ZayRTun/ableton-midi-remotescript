@@ -1,4 +1,4 @@
-"""Controller event-seam tests for Velocity Variation in Keys mode (ticket 37).
+"""Controller event-seam tests for Keys mode humanization (tickets 37, 39).
 
 Drives HidController with a fake bridge, fake Live and fake surface. With a
 fixed seeded RNG and VEL 8 the outgoing bridge note-on velocities are exact:
@@ -6,7 +6,9 @@ Keys Melodic/Drum/Chords pad presses and encoder-push auditions each draw
 their own triangular offset around PAD_VELOCITY 100. VEL 0 restores the
 previous fixed 100 velocity and draws nothing from the RNG. Notes recorded on
 an armed track travel through the fake Live clip with the varied velocities
-the bridge emitted.
+the bridge emitted. Voicing Tilt tests assert exact played and auditioned
+chord velocities for positive tilt, negative tilt through inversions and
+octave-doubled roots, default TILT +6, and TILT 0 bypass.
 """
 
 import random
@@ -125,6 +127,7 @@ class HumanizationKeysTestCase(unittest.TestCase):
         self,
         song,
         velocity_variation=8,
+        voicing_tilt=0,
         rng=None,
         bridge=None,
     ):
@@ -134,6 +137,8 @@ class HumanizationKeysTestCase(unittest.TestCase):
         self.clock = FakeClock()
         self.settings = SettingsStore(path=None)
         self.settings.set("VEL", velocity_variation)
+        if voicing_tilt is not None:
+            self.settings.set("TILT", voicing_tilt)
         self.controller = HidController(
             backend=LomLiveBackend(song),
             surface=self.surface,
@@ -388,6 +393,249 @@ class RecordedHumanizedVelocityTests(HumanizationKeysTestCase):
         self.assertEqual(
             [note.velocity for note in recorded], bridge_on_velocities
         )
+
+
+class VoicingTiltKeysTests(HumanizationKeysTestCase):
+    def test_chord_pad_positive_tilt_emphasizes_top_note_fixed_seed(self):
+        song, _track = make_melodic_song()
+        self.make_controller(
+            song,
+            velocity_variation=8,
+            voicing_tilt=6,
+            rng=random.Random(2024),
+        )
+        self.enter_sequencer()
+        self.enter_chords()
+        self.bridge.events.clear()
+        pad = keys_pad_index(0)
+
+        self.pad_press(pad)
+        self.assertEqual(
+            self.bridge.events,
+            [
+                ("on", 60, 99, 0),
+                ("on", 64, 95, 0),
+                ("on", 67, 102, 0),
+            ],
+        )
+        self.pad_release(pad)
+        self.assertEqual(
+            self.bridge.events[-3:],
+            [("off", 60, 0), ("off", 64, 0), ("off", 67, 0)],
+        )
+
+    def test_chord_audition_positive_tilt_emphasizes_top_note_fixed_seed(self):
+        song, _track = make_melodic_song()
+        self.make_controller(
+            song,
+            velocity_variation=8,
+            voicing_tilt=6,
+            rng=random.Random(2024),
+        )
+        self.enter_sequencer()
+        self.enter_chords()
+        self.bridge.events.clear()
+
+        self.press("ENCODER_PUSH")
+        self.assertEqual(
+            self.bridge.events,
+            [
+                ("short", 60, 99, 0, 0.25),
+                ("short", 64, 95, 0, 0.25),
+                ("short", 67, 102, 0, 0.25),
+            ],
+        )
+
+    def test_chord_pad_press_negative_tilt_emphasizes_inverted_root(self):
+        song, _track = make_melodic_song()
+        self.make_controller(
+            song,
+            velocity_variation=8,
+            voicing_tilt=-6,
+            rng=random.Random(2024),
+        )
+        self.enter_sequencer()
+        self.enter_chords()
+        self.tap("S2")
+        self.tap("S2")
+        self.assertIn("second inversion", self.last_status())
+        self.bridge.events.clear()
+        pad = keys_pad_index(0)
+
+        # Second inversion C major: (67, 72, 76) with true root 60 now
+        # carried by 72 in the middle of the voicing.
+        self.pad_press(pad)
+        self.assertEqual(
+            self.bridge.events,
+            [
+                ("on", 67, 99, 0),
+                ("on", 72, 101, 0),
+                ("on", 76, 96, 0),
+            ],
+        )
+        self.pad_release(pad)
+
+    def test_chord_audition_negative_tilt_emphasizes_inverted_root(self):
+        song, _track = make_melodic_song()
+        self.make_controller(
+            song,
+            velocity_variation=8,
+            voicing_tilt=-6,
+            rng=random.Random(2024),
+        )
+        self.enter_sequencer()
+        self.enter_chords()
+        self.tap("S2")
+        self.tap("S2")
+        self.assertIn("second inversion", self.last_status())
+        self.bridge.events.clear()
+
+        self.press("ENCODER_PUSH")
+        self.assertEqual(
+            self.bridge.events,
+            [
+                ("short", 67, 99, 0, 0.25),
+                ("short", 72, 101, 0, 0.25),
+                ("short", 76, 96, 0, 0.25),
+            ],
+        )
+
+    def test_chord_doubled_octave_roots_keep_velocity_together(self):
+        song, _track = make_melodic_song()
+        self.make_controller(
+            song,
+            velocity_variation=8,
+            voicing_tilt=-6,
+            rng=random.Random(2024),
+        )
+        self.enter_sequencer()
+        self.enter_chords()
+        for _ in range(7):
+            self.tap("S1")
+        self.assertIn("Chord formula 8 Octave", self.last_status())
+        self.bridge.events.clear()
+        pad = keys_pad_index(0)
+
+        # Octave formula (60, 72): both root pitches keep the base velocity.
+        self.pad_press(pad)
+        self.assertEqual(
+            self.bridge.events,
+            [
+                ("on", 60, 105, 0),
+                ("on", 72, 101, 0),
+            ],
+        )
+        self.pad_release(pad)
+
+    def test_recorded_chord_notes_carry_tilted_velocities(self):
+        song, track = make_melodic_song(clip_slots_count=2)
+        bridge = RecordingNoteBridge(song, track)
+        self.make_controller(
+            song,
+            velocity_variation=8,
+            voicing_tilt=6,
+            rng=random.Random(2024),
+            bridge=bridge,
+        )
+        self.enter_sequencer()
+        self.enter_chords()
+        self.tap("CAPTURE")
+        self.assertTrue(self.controller.recording)
+        slot = track.clip_slots[0]
+        self.assertTrue(slot.has_clip)
+        self.bridge.events.clear()
+        pad = keys_pad_index(0)
+
+        self.pad_press(pad)
+        self.pad_release(pad)
+
+        bridge_on_velocities = [
+            event[2] for event in self.bridge.events if event[0] == "on"
+        ]
+        self.assertEqual(bridge_on_velocities, [99, 95, 102])
+        recorded = sorted(slot.clip.notes, key=lambda note: note.pitch)
+        self.assertEqual([note.pitch for note in recorded], [60, 64, 67])
+        self.assertEqual(
+            [note.velocity for note in recorded], bridge_on_velocities
+        )
+
+    def test_default_tilt_emphasizes_top_note(self):
+        song, _track = make_melodic_song()
+        self.make_controller(
+            song,
+            velocity_variation=0,
+            voicing_tilt=None,
+            rng=ForbiddenRng(),
+        )
+        self.assertEqual(self.settings.voicing_tilt, 6)
+        self.enter_sequencer()
+        self.enter_chords()
+        self.bridge.events.clear()
+        pad = keys_pad_index(0)
+
+        self.pad_press(pad)
+        self.assertEqual(
+            self.bridge.events,
+            [
+                ("on", 60, 94, 0),
+                ("on", 64, 94, 0),
+                ("on", 67, 100, 0),
+            ],
+        )
+        self.pad_release(pad)
+
+    def test_single_note_selection_skips_tilt(self):
+        song, _track = make_melodic_song()
+        self.make_controller(
+            song,
+            velocity_variation=0,
+            voicing_tilt=12,
+            rng=ForbiddenRng(),
+        )
+        self.enter_sequencer()
+        self.bridge.events.clear()
+        pad = keys_pad_index(0)
+
+        self.pad_press(pad)
+        self.assertEqual(self.bridge.events, [("on", 60, 100, 0)])
+        self.pad_release(pad)
+
+    def test_tilt_setting_applies_to_later_chords(self):
+        song, _track = make_melodic_song()
+        self.make_controller(
+            song,
+            velocity_variation=0,
+            voicing_tilt=0,
+            rng=ForbiddenRng(),
+        )
+        self.enter_sequencer()
+        self.enter_chords()
+        self.bridge.events.clear()
+        pad = keys_pad_index(0)
+
+        self.pad_press(pad)
+        self.assertEqual(
+            self.bridge.events,
+            [
+                ("on", 60, 100, 0),
+                ("on", 64, 100, 0),
+                ("on", 67, 100, 0),
+            ],
+        )
+        self.pad_release(pad)
+        self.bridge.events.clear()
+
+        self.settings.set("TILT", -6)
+        self.pad_press(pad)
+        self.assertEqual(
+            self.bridge.events,
+            [
+                ("on", 60, 100, 0),
+                ("on", 64, 94, 0),
+                ("on", 67, 94, 0),
+            ],
+        )
+        self.pad_release(pad)
 
 
 if __name__ == "__main__":

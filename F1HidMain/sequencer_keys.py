@@ -207,9 +207,12 @@ class KeysSubMode:
         if not self._model.bridge_available():
             self._context.report_error(MISSING_BRIDGE_MESSAGE)
             return
+        velocities = self._model.selection_velocities(selection)
         sent = []
-        for note in selection.notes:
-            if not self._model.send_note_on(note):
+        for note, velocity in zip(selection.notes, velocities):
+            if not self._model.send_note_on(
+                note, final_velocity=velocity
+            ):
                 break
             sent.append(note)
         if len(sent) == len(selection.notes):
