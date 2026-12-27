@@ -286,6 +286,9 @@ class LayerContext:
         # Persisted script settings (SettingsStore); controllers install the
         # loaded store before creating handlers.
         self.settings = None
+        # Pure humanization engine (HumanizationEngine) with the controller's
+        # injected random generator; handlers install one when absent.
+        self.humanization = None
         self.clear_device_target: Callable[[], None] = lambda: None
         # Layers may consume the active modifier themselves for combo
         # gestures that controller dispatch does not infer (e.g. Steps
