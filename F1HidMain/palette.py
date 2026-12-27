@@ -70,24 +70,29 @@ MIXER_SOLO_RGB = (0, 0, 127)
 MIXER_ACTIVATOR_RGB = (127, 84, 0)
 MIXER_SELECT_RGB = WHITE_RGB
 
-# Melodic Keys view (spec story 103): scale roles are retuned to
-# stay distinct from green and white. Tonic chord tones use warm yellow,
-# third cyan/teal, fifth fuchsia, seventh violet; brightness encodes clip
-# presence (bright = present, dim = absent). Non-role in-scale notes stay
-# dim blue. The active selection is bright white (WHITE_RGB), never bright
-# green.
+# Melodic Keys view (spec story 103): scale roles stay distinct from green
+# and white. Tonic chord tones use warm yellow, third red, fifth fuchsia,
+# seventh violet; brightness encodes clip presence (bright = present, dim =
+# absent). Non-role in-scale notes stay dim blue. The active selection is
+# bright white (WHITE_RGB), never bright green. Cyan and green are not mixed
+# on pads: green is reserved for note feedback and matched steps, so the old
+# cyan third role was replaced with red.
 KEY_ROOT_RGB = (127, 96, 0)
 KEY_ROOT_DIM_RGB = (32, 24, 0)
-KEY_THIRD_RGB = (0, 127, 127)
-KEY_THIRD_DIM_RGB = (0, 32, 32)
+KEY_THIRD_RGB = (127, 0, 0)
+KEY_THIRD_DIM_RGB = (32, 0, 0)
 KEY_FIFTH_RGB = (127, 0, 127)
 KEY_FIFTH_DIM_RGB = (32, 0, 32)
 KEY_SEVENTH_RGB = (96, 0, 127)
 KEY_SEVENTH_DIM_RGB = (24, 0, 32)
 KEY_DIM_BLUE_RGB = (0, 0, 48)
-# Keys note-on flash: bright green is reserved for playing-note feedback and
-# stays distinct from the white active-selection pad and all role colours.
+# Keys note-on flash: bright green is reserved for user-triggered note
+# feedback (pad holds/auditions) and stays distinct from the white active
+# selection and all role colours.
 NOTE_FLASH_RGB = (0, 127, 0)
+# Clip playback flash: bright pure blue keeps clip onsets visually distinct
+# from held/audition green and from every Keys role colour.
+CLIP_NOTE_FLASH_RGB = (0, 0, 127)
 
 # Drum Keys view: populated pads that are not in the selected clip
 # stay dim blue; populated pads present in the clip show a dim green presence

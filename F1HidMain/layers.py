@@ -466,6 +466,10 @@ class LayerHandler:
     def on_layer_deactivated(self):
         pass
 
+    def invalidate_feedback_cache(self):
+        """Surface armed pulses/base frame changed outside this layer."""
+        pass
+
 
 def declarations_from_modules(modules: Sequence):
     """Collect ``DECLARATION`` from each layer module, in LAYERS order."""

@@ -98,18 +98,20 @@ class _ClipPlaybackState:
         "key",
         "anchor_time",
         "anchor_unwrapped",
+        "rate",
         "last_observed",
         "last_observed_time",
         "epoch",
     )
 
     def __init__(
-        self, key, anchor_time, anchor_unwrapped, last_observed,
+        self, key, anchor_time, anchor_unwrapped, rate, last_observed,
         last_observed_time, epoch,
     ):
         self.key = key
         self.anchor_time = anchor_time
         self.anchor_unwrapped = anchor_unwrapped
+        self.rate = rate
         self.last_observed = last_observed
         self.last_observed_time = last_observed_time
         self.epoch = epoch
@@ -138,6 +140,7 @@ class ClipPlaybackTracker:
         self._state = None
         self._unwrapped = 0.0
         self._epoch = 0
+        self._revision = 0
 
     @property
     def unwrapped(self):
@@ -147,9 +150,17 @@ class ClipPlaybackTracker:
     def epoch(self):
         return self._epoch
 
+    @property
+    def revision(self):
+        """Monotonic counter for every timeline re-anchor or reset."""
+        return self._revision
+
     def reset(self):
+        if self._state is None:
+            return
         self._state = None
         self._epoch += 1
+        self._revision += 1
 
     def advance(
         self, key, observed, now, tempo, loop_length, looping
@@ -171,17 +182,28 @@ class ClipPlaybackTracker:
         state = self._state
         if state is None or state.key != key:
             self._epoch += 1
+            self._revision += 1
             self._unwrapped = observed_relative
             self._state = _ClipPlaybackState(
                 key,
                 current_time,
                 observed_relative,
+                rate,
                 observed_relative,
                 current_time,
                 self._epoch,
             )
             return observed_relative
         elapsed_total = max(0.0, current_time - state.anchor_time)
+        if rate != state.rate:
+            # A tempo change moves the anchor forward at the previous rate
+            # before applying the new rate. This keeps the timeline
+            # continuous through gradual tempo automation instead of
+            # resetting the epoch on every sample.
+            state.anchor_unwrapped += elapsed_total * state.rate / 60.0
+            state.anchor_time = current_time
+            state.rate = rate
+            elapsed_total = 0.0
         predicted_unwrapped = (
             state.anchor_unwrapped + elapsed_total * rate / 60.0
         )
@@ -206,11 +228,13 @@ class ClipPlaybackTracker:
                     mismatch -= loop
             if abs(mismatch) > self._resync_beats:
                 self._epoch += 1
+                self._revision += 1
                 self._unwrapped = observed_relative
                 self._state = _ClipPlaybackState(
                     key,
                     current_time,
                     observed_relative,
+                    rate,
                     observed_relative,
                     current_time,
                     self._epoch,
@@ -218,9 +242,8 @@ class ClipPlaybackTracker:
                 return observed_relative
             # A live observation is the audio engine's phase reference.
             # Correct meaningful phase drift to it without resetting the
-            # epoch (event identities and queued pulses stay valid). Ignore
-            # sub-frame jitter so a coarse update cadence does not add
-            # visible wobble to an already-aligned monotonic prediction.
+            # epoch, but bump the revision so callers can rebase helper
+            # pulses whose deadlines were computed from the previous phase.
             correction = wrapped_position_difference(
                 observed_relative, predicted, loop, looping
             )
@@ -230,6 +253,8 @@ class ClipPlaybackTracker:
                 self._unwrapped = anchor_unwrapped
                 state.anchor_time = current_time
                 state.anchor_unwrapped = anchor_unwrapped
+                state.rate = rate
+                self._revision += 1
                 predicted = (
                     anchor_unwrapped % loop
                     if looping

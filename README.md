@@ -35,10 +35,13 @@ macOS.
   `settings.json` next to the script. In Steps mode, Velocity Variation,
   Voicing Tilt, and chord Strum are baked into placed clip notes (Strum as
   low-to-high start offsets inside the step cell, with one-step-gate note ends
-  trimmed to the boundary so the next step does not light). Keys clip-playback
-  flashes
-  use a monotonic playback tracker and one-shot helper-queued pulses with
-  immediate start/end frame writes. See [F1HidMain setup](docs/f1hidmain-setup.md),
+  trimmed to the boundary so the next step does not light). Keys user
+  feedback uses green and clip playback pulses use blue, with red for the
+  third-role pads (no cyan/green mix on pads). Keys clip-playback flashes
+  use a monotonic playback tracker, selection-independent one-shot
+  helper-queued pulses with immediate start/end frame writes, and shared
+  clip-note indexing/render caches for Keys and Steps. See
+  [F1HidMain setup](docs/f1hidmain-setup.md),
   [Humanization and Settings Menu](docs/f1hidmain-humanization.md) and the
   [verification checklist](docs/f1hidmain-verification-checklist.md).
 - **HID transport (F1Main)**: a bundled Rust helper (`F1Main/helper`, built

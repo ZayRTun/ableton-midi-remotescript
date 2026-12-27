@@ -166,6 +166,8 @@ Strum applies to the **Chords layer** only, with fixed low-to-high direction:
   at 12 ms fires C on press, E at 12 ms, G at 24 ms).
 - Applies to Chords layer pad note-ons and encoder-push auditions (and
   therefore to recorded notes). Note-offs are immediate and never staggered.
+  A strummed encoder audition flashes each moved chord-tone pad when its note
+  actually fires; a held pad lights all chord tones immediately for the hold.
 - `STRM 0` bypasses the scheduler entirely: all chord notes are sent
   immediately with no pending schedule.
 - Scheduling rides the existing controller refresh ticks (the 50 ms controller

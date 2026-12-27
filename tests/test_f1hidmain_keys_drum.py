@@ -1046,15 +1046,19 @@ class DrumNoteActivityTests(DrumKeysTestCase):
         track.clip_slots[0].is_playing = True
         clip.playing_position = 0.0
         self.controller.tick()
-        # Kick (pad 0) is the active selection (white), so it gets no pulse.
-        # Snare onset 0.25 beat later at 120 BPM = 125 ms.
+        # Snare onset 0.25 beat later at 120 BPM = 125 ms. The Kick keeps
+        # its scheduled pulse even though it is the white active selection;
+        # the helper white guard prevents the pulse from overriding it.
         self.assertEqual(self.surface.pad_colours[hardware(0)], PadColour.WHITE)
         by_pad = {pulse[0]: pulse for pulse in self.surface.flash_pulses}
-        self.assertNotIn(hardware(0), by_pad)
+        self.assertIn(hardware(0), by_pad)
         self.assertIn(snare_pad, by_pad)
         self.assertAlmostEqual(by_pad[snare_pad][1], 125, delta=2)
         self.assertEqual(by_pad[snare_pad][2], 50)
-        self.assertEqual(tuple(by_pad[snare_pad][3:6]), PadColour.NOTE_FLASH.rgb)
+        self.assertEqual(
+            tuple(by_pad[snare_pad][3:6]),
+            PadColour.CLIP_NOTE_FLASH.rgb,
+        )
         self.assertNotIn(hat_pad, by_pad)
         self.assertNotEqual(self.surface.pad_colours[snare_pad], PadColour.NOTE_FLASH)
         # Stopping playback clears scheduled pulses immediately; no tail.

@@ -29,6 +29,7 @@ from .backend import (
     SelectedClipState,
     TrackMode,
 )
+from .clip_index import ClipContentIndex
 from .device_controls import DeviceControls
 from .feedback import PadColour
 from .humanization import (
@@ -89,6 +90,7 @@ OCTAVE_UNAVAILABLE_MESSAGE = "F1HidMain: octave requires Melodic Keys mode"
 PANIC_MESSAGE = "F1: Panic — released held controls"
 
 STEP_MATCH_TOLERANCE = 1e-3
+CLIP_CONTENT_POLL_SECONDS = 1.0
 
 
 class PickerMode(Enum):
@@ -147,6 +149,12 @@ class SequencerEngine:
         self._clip_state = SelectedClipState(ClipKind.NONE)
         self._clip_notes_full = ()
         self._clip_pitches = frozenset()
+        self._clip_revision = 0
+        self._clip_index = ClipContentIndex(
+            (), tolerance=STEP_MATCH_TOLERANCE
+        )
+        self._chord_presence_cache = {}
+        self._last_content_poll_at = None
         self._sequence_steps = STEPS_PER_BAR
         self._scale = None
         self._scale_name = ""
@@ -252,6 +260,15 @@ class SequencerEngine:
         return self._clip_pitches
 
     @property
+    def clip_revision(self):
+        """Increments whenever clip note content or sequence length changes."""
+        return self._clip_revision
+
+    @property
+    def clip_index(self):
+        return self._clip_index
+
+    @property
     def sequence_steps(self):
         return self._sequence_steps
 
@@ -280,7 +297,38 @@ class SequencerEngine:
             and self._observed_scale_token() != self._observed_scale_state
         ):
             return True
-        return False
+        return self._poll_clip_content_change()
+
+    def _poll_clip_content_change(self):
+        """Detect external clip-note edits on a bounded 1 s cadence.
+
+        Reading clip notes is heavier than identity/scale checks, so it runs
+        at most once per ``CLIP_CONTENT_POLL_SECONDS`` instead of on every
+        feedback tick. Our own clip mutations call ``reload_clip_state`` and
+        update the cached state immediately.
+        """
+        clock = getattr(self._context, "clock", None)
+        now = finite_float(
+            safe_call(clock, default=0.0) if callable(clock) else 0.0,
+            0.0,
+        )
+        last = self._last_content_poll_at
+        if last is not None and 0.0 <= now - last < CLIP_CONTENT_POLL_SECONDS:
+            return False
+        self._last_content_poll_at = now
+        state = safe_call(
+            self._backend.selected_clip_state, default=None
+        )
+        if not isinstance(state, SelectedClipState):
+            return False
+        if state.kind is not self._clip_state.kind:
+            return True
+        if state.kind is not ClipKind.MIDI:
+            return False
+        if state.identity != self._clip_state.identity:
+            return True
+        notes = tuple(state.notes or ())
+        return notes != self._clip_notes_full
 
     def refresh(self):
         backend = self._backend
@@ -408,13 +456,33 @@ class SequencerEngine:
             state = SelectedClipState(ClipKind.NONE)
         self._clip_state = state
         if state.kind is ClipKind.MIDI:
-            self._clip_notes_full = tuple(state.notes or ())
+            new_notes = tuple(state.notes or ())
         else:
-            self._clip_notes_full = ()
+            new_notes = ()
+        if new_notes == self._clip_notes_full:
+            notes = self._clip_notes_full
+        else:
+            notes = new_notes
+        new_steps = self._read_sequence_steps(state)
+        notes_changed = notes != self._clip_notes_full
+        steps_changed = new_steps != self._sequence_steps
+        self._clip_notes_full = notes
         self._clip_pitches = frozenset(
             note.pitch for note in self._clip_notes_full
         )
-        self._sequence_steps = self._read_sequence_steps(state)
+        self._sequence_steps = new_steps
+        if (
+            notes_changed
+            or steps_changed
+            or self._clip_index is None
+        ):
+            self._clip_revision += 1
+            if notes_changed or self._clip_index is None:
+                self._clip_index = ClipContentIndex(
+                    self._clip_notes_full,
+                    tolerance=STEP_MATCH_TOLERANCE,
+                )
+            self._chord_presence_cache.clear()
 
     def _read_sequence_steps(self, state):
         if state.kind is not ClipKind.MIDI:
@@ -1484,14 +1552,19 @@ class SequencerEngine:
     # -- pad colours -------------------------------------------------------
 
     def _chord_is_present(self, selection):
-        notes = self._clip_notes_full
-        if not notes:
+        pitches = frozenset(
+            int(pitch) for pitch in (selection.notes or ())
+        )
+        if not pitches:
             return False
-        step_count = max(1, self._sequence_steps)
-        for step in range(step_count):
-            if self._step_is_on(notes, selection, step * STEP_BEATS):
-                return True
-        return False
+        cached = self._chord_presence_cache.get(pitches)
+        if cached is not None:
+            return cached
+        result = self._clip_index.chord_present(
+            pitches, max(1, self._sequence_steps)
+        )
+        self._chord_presence_cache[pitches] = result
+        return result
 
     def _step_selection_notes(self, notes, selection, step_start):
         pitches = set(selection.notes)

@@ -189,17 +189,79 @@ Fix and reliability follow-up:
   stop, seek, or schedule changes. This removes the reschedule churn that
   made fast 16-note hi-hat patterns jitter or drop out.
 - The helper stores pulse deadlines (`pulse`, `pulsereplace`, `pulseclear`),
-  wakes its loop at the next pulse transition, renders the 50 ms green pulse
-  directly on its 60 Hz output frames, and forces an immediate frame write on
-  pulse start/end edges even between regular frame slots, so rapid hi-hat
-  onsets do not wait for the next 60 Hz write.
+  wakes its loop at the next pulse transition, renders the 50 ms blue clip
+  pulse directly on its 60 Hz output frames, and forces an immediate frame
+  write on pulse start/end edges even between regular frame slots, so rapid
+  hi-hat onsets do not wait for the next 60 Hz write.
 - The helper never overrides a white pad, preserving the active-selection
   indicator.
-- Pad-held chord notes remain lit by the Python render while the root pad
-  is held and clear immediately on release; only clip playback pulses use
-  the helper scheduler.
+- Pad-held chord notes remain lit bright green by the Python render while the
+  root pad is held and clear immediately on release; clip playback pulses use
+  bright blue `(0,0,127)` so the two feedback layers stay visually distinct.
+  Only clip playback pulses use the helper scheduler.
 
 Python suite: 1420 tests OK; Rust helper: 21 tests OK.
+
+## 3d. Feedback layering and Keys/Steps caches (2026-12-27)
+
+### Correctness changes
+
+- Selection/held state no longer changes the clip pulse schedule: all visible
+  pitches map to pads regardless of the white active-selection pad, and the
+  helper keeps white on top. Pressing pads while a clip plays no longer sends
+  `pulseclear` or rebuilds queued pulses.
+- The controller now owns pulse invalidation: SHIFT overlay open/close, layer
+  changes, helper resend/restart, and surface clears call every handler's
+  `invalidate_feedback_cache()`. Keys forgets its local schedule so the next
+  refresh requeues upcoming pulses; Steps resets its per-pad render cache.
+- Playback tracker phase corrections bump a revision counter, which changes
+  the pulse schedule key and rebases queued helper pulses. Tempo changes
+  update the rate without resetting the epoch, and the pulse key uses a
+  0.5 BPM bucket so tiny tempo moves do not clear the queue.
+- Muted clip notes are skipped. Strummed encoder auditions flash each pad when
+  its note actually fires.
+- Palette: third role is red `(127,0,0)`/dim `(32,0,0)`, replacing cyan so
+  cyan and green are not mixed on pads; held/audition feedback stays green
+  and clip pulses use blue `(0,0,127)`.
+
+### Cache and renderer changes
+
+- `F1HidMain/clip_index.py` builds immutable per-step note buckets, pitch
+  sets, and long-note continuation sources once per clip revision. The shared
+  Sequencer model exposes that index; Keys chord presence caches per pitch
+  set and Steps step-event/continuation lookups are O(1).
+- Keys flash scheduling caches prepared note descriptors per clip revision and
+  visible pad map, keeps a scheduled-event horizon, and only rebuilds events
+  when refilling the lookahead (minimum 0.25 s remaining), when schedule
+  inputs change, or while draining a >64-pulse backlog.
+- Steps render caches per-pad colours and skips unchanged pad commands;
+  breathing level is computed once per render. `StepsSubMode.tick` reads the
+  loop state once and passes it to playback refresh.
+- Steps playhead uses the monotonic `ClipPlaybackTracker` with a half-step
+  resync threshold; auto-follow follows predicted step transitions.
+- External clip-note edits are detected by a bounded 1 s content poll in
+  `SequencerEngine.poll_external_change`; our own mutations update immediately
+  via `reload_clip_state`.
+- Python 3.11.15 dense-clip benchmark (fake backend, no Live LOM/USB; 64-step
+  clip with a 4-note chord on every 16th, 256 notes; 100 iterations, GC
+  disabled, shared machine load average about 10, medians in microseconds):
+
+| Path | Before (`c09b9d3`) | After | Speedup |
+|---|---:|---:|---:|
+| Keys Chords `tick_keys_notes()` | 32,155 | 81 | ~400x |
+| Keys `render_pads()` | 29,772 | 459 | ~65x |
+| Keys `_clip_flash_schedule()` | 29,820 | 328 | ~91x |
+| Steps `controller.tick()` | 1,378 | 392 | ~3.5x |
+| Steps `render_pads()` | 2,219 | 200 | ~11x |
+
+The absolute timings include host contention and fake-surface call recording;
+the relative improvement is the relevant result. Before this change, a dense
+Chords clip could spend tens of milliseconds per Python tick in
+`_visible_pitch_pads()`/`_chord_is_present()` scanning every note for all 16
+pads. The after numbers leave the 16 ms/100 ms frame paths dominated by real
+Live API/serial I/O rather than Python note scanning.
+
+Python suite: 1592 tests OK; Rust helper: 22 tests OK.
 
 ## 4. What is not measured automatically
 

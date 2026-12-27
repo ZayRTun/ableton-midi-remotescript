@@ -282,6 +282,11 @@ class SequencerLayerHandler(LayerHandler):
             self._keys.release_holds()
             self._keys.cancel_type_gesture()
             self._mode = STEPS_MODE
+            invalidate = getattr(
+                self._steps, "invalidate_feedback_cache", None
+            )
+            if callable(invalidate):
+                invalidate()
             self._steps.refresh()
             self._announce_steps()
             hint = self._steps.pending_copy_hint()
@@ -427,8 +432,21 @@ class SequencerLayerHandler(LayerHandler):
 
     # -- feedback ----------------------------------------------------------
 
+    def invalidate_feedback_cache(self):
+        self._keys.invalidate_feedback_cache()
+        invalidate = getattr(self._steps, "invalidate_feedback_cache", None)
+        if callable(invalidate):
+            invalidate()
+
     def render_pads(self, surface):
-        self._active_view().render_pads(surface)
+        view = self._active_view()
+        if view is not self._steps:
+            invalidate = getattr(
+                self._steps, "invalidate_feedback_cache", None
+            )
+            if callable(invalidate):
+                invalidate()
+        view.render_pads(surface)
 
     def render_bottom_leds(self, surface):
         self._active_view().render_bottom_leds(surface)

@@ -685,10 +685,19 @@ class HidController:
         self._target_press_started.clear()
         self._target_press_cleared.clear()
 
+    def _invalidate_layer_feedback_caches(self):
+        for handler in self._handlers.values():
+            callback = getattr(
+                handler, "invalidate_feedback_cache", None
+            )
+            if callable(callback):
+                safe_call(callback)
+
     def _clear_flash_pulses(self):
         clearer = getattr(self._surface, "clear_flash_pulses", None)
         if callable(clearer):
             clearer()
+        self._invalidate_layer_feedback_caches()
 
     def _open_layer_menu(self):
         if self._shift_held:
@@ -710,7 +719,10 @@ class HidController:
         self._target_press_started.clear()
         self._target_press_cleared.clear()
         self._display.set_hold(False)
-        # Releasing SHIFT returns the pads to the active layer.
+        # Releasing SHIFT returns the pads to the active layer. Reset local
+        # feedback caches first so the refresh can requeue helper pulses and
+        # repaint every pad after the overlay.
+        self._invalidate_layer_feedback_caches()
         self._active_handler().refresh()
         self._render_feedback()
 
@@ -740,6 +752,7 @@ class HidController:
         # as the native session highlight.
         previous.release_holds()
         previous.on_layer_deactivated()
+        self._clear_flash_pulses()
         self._release_bridge_notes()
         self._clear_held_input_state()
         self._device_control_mode = False
@@ -1466,6 +1479,9 @@ class HidController:
 
     def resend_all_feedback(self):
         """Repaint pads, LEDs and the display (after a helper restart)."""
+        # A restarted helper has an empty pulse queue and base frame; drop
+        # local schedule/render caches so refresh repaints and requeues.
+        self._clear_flash_pulses()
         self._active_handler().refresh()
         if self._shift_held:
             self._refresh_overlay_device_context()
@@ -1486,6 +1502,7 @@ class HidController:
         clear = getattr(self._surface, "clear", None)
         if callable(clear):
             safe_call(clear)
+        self._invalidate_layer_feedback_caches()
 
     # -- periodic tick ---------------------------------------------------------
 

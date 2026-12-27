@@ -918,6 +918,9 @@ class LongNoteContinuationTests(LongNotesTestCase):
         )
         clip = track.clip_slots[0].clip
         self.long_note(0, 3)
+        # Slow tempo keeps the predicted playhead on step 2 while the clock
+        # advances half a second for the breathing continuation levels.
+        song.tempo = 20.0
         # Playhead on continuation cell 2 (step index 1).
         song.is_playing = True
         track.clip_slots[0].is_playing = True

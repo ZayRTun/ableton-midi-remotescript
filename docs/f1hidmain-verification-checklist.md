@@ -459,9 +459,10 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   left-to-right, bottom-to-top; encoder turn scrolls across the full MIDI
   0-127 range; default selection is bright white.
 - [ ] Scale-role colours are distinct from green and white: root warm
-  yellow, third cyan/teal, fifth fuchsia, seventh violet; bright when present
-  in the selected clip, dim when absent; non-role in-scale dim blue;
-  out-of-range/empty off. No green/cyan confusion.
+  yellow, third red `(127, 0, 0)` (dim `(32, 0, 0)`), fifth fuchsia, seventh
+  violet; bright when present in the selected clip, dim when absent; non-role
+  in-scale dim blue; out-of-range/empty off. No cyan is used on pads (cyan
+  and green are too similar); green is reserved for feedback/matched steps.
 - [ ] Scale catalog has three banks; selecting a root/scale writes the
   selected clip's root/scale (never global Song root/scale); new empty MIDI
   clips created later inherit the pending F1 scale/root; Chromatic runs in
@@ -493,22 +494,27 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   see the detailed checks in B12b.
 
 - [ ] Playing-note flash (Melodic Notes, Melodic Chords, and Drum):
-  pressed/auditioned notes and note onsets from the selected clip flash
-  their matching pad bright green for about 0.05 s, then return to the
-  normal role/content colour; pads do not stay lit for the note duration
-  and there is no tail after release/note end. Releasing an F1 pad clears
-  its flash immediately. The active-selection pad stays white (distinct
-  from the green note flash), including when it is one of the triggered
-  notes. Scale/Key overlay rendering is unchanged. In the Chords layer, holding
-  a root/chord pad keeps all matching chord-tone pads green for the entire
-  hold and clears them on release; pressing a root/chord pad or playing a
-  chord from the clip flashes the pads for all matching chord tones in the
-  window (e.g. C chord flashes E/G plus active C remains white), not only
-  the root pad. Drum Keys flashes populated pads for drum note onsets and
-  keeps empty/unpopulated pads off. A 16-note hi-hat pattern and fast
-  1/32 notes flash evenly in sync with the audio from the first loop through
-  several loops (one-shot helper-queued pulses with immediate start/end edge
-  writes), with no dropped beats, double-flashes, or random timing.
+  user-held/auditioned notes flash bright green `(0,127,0)` for about 0.05 s
+  (held pads stay green for the hold), and clip note onsets pulse bright blue
+  `(0,0,127)` for 50 ms; the two layers are visually distinct and do not
+  cancel each other when a clip note hits a pad already green from a hold.
+  Pads return to their normal role/content colour; no note-duration tail.
+  Releasing an F1 pad clears its green flash immediately. The active-selection
+  pad stays white, including when it is one of the triggered notes; a pulse
+  queued for a white pad does not override white. Scale/Key overlay rendering
+  is unchanged. In the Chords layer, holding a root/chord pad keeps all
+  matching chord-tone pads green for the hold and clears on release; a
+  strummed encoder audition lights each tone's pad when that note actually
+  fires. Drum Keys flashes populated pads and keeps empty/unpopulated pads
+  off.
+- [ ] Clip pulse stability: press different chord pads repeatedly while a
+  chord clip plays in Keys. Presses must not clear/cut active clip pulses or
+  reset the pulse schedule; clip blue onsets keep timing while held green
+  tones remain visible. Open and close SHIFT (no pad held) while playing:
+  pulses return after SHIFT release. Restart/attach a helper while playing
+  (or force a resend): pulses are requeued, not lost. Muted clip notes never
+  pulse. A 16-note hi-hat pattern and fast 1/32 notes flash evenly from the
+  first loop through several loops with no dropped beats or double-flashes.
 
 ### B7. Sequencer layer — Keys view (Drum)
 
@@ -548,7 +554,15 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
 - [ ] Playhead pad is bright solid yellow on the playing selected clip's
   current step; it follows the clip loop/wrap correctly and takes priority
   over continuation/white; a recording/armed selected clip shows red; no
-  idle animation appears when nothing is playing.
+  idle animation appears when nothing is playing. Between coarse/frozen
+  clip position updates the playhead advances from the monotonic clock at
+  song tempo; manual seeks and loop changes resync it. Auto-follow page
+  turns use the same predicted playhead.
+- [ ] Editing the selected clip externally (for example adding a note in
+  Live while on Keys or Steps) refreshes the grid/Keypad content within about
+  one second via the bounded content poll, without waiting for a track/slot
+  change. Mode/layer/SHIFT switching and Settings Menu exit repaint every
+  Steps pad completely (no stale cached colours).
 - [ ] Step colours: held/active selection bright white; occupied matching
   the active selection bright green; occupied other-notes dim blue; occupied
   outside current loop very dim grey; playhead bright yellow; recording/

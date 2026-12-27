@@ -1,0 +1,371 @@
+"""Regression tests for Keys/Steps feedback lifecycle and shared caches."""
+
+import unittest
+
+from F1HidMain.backend import ClipNote, LomLiveBackend, STEP_BEATS
+from F1HidMain.clip_index import ClipContentIndex
+from F1HidMain.controller import HidController
+from F1HidMain.events import (
+    ButtonPress,
+    ButtonRelease,
+    PadPress,
+    PadRelease,
+)
+from F1HidMain.feedback import PadColour
+from F1HidMain.long_notes import continuation_source_step
+from F1HidMain.playback import ClipPlaybackTracker
+from F1HidMain.sequencer_keys import keys_pad_index
+from F1HidMain.settings import SettingsStore
+from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
+from tests.fakes.surface import FakeNoteBridge
+from tests.test_f1hidmain_keys_melodic import (
+    CATALOG_BASIC,
+    add_clip,
+    make_song,
+)
+
+
+def note(pitch, start, duration=0.25, velocity=100, mute=False):
+    return {
+        "pitch": pitch,
+        "start_time": start,
+        "duration": duration,
+        "velocity": velocity,
+        "mute": bool(mute),
+    }
+
+
+class FeedbackTestCase(unittest.TestCase):
+    def make_controller(self, notes=None, chords=False):
+        song, track, _device, _params = make_song(
+            scale_catalog=CATALOG_BASIC
+        )
+        clip = add_clip(track, notes=notes or [])
+        self.song = song
+        self.track = track
+        self.clip = clip
+        self.surface = FakeSurfaceOutput()
+        self.clock = FakeClock()
+        self.settings = SettingsStore(path=None)
+        self.settings.set("VEL", 0)
+        self.settings.set("TILT", 0)
+        self.settings.set("STRM", 0)
+        self.controller = HidController(
+            backend=LomLiveBackend(song),
+            surface=self.surface,
+            log_message=lambda message: None,
+            clock=self.clock,
+            settings=self.settings,
+        )
+        self.bridge = FakeNoteBridge()
+        self.controller.set_bridge(self.bridge)
+        self.controller.handle(ButtonPress(name="SHIFT"))
+        self.controller.handle(PadPress(index=3))
+        self.controller.handle(ButtonRelease(name="SHIFT"))
+        if chords:
+            self.tap("TYPE")
+        return self.controller
+
+    @property
+    def handler(self):
+        return self.controller._handlers["SEQUENCER"]
+
+    @property
+    def keys(self):
+        return self.handler._keys
+
+    @property
+    def steps(self):
+        return self.handler._steps
+
+    def press(self, name):
+        self.controller.handle(ButtonPress(name=name))
+
+    def release(self, name):
+        self.controller.handle(ButtonRelease(name=name))
+
+    def tap(self, name):
+        self.press(name)
+        self.release(name)
+
+    def start_clip(self, position=0.0):
+        self.song.start_playing()
+        self.track.clip_slots[0].is_playing = True
+        self.clip.playing_position = float(position)
+
+    def pad_press(self, hardware):
+        self.controller.handle(PadPress(index=hardware))
+
+    def pad_release(self, hardware):
+        self.controller.handle(PadRelease(index=hardware))
+
+
+class KeysPulseLifecycleTests(FeedbackTestCase):
+    def test_pad_press_keeps_same_clip_pulse_schedule(self):
+        self.make_controller(
+            notes=[
+                note(60, 0.0, 0.5),
+                note(64, 0.5, 0.5),
+                note(67, 1.0, 0.5),
+            ],
+            chords=True,
+        )
+        self.start_clip()
+        self.controller.tick()
+        self.assertTrue(self.surface.flash_pulses)
+        schedule_key = self.keys._clip_flash_schedule_key
+        scheduled_events = dict(
+            self.keys._clip_flash_scheduled_events
+        )
+        clears = self.surface.flash_pulse_clears
+        appends = len(self.surface.flash_pulse_appends)
+        self.pad_press(keys_pad_index(2))
+        self.pad_release(keys_pad_index(2))
+        self.assertEqual(self.surface.flash_pulse_clears, clears)
+        self.assertEqual(self.keys._clip_flash_schedule_key, schedule_key)
+        self.assertEqual(
+            self.keys._clip_flash_scheduled_events, scheduled_events
+        )
+        self.clock.advance(0.016)
+        self.clip.playing_position = 0.032
+        self.controller.tick_keys_notes()
+        self.assertEqual(self.surface.flash_pulse_clears, clears)
+        self.assertEqual(self.keys._clip_flash_schedule_key, schedule_key)
+        self.assertEqual(len(self.surface.flash_pulse_appends), appends)
+
+    def test_shift_overlay_round_trip_requeues_clip_pulses(self):
+        self.make_controller(
+            notes=[note(60, 0.0, 0.5), note(64, 0.5, 0.5)]
+        )
+        self.start_clip()
+        self.controller.tick()
+        self.assertTrue(self.surface.flash_pulses)
+        self.press("SHIFT")
+        self.assertEqual(self.surface.flash_pulses, [])
+        self.release("SHIFT")
+        self.assertTrue(self.surface.flash_pulses)
+        self.assertIsNotNone(self.keys._clip_flash_schedule_key)
+        for pulse in self.surface.flash_pulses:
+            self.assertEqual(
+                tuple(pulse[3:6]), PadColour.CLIP_NOTE_FLASH.rgb
+            )
+
+    def test_resend_after_helper_restart_requeues_clip_pulses(self):
+        self.make_controller(
+            notes=[note(60, 0.0, 0.5), note(64, 0.5, 0.5)]
+        )
+        self.start_clip()
+        self.controller.tick()
+        self.assertTrue(self.surface.flash_pulses)
+        # A fresh helper process has an empty pulse queue.
+        self.surface.flash_pulses.clear()
+        clears = self.surface.flash_pulse_clears
+        self.controller.resend_all_feedback()
+        self.assertGreater(self.surface.flash_pulse_clears, clears)
+        self.assertTrue(self.surface.flash_pulses)
+        self.assertIsNotNone(self.keys._clip_flash_schedule_key)
+
+    def test_muted_clip_notes_do_not_flash(self):
+        self.make_controller(
+            notes=[
+                note(64, 0.0, 0.5, mute=True),
+                note(67, 0.0, 0.5, mute=False),
+            ]
+        )
+        self.start_clip()
+        self.controller.tick()
+        pads = {pulse[0] for pulse in self.surface.flash_pulses}
+        self.assertIn(keys_pad_index(4), pads)
+        self.assertNotIn(keys_pad_index(2), pads)
+
+    def test_dense_onset_burst_drains_backlog_without_loss_or_duplicates(self):
+        self.make_controller(
+            notes=[note(67, 0.0, 0.5) for _ in range(80)]
+        )
+        self.start_clip()
+        self.controller.tick()
+        self.assertEqual(len(self.surface.flash_pulses), 64)
+        self.controller.tick()
+        self.assertEqual(len(self.surface.flash_pulses), 80)
+        self.assertEqual(
+            len({pulse for pulse in self.surface.flash_pulses}), 1
+        )
+        self.controller.tick()
+        self.assertEqual(len(self.surface.flash_pulses), 80)
+
+    def test_phase_correction_clears_and_rebases_queued_pulses(self):
+        self.make_controller(notes=[note(64, 2.0, 0.5)])
+        self.start_clip(0.0)
+        self.controller.tick()
+        clears = self.surface.flash_pulse_clears
+        # Half a second at 120 BPM predicts beat 1.0; observed beat 1.4 is
+        # below the 0.5-beat seek-resync threshold but above the 20 ms
+        # phase-correction deadband, so the pulse queue must be rebased.
+        self.clock.advance(0.5)
+        self.clip.playing_position = 1.4
+        self.controller.tick()
+        self.assertGreater(self.surface.flash_pulse_clears, clears)
+        pulses = [
+            pulse
+            for pulse in self.surface.flash_pulses
+            if pulse[0] == keys_pad_index(2)
+        ]
+        self.assertTrue(pulses)
+        self.assertAlmostEqual(pulses[-1][1], 300, delta=2)
+
+
+class PlaybackTrackerTempoTests(unittest.TestCase):
+    KEY = ("clip", True, 4.0, 0.0)
+
+    def test_tempo_change_updates_rate_without_resetting_epoch(self):
+        tracker = ClipPlaybackTracker()
+        self.assertEqual(
+            tracker.advance(
+                self.KEY, 0.0, 0.0, 120.0, 4.0, True
+            ),
+            0.0,
+        )
+        self.assertEqual(
+            tracker.advance(
+                self.KEY, 1.0, 0.5, 120.0, 4.0, True
+            ),
+            1.0,
+        )
+        epoch = tracker.epoch
+        revision = tracker.revision
+        # At t=1.0 a tempo of 121 BPM starts. The anchor advances at the
+        # previous rate first, then predicts with the new rate.
+        predicted = tracker.advance(
+            self.KEY, 2.0083, 1.0, 121.0, 4.0, True
+        )
+        self.assertAlmostEqual(predicted, 2.0, delta=0.002)
+        self.assertEqual(tracker.epoch, epoch)
+        self.assertEqual(tracker.revision, revision)
+        predicted_later = tracker.advance(
+            self.KEY, 3.0167, 1.5, 121.0, 4.0, True
+        )
+        self.assertAlmostEqual(predicted_later, 3.0083, delta=0.002)
+        self.assertEqual(tracker.epoch, epoch)
+        self.assertEqual(tracker.revision, revision)
+
+
+class ClipContentIndexTests(unittest.TestCase):
+    def test_step_buckets_pitches_and_continuation_match_helpers(self):
+        notes = (
+            ClipNote(pitch=60, start_time=0.0, duration=0.75),
+            ClipNote(pitch=64, start_time=0.25, duration=0.6),
+            ClipNote(pitch=67, start_time=1.0, duration=0.1),
+            ClipNote(pitch=72, start_time=1.0, duration=0.25),
+        )
+        index = ClipContentIndex(notes, tolerance=1e-3)
+        self.assertEqual(
+            [n.pitch for n in index.notes_at(0)], [60]
+        )
+        self.assertEqual(
+            [n.pitch for n in index.notes_at(1)], [64]
+        )
+        self.assertEqual(
+            [n.pitch for n in index.notes_at(4)], [67, 72]
+        )
+        self.assertEqual(index.pitches_at(4), frozenset({67, 72}))
+        self.assertEqual(index.notes_at(99), ())
+        for cell in range(0, 10):
+            self.assertEqual(
+                index.continuation_source(cell),
+                continuation_source_step(notes, cell),
+                cell,
+            )
+        self.assertEqual(index.continuation_source(1), 0)
+        self.assertEqual(index.continuation_source(2), 1)
+        self.assertEqual(index.continuation_source(3), 1)
+        self.assertIsNone(index.continuation_source(4))
+
+    def test_chord_presence_requires_same_step_subset(self):
+        notes = (
+            ClipNote(pitch=60, start_time=0.0, duration=0.25),
+            ClipNote(pitch=64, start_time=0.0, duration=0.25),
+            ClipNote(pitch=67, start_time=0.25, duration=0.25),
+        )
+        index = ClipContentIndex(notes, tolerance=1e-3)
+        self.assertTrue(index.chord_present((60, 64), 4))
+        self.assertFalse(index.chord_present((60, 67), 4))
+        self.assertFalse(index.chord_present((), 4))
+
+    def test_model_clip_revision_changes_only_with_content(self):
+        controller = FeedbackTestCase()
+        controller.make_controller(
+            notes=[note(60, 0.0), note(64, 0.25)]
+        )
+        model = controller.keys.model
+        revision = model.clip_revision
+        model.reload_clip_state()
+        self.assertEqual(model.clip_revision, revision)
+        controller.clip.add_new_notes(
+            {"notes": [note(67, 0.5)]}
+        )
+        model.reload_clip_state()
+        self.assertGreater(model.clip_revision, revision)
+        self.assertEqual(
+            [n.pitch for n in model.clip_index.notes_at(2)],
+            [67],
+        )
+
+
+class StepsFeedbackFoundationTests(FeedbackTestCase):
+    def enter_steps(self):
+        self.tap("BROWSE")
+        self.assertIs(self.handler._active_view(), self.steps)
+
+    def test_playhead_predicts_between_frozen_observations_and_resyncs(self):
+        self.make_controller(
+            notes=[note(60, 0.0)], chords=False
+        )
+        self.enter_steps()
+        self.start_clip(0.0)
+        self.controller.tick()
+        self.assertEqual(self.steps.playhead_step, 1)
+        self.clock.advance(0.25)
+        # Frozen clip position: monotonic clock predicts 0.5 beat -> step 3.
+        self.controller.tick()
+        self.assertEqual(self.steps.playhead_step, 3)
+        # A large observed seek still resyncs immediately.
+        self.clip.playing_position = 3.0
+        self.controller.tick()
+        self.assertEqual(self.steps.playhead_step, 13)
+
+    def test_steps_render_cache_skips_unchanged_pads_and_invalidates(self):
+        self.make_controller(
+            notes=[note(60, 0.0), note(64, 0.25)]
+        )
+        self.enter_steps()
+        self.controller.tick()
+        calls = len(self.surface.pad_calls)
+        self.steps.render_pads(self.surface)
+        self.assertEqual(len(self.surface.pad_calls), calls)
+        # SHIFT overlay overwrites the pads; release must repaint all of them.
+        self.press("SHIFT")
+        self.release("SHIFT")
+        self.assertGreater(len(self.surface.pad_calls), calls)
+        self.assertEqual(
+            self.surface.pad_colours[0], PadColour.STEP_MATCHED
+        )
+        self.assertEqual(
+            self.surface.pad_colours[1], PadColour.STEP_OTHER
+        )
+
+    def test_external_clip_note_edit_refreshes_on_content_poll(self):
+        self.make_controller(notes=[note(60, 0.0)])
+        self.enter_steps()
+        self.controller.tick()
+        self.assertEqual(self.surface.pad_colours[1], PadColour.OFF)
+        self.clip.add_new_notes({"notes": [note(64, 0.25)]})
+        self.clock.advance(1.05)
+        self.controller.tick()
+        self.assertEqual(len(self.keys.model.clip_notes), 2)
+        self.assertEqual(
+            self.surface.pad_colours[1], PadColour.STEP_OTHER
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

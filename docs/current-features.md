@@ -942,8 +942,24 @@ Variation, Strum, Voicing Tilt, Settings Menu).
   the status message stays `F1: Created 1-bar clip — <Track> / Scene <N>`.
 - **Keys clip-playback flash reliability:** upcoming clip note onsets are
   tracked with a monotonic playback timeline that smooths stepped/frozen
-  `clip.playing_position` updates, corrects meaningful phase drift, and resyncs
-  on seeks/clip/tempo/loop changes. Each note occurrence is queued once to the
-  helper (append-only `pulse` commands; `pulseclear` only on stop/seek/schedule
-  changes), and the helper writes pulse start/end edges immediately even
-  between 60 Hz frames, keeping fast hi-hat patterns evenly synced.
+  `clip.playing_position` updates, corrects meaningful phase drift (bumping a
+  schedule revision so queued pulses are rebased), handles gradual tempo
+  changes continuously, and resyncs on seeks/clip/loop changes. Each note
+  occurrence is queued once to the helper (append-only `pulse` commands;
+  `pulseclear` only on stop/seek/schedule changes), and the helper writes
+  pulse start/end edges immediately even between 60 Hz frames, keeping fast
+  hi-hat patterns evenly synced. Selection/held state never changes the pulse
+  schedule key; SHIFT overlay round-trips and helper restarts invalidate and
+  requeue pulses. Muted notes are skipped. User-held/audition notes use green
+  `(0,127,0)` while clip playback pulses use blue `(0,0,127)`; the active
+  white pad remains guarded by the helper.
+- **Keys/Steps performance cache and palette:** the shared Sequencer clip
+  state builds an immutable step-cell note/continuation index once per clip
+  revision; Keys chord presence, clip-flash preparation, and Steps event/
+  continuation rendering use it. Keys flash scheduling caches prepared notes
+  and only rebuilds events when the lookahead needs a refill or a schedule
+  input changes. Steps render caches per-pad colours and paints only changed
+  pads, invalidated by SHIFT/layer/mode/Settings/helper-reset hooks; its
+  playhead uses the monotonic tracker. External clip note edits refresh on a
+  1 s bounded content poll. Palette keeps green for feedback/matched steps,
+  replaces the old cyan third role with red, and uses blue for clip pulses.

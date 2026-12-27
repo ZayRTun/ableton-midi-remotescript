@@ -58,6 +58,31 @@ NOTE_FLASH_SECONDS = 0.05
 FLASH_LOOKAHEAD_SECONDS = 0.75
 FLASH_LATE_GRACE_SECONDS = 0.03
 FLASH_MAX_PULSES = 64
+# Refill the helper queue before the remaining scheduled lookahead gets this
+# short. Between refills an unchanged schedule needs no event rebuild.
+FLASH_MIN_LOOKAHEAD_SECONDS = 0.25
+# Tempo changes within one bucket keep queued helper pulses; the tracker
+# itself handles rate changes continuously without resetting the epoch.
+FLASH_TEMPO_BUCKET_BPM = 0.5
+
+
+@dataclass(frozen=True)
+class _ClipFlashContext:
+    """Snapshots the playback timeline and schedule inputs for one tick."""
+
+    looping: bool
+    loop_length: float
+    origin: float
+    unwrapped: float
+    notes: tuple
+    tempo: float
+    pad_by_pitch: dict
+    prepared: tuple
+    schedule_key: tuple
+    prune_before: float
+    seconds_per_beat: float
+    lookahead_beats: float
+    grace_beats: float
 
 
 @dataclass(frozen=True)
@@ -110,6 +135,9 @@ class KeysSubMode:
         self._clip_playback_tracker = ClipPlaybackTracker()
         self._clip_flash_schedule_key = None
         self._clip_flash_scheduled_events = {}
+        self._clip_flash_prepared = None
+        self._clip_flash_horizon_beats = None
+        self._clip_flash_backlog = False
         self._last_highlighted = frozenset()
         self._last_track_mode = None
 
@@ -380,12 +408,13 @@ class KeysSubMode:
             entry for entry in pending if entry.due_at > now
         ]
         for entry in due:
-            self._fire_strum_note(entry)
+            self._fire_strum_note(entry, now)
         return True
 
-    def _fire_strum_note(self, entry):
+    def _fire_strum_note(self, entry, now=None):
         if entry.local_index is None:
-            self._send_audition_note(entry.note, entry.velocity)
+            if self._send_audition_note(entry.note, entry.velocity):
+                self._flash_audition_note(entry.note, now)
             return
         local_index = entry.local_index
         if local_index not in self._held_pads:
@@ -726,24 +755,32 @@ class KeysSubMode:
         if selection is None:
             self._context.report_error(NO_ACTIVE_SELECTION_MESSAGE)
             return
+        now = self._now()
         schedule = self._chord_strum_schedule(selection.notes)
         if not schedule:
             if not self._model.audition_selection(selection):
                 return
-        elif not self._start_audition_strum(selection, schedule):
+            for note in selection.notes:
+                self._flash_audition_note(note, now)
+        elif not self._start_audition_strum(selection, schedule, now):
             return
-        expiry = self._now() + NOTE_FLASH_SECONDS
-        for note in selection.notes:
-            self._audition_flash_until[int(note)] = expiry
         self._context.refresh_feedback()
 
-    def _start_audition_strum(self, selection, schedule):
+    def _flash_audition_note(self, note, now=None):
+        current = self._now() if now is None else float(now)
+        self._audition_flash_until[int(note)] = (
+            current + NOTE_FLASH_SECONDS
+        )
+
+    def _start_audition_strum(self, selection, schedule, now=None):
+        current = self._now() if now is None else float(now)
         entries = self._strum_entries(
-            selection, schedule, self._now(), None
+            selection, schedule, current, None
         )
         first = entries[0]
         if not self._send_audition_note(first.note, first.velocity):
             return False
+        self._flash_audition_note(first.note, current)
         self._pending_strum.extend(entries[1:])
         return True
 
@@ -868,7 +905,6 @@ class KeysSubMode:
             bool(looping),
             round(finite_float(loop_length, 0.0), 6),
             round(finite_float(origin, 0.0), 6),
-            round(tempo, 6),
         )
         relative = tracker.advance(
             key,
@@ -884,6 +920,12 @@ class KeysSubMode:
         return looping, loop_length, origin, tracker.unwrapped, notes, tempo
 
     def _visible_pitch_pads(self):
+        """Map every visible pitch to its hardware pad.
+
+        Selection/held state is deliberately excluded so pad presses never
+        change the pulse schedule key. The helper keeps a white active pad
+        white even when a pulse targets it.
+        """
         pads = {}
         if self._overlay_active:
             return pads
@@ -892,77 +934,38 @@ class KeysSubMode:
                 note = self._model.melodic_note_at(local_index)
                 if note is None:
                     continue
-                if self._model.pad_colour(local_index) == PadColour.WHITE:
-                    continue
                 pads[int(note)] = keys_pad_index(local_index)
         elif self._in_drum_keys():
             for local_index in range(16):
                 note = self._model.drum_note_for_pad(local_index)
                 if not self._model.drum_note_populated(note):
                     continue
-                if self._model.pad_colour(local_index) == PadColour.WHITE:
-                    continue
                 pads[int(note)] = keys_pad_index(local_index)
         return pads
 
-    def _clip_flash_schedule(self):
-        """Return ``(schedule_key, events, prune_before)``.
-
-        ``events`` are ``(event_id, pulse, occurrence_beats)`` for note
-        occurrences inside the lookahead window. ``event_id`` identifies a
-        specific loop occurrence, so each occurrence is queued exactly once
-        instead of being replaced on every tick. The schedule key changes on
-        clip/loop/tempo/visibility/note edits or tracker resyncs, telling the
-        caller to clear the helper queue and schedule a fresh window.
-        """
-        state = self._clip_playback_state()
-        if state is None:
-            return None, None, None
-        looping, loop_length, origin, unwrapped, notes, tempo = state
-        pad_by_pitch = self._visible_pitch_pads()
-        visible_key = tuple(sorted(pad_by_pitch.items()))
-        note_key = tuple(
-            (
-                getattr(note, "pitch", None),
-                round(
-                    finite_float(getattr(note, "start_time", 0.0), 0.0),
-                    6,
-                ),
-                round(
-                    finite_float(getattr(note, "duration", 0.0), 0.0),
-                    6,
-                ),
-            )
-            for note in notes
-        )
-        tracker = self._clip_playback_tracker
-        schedule_key = (
-            self._model.clip_identity,
-            bool(looping),
-            round(finite_float(loop_length, 0.0), 6),
-            round(finite_float(origin, 0.0), 6),
-            round(finite_float(tempo, 0.0), 6),
-            tracker.epoch,
-            visible_key,
-            note_key,
-        )
-        prune_before = unwrapped - loop_length * 2.0
-        if not pad_by_pitch:
-            return schedule_key, [], prune_before
-        seconds_per_beat = 60.0 / tempo
-        lookahead_beats = FLASH_LOOKAHEAD_SECONDS / seconds_per_beat
-        grace_beats = FLASH_LATE_GRACE_SECONDS / seconds_per_beat
-        low = unwrapped - grace_beats
-        high = unwrapped + lookahead_beats
-        duration_ms = max(1, int(round(NOTE_FLASH_SECONDS * 1000.0)))
-        red, green, blue = PadColour.NOTE_FLASH.rgb
-        epoch = tracker.epoch
-        events = []
+    def _prepared_clip_flash_notes(self, notes, pad_by_pitch):
+        """Filter/sort visible playable notes once per clip revision."""
+        pad_key = tuple(sorted(pad_by_pitch.items()))
+        cache_key = (self._model.clip_revision, pad_key)
+        cache = self._clip_flash_prepared
+        if (
+            cache is not None
+            and cache[0] == cache_key
+            and cache[1] is notes
+        ):
+            return cache[2]
+        prepared = []
         for note_index, note in enumerate(notes):
+            if bool(getattr(note, "mute", False)):
+                continue
             raw_pitch = getattr(note, "pitch", None)
             if raw_pitch is None:
                 continue
-            pad = pad_by_pitch.get(int(raw_pitch))
+            try:
+                pitch = int(raw_pitch)
+            except (TypeError, ValueError):
+                continue
+            pad = pad_by_pitch.get(pitch)
             if pad is None:
                 continue
             duration = finite_float(
@@ -970,10 +973,75 @@ class KeysSubMode:
             )
             if duration <= 0.0:
                 continue
-            start_time = finite_float(
+            start = finite_float(
                 getattr(note, "start_time", 0.0), 0.0
-            ) - origin
-            if looping:
+            )
+            prepared.append((note_index, start, pad))
+        prepared.sort(key=lambda item: (item[1], item[0]))
+        prepared = tuple(prepared)
+        self._clip_flash_prepared = (cache_key, notes, prepared)
+        return prepared
+
+    def _clip_flash_context(self):
+        state = self._clip_playback_state()
+        if state is None:
+            return None
+        looping, loop_length, origin, unwrapped, notes, tempo = state
+        pad_by_pitch = self._visible_pitch_pads()
+        visible_key = tuple(sorted(pad_by_pitch.items()))
+        prepared = self._prepared_clip_flash_notes(notes, pad_by_pitch)
+        tracker = self._clip_playback_tracker
+        tempo_bucket = (
+            round(
+                finite_float(tempo, 120.0)
+                / FLASH_TEMPO_BUCKET_BPM
+            )
+            * FLASH_TEMPO_BUCKET_BPM
+        )
+        schedule_key = (
+            self._model.clip_identity,
+            bool(looping),
+            round(finite_float(loop_length, 0.0), 6),
+            round(finite_float(origin, 0.0), 6),
+            round(tempo_bucket, 6),
+            self._model.clip_revision,
+            tracker.epoch,
+            tracker.revision,
+            visible_key,
+        )
+        seconds_per_beat = 60.0 / tempo
+        return _ClipFlashContext(
+            looping=bool(looping),
+            loop_length=loop_length,
+            origin=origin,
+            unwrapped=unwrapped,
+            notes=notes,
+            tempo=tempo,
+            pad_by_pitch=pad_by_pitch,
+            prepared=prepared,
+            schedule_key=schedule_key,
+            prune_before=unwrapped - loop_length * 2.0,
+            seconds_per_beat=seconds_per_beat,
+            lookahead_beats=FLASH_LOOKAHEAD_SECONDS / seconds_per_beat,
+            grace_beats=FLASH_LATE_GRACE_SECONDS / seconds_per_beat,
+        )
+
+    def _clip_flash_events(self, context):
+        if not context.pad_by_pitch:
+            return []
+        unwrapped = context.unwrapped
+        loop_length = context.loop_length
+        origin = context.origin
+        seconds_per_beat = context.seconds_per_beat
+        low = unwrapped - context.grace_beats
+        high = unwrapped + context.lookahead_beats
+        duration_ms = max(1, int(round(NOTE_FLASH_SECONDS * 1000.0)))
+        red, green, blue = PadColour.CLIP_NOTE_FLASH.rgb
+        epoch = self._clip_playback_tracker.epoch
+        events = []
+        for note_index, start_raw, pad in context.prepared:
+            start_time = start_raw - origin
+            if context.looping:
                 if not (0.0 <= start_time < loop_length):
                     continue
                 k_min = int(
@@ -1030,13 +1098,28 @@ class KeysSubMode:
                 )
                 events.append((start_time, pad, event_id, pulse))
         events.sort(key=lambda item: (item[0], item[1], item[2]))
+        return [
+            (event_id, pulse, occurrence)
+            for occurrence, _pad, event_id, pulse in events
+        ]
+
+    def _clip_flash_schedule(self):
+        """Return ``(schedule_key, events, prune_before)``.
+
+        ``events`` are ``(event_id, pulse, occurrence_beats)`` for note
+        occurrences inside the lookahead window. ``event_id`` identifies a
+        specific loop occurrence, so each occurrence is queued exactly once
+        instead of being replaced on every tick. The schedule key changes on
+        clip/loop/tempo/visibility/note edits or tracker re-anchors, telling
+        the caller to clear the helper queue and schedule a fresh window.
+        """
+        context = self._clip_flash_context()
+        if context is None:
+            return None, None, None
         return (
-            schedule_key,
-            [
-                (event_id, pulse, occurrence)
-                for occurrence, _pad, event_id, pulse in events
-            ],
-            prune_before,
+            context.schedule_key,
+            self._clip_flash_events(context),
+            context.prune_before,
         )
 
     def _upcoming_clip_flashes(self):
@@ -1044,6 +1127,18 @@ class KeysSubMode:
         if events is None:
             return None
         return [pulse for _event_id, pulse, _occurrence in events]
+
+    def _forget_clip_flash_pulses(self):
+        """Drop local pulse-schedule tracking without touching the helper."""
+        self._clip_pulses_scheduled = False
+        self._clip_flash_schedule_key = None
+        self._clip_flash_scheduled_events.clear()
+        self._clip_flash_horizon_beats = None
+        self._clip_flash_backlog = False
+
+    def invalidate_feedback_cache(self):
+        """Controller cleared helper pulses or reset the surface."""
+        self._forget_clip_flash_pulses()
 
     def _clear_clip_flash_pulses(self, force=False):
         had_schedule = bool(
@@ -1056,34 +1151,50 @@ class KeysSubMode:
         clearer = getattr(surface, "clear_flash_pulses", None)
         if callable(clearer):
             clearer()
-        self._clip_pulses_scheduled = False
-        self._clip_flash_schedule_key = None
-        self._clip_flash_scheduled_events.clear()
+        self._forget_clip_flash_pulses()
 
     def _update_clip_flash_schedule(self):
         surface = getattr(self._context, "surface", None)
         if surface is None:
             return
-        schedule_key, events, prune_before = self._clip_flash_schedule()
-        if schedule_key is None:
+        context = self._clip_flash_context()
+        if context is None:
             self._clear_clip_flash_pulses()
             return
-        if schedule_key != self._clip_flash_schedule_key:
+        if context.schedule_key != self._clip_flash_schedule_key:
             if (
                 self._clip_pulses_scheduled
                 or self._clip_flash_schedule_key is not None
             ):
                 self._clear_clip_flash_pulses(force=True)
-            self._clip_flash_schedule_key = schedule_key
+            self._clip_flash_schedule_key = context.schedule_key
             self._clip_flash_scheduled_events = {}
+            self._clip_flash_horizon_beats = None
+            self._clip_flash_backlog = False
         else:
-            if prune_before is not None:
-                scheduled = self._clip_flash_scheduled_events
-                self._clip_flash_scheduled_events = {
-                    event_id: occurrence
-                    for event_id, occurrence in scheduled.items()
-                    if occurrence >= prune_before
-                }
+            prune_before = context.prune_before
+            scheduled = self._clip_flash_scheduled_events
+            self._clip_flash_scheduled_events = {
+                event_id: occurrence
+                for event_id, occurrence in scheduled.items()
+                if occurrence >= prune_before
+            }
+            horizon = self._clip_flash_horizon_beats
+            remaining_seconds = 0.0
+            if horizon is not None:
+                remaining_seconds = (
+                    horizon - context.unwrapped
+                ) * context.seconds_per_beat
+            if (
+                self._clip_pulses_scheduled
+                and not self._clip_flash_backlog
+                and remaining_seconds >= FLASH_MIN_LOOKAHEAD_SECONDS
+            ):
+                return
+        events = self._clip_flash_events(context)
+        self._clip_flash_horizon_beats = (
+            context.unwrapped + context.lookahead_beats
+        )
         scheduled = self._clip_flash_scheduled_events
         new_events = [
             (event_id, pulse, occurrence)
@@ -1092,10 +1203,12 @@ class KeysSubMode:
         ]
         self._clip_pulses_scheduled = True
         if not new_events:
+            self._clip_flash_backlog = False
             return
         new_events.sort(
             key=lambda item: (item[1][1], item[1][0], item[0])
         )
+        self._clip_flash_backlog = len(new_events) > FLASH_MAX_PULSES
         send_events = new_events[:FLASH_MAX_PULSES]
         appender = getattr(surface, "append_flash_pulses", None)
         if callable(appender):
@@ -1113,6 +1226,7 @@ class KeysSubMode:
         if sent:
             for event_id, _pulse, occurrence in events:
                 scheduled[event_id] = occurrence
+            self._clip_flash_backlog = False
 
     def _clear_note_activity(self):
         self._audition_flash_until.clear()

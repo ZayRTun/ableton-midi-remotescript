@@ -88,7 +88,10 @@ from .page_copy import (
     partition_notes,
     pending_copy_hint,
 )
-from .playback import sequence_step_number_at_position
+from .playback import (
+    ClipPlaybackTracker,
+    sequence_step_number_at_position,
+)
 from .safety import finite_float, safe_bool, safe_call, safe_float
 from .scale import (
     MAX_CHORD_INVERSION,
@@ -117,6 +120,9 @@ from .step_editing import (
 
 STEPS_DISPLAY = "St"
 STEPS_S_BUTTONS = ("S1", "S2", "S3", "S4")
+# Steps playhead tolerates normal coarse-position jitter but resyncs quickly
+# on manual jumps/tests; the monotonic clock fills gaps between observations.
+STEP_PLAYHEAD_RESYNC_BEATS = STEP_BEATS / 2.0
 
 AUDIO_CLIP_MESSAGE = (
     "F1HidMain: selected clip is an audio clip; Steps mode edits are disabled"
@@ -250,6 +256,11 @@ class StepsSubMode(LayerHandler):
         self._auto_follow = False
         self._auto_follow_playing_page = None
         self._playhead_step = None
+        self._playhead_tracker = ClipPlaybackTracker(
+            resync_beats=STEP_PLAYHEAD_RESYNC_BEATS
+        )
+        self._rendered_pad_colours = [None] * 16
+        self._render_breath_level = None
         self._sequence_steps = STEPS_PER_BAR
         self._working_loop_steps = STEPS_PER_BAR
         self._working_loop_initialized = False
@@ -389,20 +400,20 @@ class StepsSubMode(LayerHandler):
             self.refresh()
             self._context.refresh_feedback()
             return
-        if (
-            self._model.track_mode is not TrackMode.NONE
-            and self._observed_loop_token() != self._observed_loop_state
-        ):
-            self.refresh()
-            self._context.refresh_feedback()
-            return
+        loop_state = None
+        if self._model.track_mode is not TrackMode.NONE:
+            loop_state = self._observed_clip_loop_state()
+            if self._loop_token_for(loop_state) != self._observed_loop_state:
+                self.refresh()
+                self._context.refresh_feedback()
+                return
         previous_head = self._playhead_step
         previous_page = self._step_page
         record_state = self._record_state_active()
         record_changed = record_state != self._observed_record_state
         if record_changed:
             self._observed_record_state = record_state
-        self._refresh_playback_state()
+        self._refresh_playback_state(loop_state)
         breathing_changed = self._tick_breathing()
         if (
             self._playhead_step != previous_head
@@ -412,11 +423,16 @@ class StepsSubMode(LayerHandler):
         ):
             self._context.refresh_feedback()
 
+    def invalidate_feedback_cache(self):
+        """Controller repainted pads or reset the surface; repaint all next."""
+        self._rendered_pad_colours = [None] * 16
+
     def release_holds(self):
         self._reset_held_step_state()
         self._suppressed_actions.clear()
         self._step_knob_cc = [None] * 4
         self._model.clear_drum_page_display_override()
+        self.invalidate_feedback_cache()
 
     def has_held_state(self):
         return bool(
@@ -521,8 +537,7 @@ class StepsSubMode(LayerHandler):
         )
         return state if isinstance(state, ClipLoopState) else None
 
-    def _observed_loop_token(self):
-        clip_loop = self._observed_clip_loop_state()
+    def _loop_token_for(self, clip_loop):
         if clip_loop is not None:
             return (
                 "clip",
@@ -532,6 +547,9 @@ class StepsSubMode(LayerHandler):
                 round(float(clip_loop.loop_end), 4),
             )
         return ("pending", int(self._working_loop_steps))
+
+    def _observed_loop_token(self):
+        return self._loop_token_for(self._observed_clip_loop_state())
 
     def _should_inherit_working_loop(
         self, clip_loop, previous_clip_kind, selection_changed
@@ -677,7 +695,7 @@ class StepsSubMode(LayerHandler):
 
     # -- playback / auto-follow --------------------------------------------
 
-    def _refresh_playback_state(self):
+    def _refresh_playback_state(self, loop_state=None):
         backend = self._context.backend
         song_playing = safe_bool(
             getattr(backend, "song_is_playing", lambda: False)
@@ -691,30 +709,84 @@ class StepsSubMode(LayerHandler):
                 clip_playing = True
                 position = safe_float(
                     getattr(
-                        backend, "selected_clip_playing_position", lambda: 0.0
+                        backend,
+                        "selected_clip_playing_position",
+                        lambda: 0.0,
                     )
                 )
-                loop_state = self._observed_clip_loop_state()
+                if loop_state is None:
+                    loop_state = self._observed_clip_loop_state()
+                origin = 0.0
+                looping = True
+                loop_length = None
                 if loop_state is not None:
-                    if loop_state.looping:
-                        origin = max(0.0, float(loop_state.loop_start))
+                    looping = bool(getattr(loop_state, "looping", True))
+                    if looping:
+                        origin = max(
+                            0.0, float(loop_state.loop_start)
+                        )
+                        loop_length = max(
+                            0.0, float(loop_state.length_beats)
+                        )
                     else:
                         origin = max(
                             0.0,
-                            float(getattr(loop_state, "start_marker", 0.0)),
+                            float(
+                                getattr(
+                                    loop_state, "start_marker", 0.0
+                                )
+                            ),
                         )
-                    position = position - origin
-            else:
-                position = safe_float(
-                    getattr(backend, "song_current_time", lambda: 0.0)
-                )
-            step = sequence_step_number_at_position(
-                position,
-                loop_beats=max(
+                        loop_length = max(
+                            0.0,
+                            float(
+                                getattr(
+                                    loop_state, "end_marker", 0.0
+                                )
+                            )
+                            - origin,
+                        )
+                sequence_beats = max(
                     STEP_BEATS, self._sequence_steps * STEP_BEATS
-                ),
-                step_count=max(1, self._sequence_steps),
-            )
+                )
+                if loop_length is None or loop_length <= 0.0:
+                    loop_length = sequence_beats
+                tempo = safe_call(
+                    getattr(backend, "song_tempo", None),
+                    default=120.0,
+                )
+                tempo = finite_float(tempo, 120.0)
+                if tempo <= 0.0:
+                    tempo = 120.0
+                relative_observed = position - origin
+                key = (
+                    self._model.clip_identity,
+                    bool(looping),
+                    round(loop_length, 6),
+                    round(origin, 6),
+                    round(sequence_beats, 6),
+                )
+                # The Steps grid wraps by its own sequence length exactly as
+                # sequence_step_number_at_position did, so use that length as
+                # the tracker loop even for non-looping clips.
+                relative = self._playhead_tracker.advance(
+                    key,
+                    relative_observed,
+                    self._now(),
+                    tempo,
+                    sequence_beats,
+                    True,
+                )
+                if relative is not None:
+                    step = sequence_step_number_at_position(
+                        relative,
+                        loop_beats=sequence_beats,
+                        step_count=max(1, self._sequence_steps),
+                    )
+            else:
+                self._playhead_tracker.reset()
+        else:
+            self._playhead_tracker.reset()
         self._playhead_step = None
         if (
             clip_playing
@@ -737,6 +809,11 @@ class StepsSubMode(LayerHandler):
             else:
                 self._auto_follow_playing_page = None
         else:
+            if clip_playing and (
+                self._model.track_mode is TrackMode.NONE
+                or self._model.clip_kind is not ClipKind.MIDI
+            ):
+                self._playhead_tracker.reset()
             self._auto_follow_playing_page = None
 
     # -- pad input ---------------------------------------------------------
@@ -1828,6 +1905,8 @@ class StepsSubMode(LayerHandler):
         )
 
     def _step_event_notes(self, notes, global_index):
+        if notes is self._model.clip_notes:
+            return self._model.clip_index.notes_at(global_index)
         step_start = self._step_start(global_index)
         matched = [
             note
@@ -1836,6 +1915,13 @@ class StepsSubMode(LayerHandler):
         ]
         matched.sort(key=lambda note: (note.pitch, note.start_time))
         return tuple(matched)
+
+    def _continuation_source(self, notes, global_index):
+        if notes is self._model.clip_notes:
+            return self._model.clip_index.continuation_source(
+                global_index
+            )
+        return continuation_source_step(notes, global_index)
 
     def _step_selection_notes(self, notes, selection, step_start):
         pitches = set(selection.notes)
@@ -2532,10 +2618,7 @@ class StepsSubMode(LayerHandler):
                 continue
             if self._step_event_notes(notes, global_index):
                 continue
-            if (
-                continuation_source_step(notes, global_index)
-                is not None
-            ):
+            if self._continuation_source(notes, global_index) is not None:
                 return True
         return False
 
@@ -2545,7 +2628,9 @@ class StepsSubMode(LayerHandler):
         return event_matches_selection(event_notes, selected)
 
     def _breathing_colour(self, matched):
-        level = breathing_level(self._now())
+        level = self._render_breath_level
+        if level is None:
+            level = breathing_level(self._now())
         colours = (
             STEP_CONT_MATCHED_COLOURS
             if matched
@@ -2584,7 +2669,7 @@ class StepsSubMode(LayerHandler):
             if self._selection_matches_event(event_notes):
                 return PadColour.STEP_MATCHED
             return PadColour.STEP_OTHER
-        source_step = continuation_source_step(notes, global_index)
+        source_step = self._continuation_source(notes, global_index)
         if source_step is None:
             return PadColour.OFF
         if inactive:
@@ -2595,10 +2680,19 @@ class StepsSubMode(LayerHandler):
         )
 
     def render_pads(self, surface):
-        for pad_index in range(16):
-            surface.set_pad_colour(
-                pad_index, self._step_pad_colour(pad_index)
-            )
+        # Cache computed pad colours so unchanged pads do not re-send frame
+        # commands; controller/lifecycle invalidation clears this cache
+        # whenever another view or the helper surface overwrote the pads.
+        self._render_breath_level = breathing_level(self._now())
+        try:
+            for pad_index in range(16):
+                colour = self._step_pad_colour(pad_index)
+                if self._rendered_pad_colours[pad_index] == colour:
+                    continue
+                self._rendered_pad_colours[pad_index] = colour
+                surface.set_pad_colour(pad_index, colour)
+        finally:
+            self._render_breath_level = None
 
     def render_bottom_leds(self, surface):
         held = self._held_buttons()

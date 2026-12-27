@@ -1645,7 +1645,8 @@ class AuditionTests(KeysTestCase):
 class ColourTests(KeysTestCase):
     def test_retuned_palette_values_are_distinct_from_green_and_white(self):
         self.assertEqual(KEY_ROOT_RGB, (127, 96, 0))
-        self.assertEqual(KEY_THIRD_RGB, (0, 127, 127))
+        self.assertEqual(KEY_THIRD_RGB, (127, 0, 0))
+        self.assertEqual(KEY_THIRD_DIM_RGB, (32, 0, 0))
         self.assertEqual(KEY_FIFTH_RGB, (127, 0, 127))
         self.assertEqual(KEY_SEVENTH_RGB, (96, 0, 127))
         self.assertEqual(KEY_DIM_BLUE_RGB, (0, 0, 48))
@@ -1658,6 +1659,12 @@ class ColourTests(KeysTestCase):
         for colour in role_colours:
             self.assertNotEqual(colour, WHITE_RGB)
             self.assertNotEqual(colour, SESSION_GREEN_RGB)
+            # Pads use green for feedback; cyan must not also be a role
+            # colour because the two are too close on the F1 LEDs.
+            self.assertFalse(
+                colour[0] == 0 and colour[1] > 0 and colour[2] > 0,
+                colour,
+            )
             for channel in colour:
                 self.assertGreaterEqual(channel, 0)
                 self.assertLessEqual(channel, 127)
@@ -1682,6 +1689,12 @@ class ColourTests(KeysTestCase):
         self.assertEqual(PadColour.KEY_FIFTH.rgb, KEY_FIFTH_RGB)
         self.assertEqual(PadColour.KEY_SEVENTH.rgb, KEY_SEVENTH_RGB)
         self.assertEqual(PadColour.KEY_DIM_BLUE.rgb, KEY_DIM_BLUE_RGB)
+        self.assertEqual(PadColour.NOTE_FLASH.rgb, (0, 127, 0))
+        self.assertEqual(PadColour.CLIP_NOTE_FLASH.rgb, (0, 0, 127))
+        self.assertNotEqual(
+            PadColour.CLIP_NOTE_FLASH.rgb,
+            PadColour.NOTE_FLASH.rgb,
+        )
         self.assertEqual(PadColour.WHITE.rgb, WHITE_RGB)
         self.assertEqual(PadColour.OFF.rgb, OFF_RGB)
         # Active selection no longer uses bright green anywhere.
@@ -2069,8 +2082,10 @@ class NoteActivityTests(KeysTestCase):
         self.assertAlmostEqual(by_pad[e_pad][1], 50, delta=2)
         self.assertAlmostEqual(by_pad[g_pad][1], 550, delta=2)
         self.assertEqual(by_pad[e_pad][2], 50)
-        self.assertEqual(pad_rgb(by_pad[e_pad]), PadColour.NOTE_FLASH.rgb)
-        # Active selection pad is white, so it gets no pulse.
+        self.assertEqual(pad_rgb(by_pad[e_pad]), PadColour.CLIP_NOTE_FLASH.rgb)
+        # C at beat 0 is already past the late-grace window here. The
+        # active selection pad is white in the base frame; the helper's
+        # white guard keeps it white even when a pulse targets it.
         self.assertNotIn(c_pad, by_pad)
         # Pulses are helper-rendered, not painted into the cached base frame.
         self.assertNotEqual(self.surface.pad_colours[e_pad], PadColour.NOTE_FLASH)
@@ -2114,7 +2129,60 @@ class NoteActivityTests(KeysTestCase):
         for pulse in self.surface.flash_pulses:
             if pulse[0] == g_pad:
                 self.assertEqual(pulse[2], 50)
-                self.assertEqual(pad_rgb(pulse), PadColour.NOTE_FLASH.rgb)
+                self.assertEqual(pad_rgb(pulse), PadColour.CLIP_NOTE_FLASH.rgb)
+
+    def test_strummed_audition_flashes_each_note_when_it_fires(self):
+        song, track, device, params = make_song(
+            scale_catalog=CATALOG_BASIC
+        )
+        self.make_controller(song=song)
+        self.controller.settings.set("STRM", 12)
+        self.enter_sequencer()
+        self.enter_chords()
+        root_pad = keys_pad_index(0)
+        third_pad = keys_pad_index(2)
+        fifth_pad = keys_pad_index(4)
+        self.assertEqual(
+            self.surface.pad_colours[root_pad], PadColour.WHITE
+        )
+        self.assertNotEqual(
+            self.surface.pad_colours[third_pad], PadColour.NOTE_FLASH
+        )
+        self.assertNotEqual(
+            self.surface.pad_colours[fifth_pad], PadColour.NOTE_FLASH
+        )
+        self.tap("ENCODER_PUSH")
+        # Only the first note has fired; delayed chord tones are not green.
+        self.assertNotEqual(
+            self.surface.pad_colours[third_pad], PadColour.NOTE_FLASH
+        )
+        self.assertNotEqual(
+            self.surface.pad_colours[fifth_pad], PadColour.NOTE_FLASH
+        )
+        self.clock.advance(0.012)
+        self.controller.tick_keys_notes()
+        self.assertEqual(
+            self.surface.pad_colours[third_pad], PadColour.NOTE_FLASH
+        )
+        self.assertNotEqual(
+            self.surface.pad_colours[fifth_pad], PadColour.NOTE_FLASH
+        )
+        self.clock.advance(0.012)
+        self.controller.tick_keys_notes()
+        self.assertEqual(
+            self.surface.pad_colours[third_pad], PadColour.NOTE_FLASH
+        )
+        self.assertEqual(
+            self.surface.pad_colours[fifth_pad], PadColour.NOTE_FLASH
+        )
+        self.clock.advance(0.06)
+        self.controller.tick_keys_notes()
+        self.assertNotEqual(
+            self.surface.pad_colours[third_pad], PadColour.NOTE_FLASH
+        )
+        self.assertNotEqual(
+            self.surface.pad_colours[fifth_pad], PadColour.NOTE_FLASH
+        )
 
     def test_clip_playback_in_chords_mode_pulses_chord_tone_pads(self):
         song, track, device, params = make_song(
@@ -2142,7 +2210,14 @@ class NoteActivityTests(KeysTestCase):
         flashed = {pulse[0] for pulse in self.surface.flash_pulses}
         self.assertIn(e_pad, flashed)
         self.assertIn(g_pad, flashed)
-        self.assertNotIn(c_pad, flashed)
+        # The active root still gets a scheduled pulse; its white base
+        # colour is guarded by the helper while selection remains active.
+        self.assertIn(c_pad, flashed)
+        self.assertEqual(
+            self.surface.pad_colours[c_pad], PadColour.WHITE
+        )
+        for pulse in self.surface.flash_pulses:
+            self.assertEqual(pad_rgb(pulse), PadColour.CLIP_NOTE_FLASH.rgb)
         song.stop_playing()
         track.clip_slots[0].is_playing = False
         self.controller.tick()
