@@ -124,6 +124,12 @@ class SurfaceOutput(Protocol):
 
     def ping(self) -> bool: ...
 
+    def schedule_flash_pulses(self, pulses) -> bool: ...
+
+    def append_flash_pulses(self, pulses) -> bool: ...
+
+    def clear_flash_pulses(self) -> bool: ...
+
 
 class NullSurfaceOutput:
     """Safe no-op surface used when no feedback sink is available."""
@@ -160,3 +166,12 @@ class NullSurfaceOutput:
 
     def ping(self) -> bool:
         return False
+
+    def schedule_flash_pulses(self, pulses) -> bool:
+        return True
+
+    def append_flash_pulses(self, pulses) -> bool:
+        return True
+
+    def clear_flash_pulses(self) -> bool:
+        return True

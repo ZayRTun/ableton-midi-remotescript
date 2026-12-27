@@ -252,12 +252,13 @@ In Keys view (Melodic Notes, Melodic Chords, and Drum), pads give a very
 short (~0.05 s) bright-green flash on note onset; the active-selection pad
 stays white so selection and playing-note feedback remain distinct. Sources
 are F1 pad presses, encoder-push auditions, and note onsets from the selected
-clip during playback. Clip flashes are scheduled ahead to the 60 Hz Rust
-helper with a ~0.75 s lookahead (using song tempo and clip playback
-position), so fast hi-hat notes stay beat-synced instead of depending on the
-slower Live Python timer. Pads do not stay lit for the note duration and
-there is no after-release trail; releasing an F1 pad clears its flash
-immediately. In the Chords layer, holding a root chord pad keeps the other
+clip during playback. Clip flashes are queued once per note occurrence to
+the Rust helper with a ~0.75 s lookahead on a monotonic playback timeline
+(synced to song tempo and live clip position), and the helper writes pulse
+start/end edges immediately, so 16-note hi-hat patterns and fast notes stay
+beat-synced instead of depending on the slower Live Python timer. Pads do
+not stay lit for the note duration and there is no after-release trail;
+releasing an F1 pad clears its flash immediately. In the Chords layer, holding a root chord pad keeps the other
 matching chord-tone pads green for the whole hold (they clear on release),
 and clip chord onsets pulse the matching pads, not only the root pad. Empty
 or unpopulated Drum pads stay off even if the clip contains that MIDI note;

@@ -174,16 +174,25 @@ fast task effectively ran at ~10 Hz. Even with playback-position crossing,
 an onset could be painted up to ~100 ms late, which is very visible on
 16th-note hi-hats.
 
-Fix:
+Fix and reliability follow-up:
 
 - Keep Keys clip flash timing out of the slow Python paint loop. Upcoming
   clip note onsets (within a ~0.75 s lookahead, converted from beats using
-  `Song.tempo`) are sent to the Rust helper on each tick.
-- The helper stores pulse deadlines (`pulse`, `pulsereplace`,
-  `pulseclear`), wakes its loop at the next pulse transition, and renders
-  the 50 ms green pulse directly on its 60 Hz output frames. Active pulses
-  continue while pending future pulses are replaced by fresh lookahead
-  data, so re-anchoring does not cut off a flash.
+  `Song.tempo`) are sent to the Rust helper as per-note pulse deadlines.
+- `ClipPlaybackTracker` smooths Live's stepped or frozen
+  `clip.playing_position` with the monotonic clock between observations,
+  corrects meaningful phase drift from live observations, and resyncs on
+  seeks or clip/tempo/loop changes.
+- Python uses append-only `pulse` commands (`append_flash_pulses`) for each
+  new note occurrence and identifies occurrences by loop index, so each hit
+  is queued once instead of replaced on every tick; `pulseclear` runs only on
+  stop, seek, or schedule changes. This removes the reschedule churn that
+  made fast 16-note hi-hat patterns jitter or drop out.
+- The helper stores pulse deadlines (`pulse`, `pulsereplace`, `pulseclear`),
+  wakes its loop at the next pulse transition, renders the 50 ms green pulse
+  directly on its 60 Hz output frames, and forces an immediate frame write on
+  pulse start/end edges even between regular frame slots, so rapid hi-hat
+  onsets do not wait for the next 60 Hz write.
 - The helper never overrides a white pad, preserving the active-selection
   indicator.
 - Pad-held chord notes remain lit by the Python render while the root pad

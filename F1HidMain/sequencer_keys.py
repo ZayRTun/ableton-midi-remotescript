@@ -24,6 +24,7 @@ are canceled on pad release and by ``release_holds`` (mode/layer/SHIFT/panic
 paths), releasing already-fired notes so no late or stuck notes sound.
 """
 
+import math
 from dataclasses import dataclass
 
 from .backend import STEP_BEATS, ClipKind, TrackMode
@@ -55,6 +56,7 @@ from .sequencer_state import (
 KEYS_DISPLAY = "KE"
 NOTE_FLASH_SECONDS = 0.05
 FLASH_LOOKAHEAD_SECONDS = 0.75
+FLASH_LATE_GRACE_SECONDS = 0.03
 FLASH_MAX_PULSES = 64
 
 
@@ -106,6 +108,8 @@ class KeysSubMode:
         self._audition_flash_until = {}
         self._clip_pulses_scheduled = False
         self._clip_playback_tracker = ClipPlaybackTracker()
+        self._clip_flash_schedule_key = None
+        self._clip_flash_scheduled_events = {}
         self._last_highlighted = frozenset()
         self._last_track_mode = None
 
@@ -877,7 +881,7 @@ class KeysSubMode:
         if relative is None:
             tracker.reset()
             return None
-        return looping, loop_length, origin, relative, notes, tempo
+        return looping, loop_length, origin, tracker.unwrapped, notes, tempo
 
     def _visible_pitch_pads(self):
         pads = {}
@@ -901,20 +905,60 @@ class KeysSubMode:
                 pads[int(note)] = keys_pad_index(local_index)
         return pads
 
-    def _upcoming_clip_flashes(self):
+    def _clip_flash_schedule(self):
+        """Return ``(schedule_key, events, prune_before)``.
+
+        ``events`` are ``(event_id, pulse, occurrence_beats)`` for note
+        occurrences inside the lookahead window. ``event_id`` identifies a
+        specific loop occurrence, so each occurrence is queued exactly once
+        instead of being replaced on every tick. The schedule key changes on
+        clip/loop/tempo/visibility/note edits or tracker resyncs, telling the
+        caller to clear the helper queue and schedule a fresh window.
+        """
         state = self._clip_playback_state()
         if state is None:
-            return None
-        looping, loop_length, origin, relative, notes, tempo = state
+            return None, None, None
+        looping, loop_length, origin, unwrapped, notes, tempo = state
         pad_by_pitch = self._visible_pitch_pads()
+        visible_key = tuple(sorted(pad_by_pitch.items()))
+        note_key = tuple(
+            (
+                getattr(note, "pitch", None),
+                round(
+                    finite_float(getattr(note, "start_time", 0.0), 0.0),
+                    6,
+                ),
+                round(
+                    finite_float(getattr(note, "duration", 0.0), 0.0),
+                    6,
+                ),
+            )
+            for note in notes
+        )
+        tracker = self._clip_playback_tracker
+        schedule_key = (
+            self._model.clip_identity,
+            bool(looping),
+            round(finite_float(loop_length, 0.0), 6),
+            round(finite_float(origin, 0.0), 6),
+            round(finite_float(tempo, 0.0), 6),
+            tracker.epoch,
+            visible_key,
+            note_key,
+        )
+        prune_before = unwrapped - loop_length * 2.0
         if not pad_by_pitch:
-            return []
+            return schedule_key, [], prune_before
         seconds_per_beat = 60.0 / tempo
         lookahead_beats = FLASH_LOOKAHEAD_SECONDS / seconds_per_beat
+        grace_beats = FLASH_LATE_GRACE_SECONDS / seconds_per_beat
+        low = unwrapped - grace_beats
+        high = unwrapped + lookahead_beats
         duration_ms = max(1, int(round(NOTE_FLASH_SECONDS * 1000.0)))
         red, green, blue = PadColour.NOTE_FLASH.rgb
-        pulses = []
-        for note in notes:
+        epoch = tracker.epoch
+        events = []
+        for note_index, note in enumerate(notes):
             raw_pitch = getattr(note, "pitch", None)
             if raw_pitch is None:
                 continue
@@ -932,45 +976,143 @@ class KeysSubMode:
             if looping:
                 if not (0.0 <= start_time < loop_length):
                     continue
-                if start_time >= relative:
-                    delta = start_time - relative
-                else:
-                    delta = loop_length - relative + start_time
+                k_min = int(
+                    math.ceil((low - start_time) / loop_length)
+                )
+                k_max = int(
+                    math.floor((high - start_time) / loop_length)
+                )
+                for loop_index in range(k_min, k_max + 1):
+                    occurrence = (
+                        start_time + loop_index * loop_length
+                    )
+                    if occurrence < low - 1e-9:
+                        continue
+                    if occurrence > high + 1e-9:
+                        continue
+                    delay_beats = max(0.0, occurrence - unwrapped)
+                    delay_ms = int(
+                        round(
+                            delay_beats
+                            * seconds_per_beat
+                            * 1000.0
+                        )
+                    )
+                    event_id = (epoch, note_index, loop_index)
+                    pulse = (
+                        pad,
+                        delay_ms,
+                        duration_ms,
+                        red,
+                        green,
+                        blue,
+                    )
+                    events.append((occurrence, pad, event_id, pulse))
             else:
-                if start_time < 0.0 or start_time < relative:
+                if start_time < 0.0 or start_time > loop_length:
                     continue
-                delta = start_time - relative
-            if delta > lookahead_beats:
-                continue
-            delay_ms = int(
-                round(max(0.0, delta) * seconds_per_beat * 1000.0)
-            )
-            pulses.append(
-                (pad, delay_ms, duration_ms, red, green, blue)
-            )
-        pulses.sort(key=lambda item: (item[1], item[0]))
-        return pulses[:FLASH_MAX_PULSES]
+                if start_time < low - 1e-9:
+                    continue
+                if start_time > high + 1e-9:
+                    continue
+                delay_beats = max(0.0, start_time - unwrapped)
+                delay_ms = int(
+                    round(delay_beats * seconds_per_beat * 1000.0)
+                )
+                event_id = (epoch, note_index, 0)
+                pulse = (
+                    pad,
+                    delay_ms,
+                    duration_ms,
+                    red,
+                    green,
+                    blue,
+                )
+                events.append((start_time, pad, event_id, pulse))
+        events.sort(key=lambda item: (item[0], item[1], item[2]))
+        return (
+            schedule_key,
+            [
+                (event_id, pulse, occurrence)
+                for occurrence, _pad, event_id, pulse in events
+            ],
+            prune_before,
+        )
+
+    def _upcoming_clip_flashes(self):
+        _key, events, _prune = self._clip_flash_schedule()
+        if events is None:
+            return None
+        return [pulse for _event_id, pulse, _occurrence in events]
 
     def _clear_clip_flash_pulses(self, force=False):
-        if not self._clip_pulses_scheduled and not force:
+        had_schedule = bool(
+            self._clip_pulses_scheduled
+            or self._clip_flash_schedule_key is not None
+        )
+        if not had_schedule and not force:
             return
         surface = getattr(self._context, "surface", None)
         clearer = getattr(surface, "clear_flash_pulses", None)
         if callable(clearer):
             clearer()
         self._clip_pulses_scheduled = False
+        self._clip_flash_schedule_key = None
+        self._clip_flash_scheduled_events.clear()
 
     def _update_clip_flash_schedule(self):
         surface = getattr(self._context, "surface", None)
+        if surface is None:
+            return
+        schedule_key, events, prune_before = self._clip_flash_schedule()
+        if schedule_key is None:
+            self._clear_clip_flash_pulses()
+            return
+        if schedule_key != self._clip_flash_schedule_key:
+            if (
+                self._clip_pulses_scheduled
+                or self._clip_flash_schedule_key is not None
+            ):
+                self._clear_clip_flash_pulses(force=True)
+            self._clip_flash_schedule_key = schedule_key
+            self._clip_flash_scheduled_events = {}
+        else:
+            if prune_before is not None:
+                scheduled = self._clip_flash_scheduled_events
+                self._clip_flash_scheduled_events = {
+                    event_id: occurrence
+                    for event_id, occurrence in scheduled.items()
+                    if occurrence >= prune_before
+                }
+        scheduled = self._clip_flash_scheduled_events
+        new_events = [
+            (event_id, pulse, occurrence)
+            for event_id, pulse, occurrence in events
+            if event_id not in scheduled
+        ]
+        self._clip_pulses_scheduled = True
+        if not new_events:
+            return
+        new_events.sort(
+            key=lambda item: (item[1][1], item[1][0], item[0])
+        )
+        send_events = new_events[:FLASH_MAX_PULSES]
+        appender = getattr(surface, "append_flash_pulses", None)
+        if callable(appender):
+            sent = appender(
+                [pulse for _event_id, pulse, _occ in send_events]
+            )
+            if sent:
+                for event_id, _pulse, occurrence in send_events:
+                    scheduled[event_id] = occurrence
+            return
         scheduler = getattr(surface, "schedule_flash_pulses", None)
         if not callable(scheduler):
             return
-        pulses = self._upcoming_clip_flashes()
-        if pulses is None:
-            self._clear_clip_flash_pulses()
-            return
-        scheduler(pulses)
-        self._clip_pulses_scheduled = True
+        sent = scheduler([pulse for _id, pulse, _occ in events])
+        if sent:
+            for event_id, _pulse, occurrence in events:
+                scheduled[event_id] = occurrence
 
     def _clear_note_activity(self):
         self._audition_flash_until.clear()

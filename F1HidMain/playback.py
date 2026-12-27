@@ -33,6 +33,7 @@ def sequence_step_number_at_position(
 
 
 CLIP_PLAYBACK_RESYNC_BEATS = 0.5
+CLIP_PLAYBACK_PHASE_DEADBAND_SECONDS = 0.02
 
 
 def clip_relative_position(
@@ -96,31 +97,38 @@ class _ClipPlaybackState:
     __slots__ = (
         "key",
         "anchor_time",
-        "anchor_relative",
+        "anchor_unwrapped",
         "last_observed",
         "last_observed_time",
+        "epoch",
     )
 
     def __init__(
-        self, key, anchor_time, anchor_relative, last_observed,
-        last_observed_time,
+        self, key, anchor_time, anchor_unwrapped, last_observed,
+        last_observed_time, epoch,
     ):
         self.key = key
         self.anchor_time = anchor_time
-        self.anchor_relative = anchor_relative
+        self.anchor_unwrapped = anchor_unwrapped
         self.last_observed = last_observed
         self.last_observed_time = last_observed_time
+        self.epoch = epoch
 
 
 class ClipPlaybackTracker:
     """Smooth a clip playback position across stale or stepped updates.
 
     Live can report ``clip.playing_position`` in coarse steps or leave it
-    unchanged for spans of beats. Rescheduling helper pulses from that stale
-    value replaces future pulses before they fire, so the timeline advances
-    from the monotonic clock between observations. Observations that move
-    consistently with elapsed time keep the predicted timeline; a seek or
-    replay jumps the anchor to the observation.
+    unchanged for spans of beats. Scheduling pulses from that stale value
+    makes note timing jump, so the timeline advances from the monotonic clock
+    between observations. Observations that move consistently with elapsed
+    time keep the predicted timeline; a seek, replay, or clip/tempo/loop
+    change starts a new epoch and jumps the anchor to the observation.
+
+    ``unwrapped`` is the predicted beat position since the current epoch
+    started and keeps increasing across loop wraps, so callers can identify
+    each loop occurrence of a note. ``epoch`` changes whenever the timeline
+    resets and tells callers to discard previously scheduled events.
     """
 
     __module__ = __name__
@@ -128,9 +136,20 @@ class ClipPlaybackTracker:
     def __init__(self, resync_beats=CLIP_PLAYBACK_RESYNC_BEATS):
         self._resync_beats = max(0.0, finite_float(resync_beats, 0.5))
         self._state = None
+        self._unwrapped = 0.0
+        self._epoch = 0
+
+    @property
+    def unwrapped(self):
+        return self._unwrapped
+
+    @property
+    def epoch(self):
+        return self._epoch
 
     def reset(self):
         self._state = None
+        self._epoch += 1
 
     def advance(
         self, key, observed, now, tempo, loop_length, looping
@@ -151,21 +170,29 @@ class ClipPlaybackTracker:
             return None
         state = self._state
         if state is None or state.key != key:
+            self._epoch += 1
+            self._unwrapped = observed_relative
             self._state = _ClipPlaybackState(
-                key, current_time, observed_relative, observed_relative,
+                key,
                 current_time,
+                observed_relative,
+                observed_relative,
+                current_time,
+                self._epoch,
             )
             return observed_relative
-        predicted = advance_clip_position(
-            state.anchor_relative,
-            current_time - state.anchor_time,
-            rate,
-            loop,
-            looping,
+        elapsed_total = max(0.0, current_time - state.anchor_time)
+        predicted_unwrapped = (
+            state.anchor_unwrapped + elapsed_total * rate / 60.0
         )
-        if predicted is None:
+        if looping:
+            predicted = predicted_unwrapped % loop
+        elif predicted_unwrapped > loop:
             self.reset()
             return None
+        else:
+            predicted = predicted_unwrapped
+        self._unwrapped = predicted_unwrapped
         movement = wrapped_position_difference(
             observed_relative, state.last_observed, loop, looping
         )
@@ -178,11 +205,37 @@ class ClipPlaybackTracker:
                 if mismatch > loop / 2.0:
                     mismatch -= loop
             if abs(mismatch) > self._resync_beats:
+                self._epoch += 1
+                self._unwrapped = observed_relative
                 self._state = _ClipPlaybackState(
-                    key, current_time, observed_relative,
-                    observed_relative, current_time,
+                    key,
+                    current_time,
+                    observed_relative,
+                    observed_relative,
+                    current_time,
+                    self._epoch,
                 )
                 return observed_relative
+            # A live observation is the audio engine's phase reference.
+            # Correct meaningful phase drift to it without resetting the
+            # epoch (event identities and queued pulses stay valid). Ignore
+            # sub-frame jitter so a coarse update cadence does not add
+            # visible wobble to an already-aligned monotonic prediction.
+            correction = wrapped_position_difference(
+                observed_relative, predicted, loop, looping
+            )
+            correction_seconds = abs(correction) * 60.0 / rate
+            if correction_seconds > CLIP_PLAYBACK_PHASE_DEADBAND_SECONDS:
+                anchor_unwrapped = predicted_unwrapped + correction
+                self._unwrapped = anchor_unwrapped
+                state.anchor_time = current_time
+                state.anchor_unwrapped = anchor_unwrapped
+                predicted = (
+                    anchor_unwrapped % loop
+                    if looping
+                    else anchor_unwrapped
+                )
             state.last_observed = observed_relative
             state.last_observed_time = current_time
+            return predicted
         return predicted

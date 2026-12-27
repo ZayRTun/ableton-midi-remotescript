@@ -588,6 +588,16 @@ impl FrameState {
             .any(|pulse| pulse.start <= now && now < pulse.end)
     }
 
+    fn pulse_mask(&self, now: Instant) -> u16 {
+        let mut mask = 0u16;
+        for pulse in &self.pulses {
+            if pulse.start <= now && now < pulse.end {
+                mask |= 1u16 << pulse.pad;
+            }
+        }
+        mask
+    }
+
     fn output_bytes(&self, now: Instant) -> [u8; OUTPUT_REPORT_LEN] {
         let mut bytes = self.bytes;
         for pulse in &self.pulses {
@@ -1788,6 +1798,7 @@ fn run_hid(options: Options) -> Result<(), String> {
     let frame_interval = frame_interval(options.fps);
     let mut last_write = Instant::now() - Duration::from_secs(2);
     let mut last_pulse_active = false;
+    let mut last_pulse_mask = 0u16;
     while !should_stop(shared) {
         let now = Instant::now();
         let dirty = shared.dirty.load(Ordering::SeqCst);
@@ -1816,18 +1827,24 @@ fn run_hid(options: Options) -> Result<(), String> {
         let mut frame_to_write = None;
         if let Ok(mut frame) = shared.frame.lock() {
             let active_pulse = frame.refresh_pulses(now);
+            let pulse_mask = frame.pulse_mask(now);
+            let pulse_edge = pulse_mask != last_pulse_mask;
             let dirty_now = shared.dirty.load(Ordering::SeqCst);
             let effective_dirty = dirty_now || active_pulse || last_pulse_active;
-            if should_write_frame(
+            let frame_due = should_write_frame(
                 watch,
                 effective_dirty,
                 now.duration_since(last_write),
                 frame_interval,
-            ) {
+            );
+            // Pulse start/end edges are visual note events; write them
+            // immediately instead of waiting for the next 60 Hz frame slot.
+            if !watch && (pulse_edge || frame_due) {
                 frame_to_write = Some(frame.output_bytes(now));
                 shared.dirty.store(false, Ordering::SeqCst);
             }
             last_pulse_active = active_pulse;
+            last_pulse_mask = pulse_mask;
         }
         if let Some(bytes) = frame_to_write {
             if let Some(device) = runtime.device {
@@ -2349,6 +2366,35 @@ mod tests {
         assert_eq!(frame.pulses[0].pad, 0);
         frame.clear_pulses(now, true);
         assert!(frame.pulses.is_empty());
+    }
+
+    #[test]
+    fn pulse_mask_tracks_pad_events_for_edge_writes() {
+        let mut frame = FrameState::new();
+        let base = Instant::now();
+        assert_eq!(frame.pulse_mask(base), 0);
+        frame.add_pulse_at(base, Duration::from_millis(50), 1, 0, 127, 0);
+        frame.add_pulse_at(
+            base + Duration::from_millis(20),
+            Duration::from_millis(30),
+            4,
+            0,
+            127,
+            0,
+        );
+        assert_eq!(frame.pulse_mask(base), 1 << 1);
+        assert_eq!(
+            frame.pulse_mask(base + Duration::from_millis(10)),
+            1 << 1
+        );
+        assert_eq!(
+            frame.pulse_mask(base + Duration::from_millis(25)),
+            (1 << 1) | (1 << 4)
+        );
+        assert_eq!(
+            frame.pulse_mask(base + Duration::from_millis(55)),
+            0
+        );
     }
 
     #[test]

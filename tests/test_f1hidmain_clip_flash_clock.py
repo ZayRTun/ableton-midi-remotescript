@@ -38,20 +38,24 @@ class SimulatedPulseSurface(FakeSurfaceOutput):
         super().__init__()
         self._clock = clock
         self._pulses = []
+        self.scheduled_starts = []
         self.active_samples = []
 
-    def schedule_flash_pulses(self, pulses):
+    def append_flash_pulses(self, pulses):
         now = self._clock()
-        self._pulses = [
-            pulse for pulse in self._pulses
-            if pulse[0] <= now < pulse[1]
-        ]
         for pad, delay_ms, duration_ms, red, green, blue in pulses:
             start = now + delay_ms / 1000.0
             end = start + duration_ms / 1000.0
             self._pulses.append((start, end, pad))
-        self.flash_pulses = list(pulses)
-        self.flash_pulse_schedules.append(list(pulses))
+            self.scheduled_starts.append((start, pad))
+        self.flash_pulses.extend(pulses)
+        self.flash_pulse_appends.append(list(pulses))
+        return True
+
+    def clear_flash_pulses(self):
+        self._pulses = []
+        self.flash_pulses = []
+        self.flash_pulse_clears += 1
         return True
 
     def sample(self):
@@ -90,6 +94,21 @@ class ClipPlaybackTrackerTests(unittest.TestCase):
         self.assertAlmostEqual(
             tracker.advance(self.KEY, 0.8, 0.4, TEMPO, 4.0, True),
             0.8,
+            delta=1e-6,
+        )
+
+    def test_consistent_live_observation_corrects_phase_drift(self):
+        tracker = ClipPlaybackTracker()
+        tracker.advance(self.KEY, 0.0, 0.0, TEMPO, 4.0, True)
+        # Predicted would be 1.0 beat after 0.5 s, but Live reports 1.1.
+        value = tracker.advance(
+            self.KEY, 1.1, 0.5, TEMPO, 4.0, True
+        )
+        self.assertAlmostEqual(value, 1.1, delta=1e-6)
+        # The corrected phase carries forward smoothly.
+        self.assertAlmostEqual(
+            tracker.advance(self.KEY, 1.1, 0.6, TEMPO, 4.0, True),
+            1.3,
             delta=1e-6,
         )
 
@@ -133,20 +152,28 @@ class ClipPlaybackTrackerTests(unittest.TestCase):
 
 
 class ClipFlashTimingTests(unittest.TestCase):
-    def _run_clip(self, observation_at):
+    def _run_clip(
+        self,
+        observation_at,
+        tick_seconds=TICK_SECONDS,
+        notes_builder=None,
+    ):
         clock = FakeClock()
         song, track, device, params = make_song(
             scale_catalog=CATALOG_BASIC
         )
-        notes = [
-            {
-                "pitch": SCALE_PITCHES[index + 1],
-                "start_time": index * 0.25,
-                "duration": 0.1,
-                "velocity": 100,
-            }
-            for index in range(15)
-        ]
+        if notes_builder is None:
+            notes = [
+                {
+                    "pitch": SCALE_PITCHES[index + 1],
+                    "start_time": index * 0.25,
+                    "duration": 0.1,
+                    "velocity": 100,
+                }
+                for index in range(15)
+            ]
+        else:
+            notes = notes_builder()
         clip = add_clip(track, notes=notes)
         surface = SimulatedPulseSurface(clock)
         backend = LomLiveBackend(song)
@@ -169,37 +196,48 @@ class ClipFlashTimingTests(unittest.TestCase):
             if hasattr(handler, "_keys")
         ][0]
         visible = keys._visible_pitch_pads()
-        # Run two full loops at the fast Keys tick rate.
-        steps = int((2 * LOOP_SECONDS) / TICK_SECONDS)
+        steps = int((2 * LOOP_SECONDS) / tick_seconds)
         for step in range(steps + 1):
-            now = step * TICK_SECONDS
+            now = step * tick_seconds
             if step:
-                clock.advance(TICK_SECONDS)
+                clock.advance(tick_seconds)
             clip.playing_position = observation_at(now)
             controller.tick_keys_notes()
             surface.sample()
-        missed = []
+        return visible, surface, notes
+
+    def _assert_onsets_scheduled(self, visible, surface, notes):
+        expected = []
         for loop in range(2):
-            for index in range(15):
-                onset = loop * LOOP_SECONDS + index * 0.25 * (
+            for note in notes:
+                onset = loop * LOOP_SECONDS + note["start_time"] * (
                     60.0 / TEMPO
                 )
-                pad = visible.get(SCALE_PITCHES[index + 1])
-                found = any(
-                    onset - 0.002 <= sample_at <= onset + 0.07
-                    and pad in active
-                    for sample_at, active in surface.active_samples
-                )
-                if not found:
-                    missed.append((round(onset, 3), pad))
-        return missed
+                pad = visible.get(int(note["pitch"]))
+                if pad is None:
+                    continue
+                expected.append((onset, pad))
+        scheduled = list(surface.scheduled_starts)
+        for onset, pad in expected:
+            match = any(
+                abs(start_time - onset) <= 0.002 and start_pad == pad
+                for start_time, start_pad in scheduled
+            )
+            self.assertTrue(
+                match,
+                "missing pulse for pad %d at %.3fs" % (pad, onset),
+            )
+        # One-shot scheduling: each occurrence is queued exactly once
+        # around the two-loop window, not re-queued on every tick.
+        self.assertLessEqual(len(scheduled), len(expected) + 16)
 
     def test_coarse_position_updates_keep_all_note_flashes(self):
         def observation_at(now):
             # Live-like coarse update every 200 ms (stepped position).
             return ((now // 0.2) * 0.2 / 0.5) % LOOP_BEATS
 
-        self.assertEqual(self._run_clip(observation_at), [])
+        visible, surface, notes = self._run_clip(observation_at)
+        self._assert_onsets_scheduled(visible, surface, notes)
 
     def test_position_freeze_for_two_beats_keeps_all_note_flashes(self):
         def observation_at(now):
@@ -207,7 +245,43 @@ class ClipFlashTimingTests(unittest.TestCase):
                 return 0.0
             return (now / 0.5) % LOOP_BEATS
 
-        self.assertEqual(self._run_clip(observation_at), [])
+        visible, surface, notes = self._run_clip(observation_at)
+        self._assert_onsets_scheduled(visible, surface, notes)
+
+    def test_ten_hz_python_ticks_stay_on_beat(self):
+        def observation_at(now):
+            return (now / 0.5) % LOOP_BEATS
+
+        visible, surface, notes = self._run_clip(
+            observation_at, tick_seconds=0.1
+        )
+        self._assert_onsets_scheduled(visible, surface, notes)
+
+    def test_sixteen_same_pitch_hihat_onsets_queue_once_each(self):
+        def observation_at(now):
+            return (now / 0.5) % LOOP_BEATS
+
+        def builder():
+            return [
+                {
+                    "pitch": SCALE_PITCHES[4],
+                    "start_time": index * 0.25,
+                    "duration": 0.05,
+                    "velocity": 100,
+                }
+                for index in range(16)
+            ]
+
+        visible, surface, notes = self._run_clip(
+            observation_at, tick_seconds=0.1, notes_builder=builder
+        )
+        self._assert_onsets_scheduled(visible, surface, notes)
+        starts = [
+            start_time
+            for start_time, pad in surface.scheduled_starts
+            if pad == visible[SCALE_PITCHES[4]]
+        ]
+        self.assertEqual(len(starts), len(set(round(t, 3) for t in starts)))
 
 
 if __name__ == "__main__":

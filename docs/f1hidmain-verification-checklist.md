@@ -489,8 +489,10 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   chord from the clip flashes the pads for all matching chord tones in the
   window (e.g. C chord flashes E/G plus active C remains white), not only
   the root pad. Drum Keys flashes populated pads for drum note onsets and
-  keeps empty/unpopulated pads off. Fast hi-hat/1/32 notes flash in sync
-  with playback position (helper-scheduled 60 Hz pulses), not randomly.
+  keeps empty/unpopulated pads off. A 16-note hi-hat pattern and fast
+  1/32 notes flash evenly in sync with the audio from the first loop through
+  several loops (one-shot helper-queued pulses with immediate start/end edge
+  writes), with no dropped beats, double-flashes, or random timing.
 
 ### B7. Sequencer layer — Keys view (Drum)
 

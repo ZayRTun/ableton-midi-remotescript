@@ -107,6 +107,18 @@ class FrameCommandTests(unittest.TestCase):
             ["pulsereplace", "pulseclear"],
         )
 
+    def test_flash_pulse_append_queues_without_replacing(self):
+        self.assertTrue(
+            self.surface.append_flash_pulses([(3, 125, 50, 0, 127, 0)])
+        )
+        self.assertTrue(
+            self.surface.append_flash_pulses([(15, 0, 50, 0, 127, 0)])
+        )
+        self.assertEqual(
+            self.helper.lines,
+            ["pulse 3 125 50 0 127 0", "pulse 15 0 50 0 127 0"],
+        )
+
     def test_pad_colour_ignores_out_of_range_index(self):
         self.surface.set_pad_colour(-1, PadColour.WHITE)
         self.surface.set_pad_colour(16, PadColour.WHITE)

@@ -514,6 +514,39 @@ class F1HidSurface:
         self._last_control_status_at = now
         self._show_status(pending)
 
+    def _pulse_line(self, pulse):
+        try:
+            index, delay_ms, duration_ms, red, green, blue = pulse
+            index = int(index)
+            delay_ms = max(0, min(10000, int(delay_ms)))
+            duration_ms = max(1, min(2000, int(duration_ms)))
+            red = _clamp7(red)
+            green = _clamp7(green)
+            blue = _clamp7(blue)
+        except (TypeError, ValueError):
+            return None
+        if not 0 <= index < PAD_COUNT:
+            return None
+        return "pulse %d %d %d %d %d %d" % (
+            index,
+            delay_ms,
+            duration_ms,
+            red,
+            green,
+            blue,
+        )
+
+    def _send_flash_pulses(self, pulses):
+        sent = True
+        for pulse in pulses or ():
+            line = self._pulse_line(pulse)
+            if line is None:
+                continue
+            sent = self._send(line) and sent
+            if not sent:
+                break
+        return sent
+
     def schedule_flash_pulses(self, pulses):
         """Replace pending helper-scheduled pad flashes.
 
@@ -524,32 +557,11 @@ class F1HidSurface:
         """
         if not self._send("pulsereplace"):
             return False
-        sent = True
-        for pulse in pulses or ():
-            try:
-                index, delay_ms, duration_ms, red, green, blue = pulse
-                index = int(index)
-                delay_ms = max(0, min(10000, int(delay_ms)))
-                duration_ms = max(1, min(2000, int(duration_ms)))
-                red = _clamp7(red)
-                green = _clamp7(green)
-                blue = _clamp7(blue)
-            except (TypeError, ValueError):
-                continue
-            if not 0 <= index < PAD_COUNT:
-                continue
-            line = "pulse %d %d %d %d %d %d" % (
-                index,
-                delay_ms,
-                duration_ms,
-                red,
-                green,
-                blue,
-            )
-            sent = self._send(line) and sent
-            if not sent:
-                break
-        return sent
+        return self._send_flash_pulses(pulses)
+
+    def append_flash_pulses(self, pulses):
+        """Queue new helper-scheduled pad flashes without clearing pending ones."""
+        return self._send_flash_pulses(pulses)
 
     def clear_flash_pulses(self):
         return self._send("pulseclear")
