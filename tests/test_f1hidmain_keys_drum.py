@@ -43,6 +43,7 @@ from F1HidMain.sequencer_state import (
     TYPE_HOLD_SECONDS,
     TYPE_UNAVAILABLE_MESSAGE,
 )
+from F1HidMain.settings import SettingsStore
 from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
 from tests.fakes.live import (
     FakeChain,
@@ -107,11 +108,14 @@ class DrumKeysTestCase(unittest.TestCase):
         self.backend = (
             backend if backend is not None else LomLiveBackend(song)
         )
+        settings = SettingsStore(path=None)
+        settings.set("VEL", 0)
         self.controller = HidController(
             backend=self.backend,
             surface=self.surface,
             log_message=self.logs.append,
             clock=self.clock,
+            settings=settings,
         )
         self.bridge = None
         if with_bridge:

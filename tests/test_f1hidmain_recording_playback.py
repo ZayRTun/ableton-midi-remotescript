@@ -58,6 +58,7 @@ from F1HidMain.sequencer_steps import (
     COPY_RECORDING_MESSAGE,
     LOOP_RECORDING_MESSAGE,
 )
+from F1HidMain.settings import SettingsStore
 from F1HidMain.session_layer import CLIP_RECORDING_MESSAGE
 from tests.fakes.f1hid import (
     FakeClock,
@@ -165,11 +166,14 @@ class RecordingPlaybackTestCase(unittest.TestCase):
         self.backend = (
             backend if backend is not None else LomLiveBackend(song)
         )
+        settings = SettingsStore(path=None)
+        settings.set("VEL", 0)
         self.controller = HidController(
             backend=self.backend,
             surface=self.surface,
             log_message=self.logs.append,
             clock=self.clock,
+            settings=settings,
         )
         self.bridge = None
         if with_bridge:
@@ -1853,6 +1857,7 @@ class F1BridgeShellParityTests(unittest.TestCase):
         if with_bridge:
             bridge = self.create_bridge(self.bridge_c_instance)
         main = self.create_main(self.c_instance)
+        main._settings.set("VEL", 0)
         return main, bridge
 
     def _send(self, main, cc, value=127):

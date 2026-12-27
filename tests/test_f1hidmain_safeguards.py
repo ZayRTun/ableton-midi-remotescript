@@ -75,6 +75,7 @@ from F1HidMain.session_layer import (
     CLIP_LAUNCH_FAILED_MESSAGE,
     STOP_TRACK_FAILED_MESSAGE,
 )
+from F1HidMain.settings import SettingsStore
 from tests.fakes.f1hid import (
     FakeClock,
     FakeHidHelper,
@@ -196,12 +197,15 @@ class ControllerSafetyMixin:
         self.backend = (
             backend if backend is not None else LomLiveBackend(song)
         )
+        settings = SettingsStore(path=None)
+        settings.set("VEL", 0)
         self.controller = HidController(
             backend=self.backend,
             surface=self.surface,
             log_message=self.logs.append,
             clock=self.clock,
             session_highlight=session_highlight,
+            settings=settings,
         )
         self.bridge = None
         if with_bridge:
@@ -424,7 +428,9 @@ class ShellBoundaryTestCase(unittest.TestCase):
         self.bridge_c_instance = FakeCInstance(self.song)
 
     def make_main(self):
-        return self.create_main(self.c_instance)
+        main = self.create_main(self.c_instance)
+        main._settings.set("VEL", 0)
+        return main
 
     def send(self, main, cc, value):
         find_control(main, cc).receive_value(value)

@@ -31,6 +31,7 @@ from .backend import (
 )
 from .device_controls import DeviceControls
 from .feedback import PadColour
+from .humanization import HumanizationEngine
 from .layer_helpers import live_object_identity
 from .long_notes import find_chord_event_match
 from .safety import finite_float, safe_bool, safe_call
@@ -126,6 +127,11 @@ class SequencerEngine:
             getattr(context, "device_controls", None)
             or DeviceControls(context.backend)
         )
+        humanization = getattr(context, "humanization", None)
+        if humanization is None:
+            humanization = HumanizationEngine()
+            context.humanization = humanization
+        self._humanization = humanization
         self._track_mode = TrackMode.NONE
         self._picker_mode = PickerMode.NOTES
         self._chord_formula_indices = {
@@ -1581,15 +1587,26 @@ class SequencerEngine:
             available = safe_call(available, default=True)
         return bool(available)
 
-    def send_note_on(self, note):
+    def humanized_velocity(self, base_velocity=PAD_VELOCITY):
+        """Apply the current VEL setting to one note's base velocity."""
+        settings = getattr(self._context, "settings", None)
+        velocity_variation = (
+            settings.velocity_variation if settings is not None else 0
+        )
+        return self._humanization.final_velocity(
+            base_velocity, velocity_variation
+        )
+
+    def send_note_on(self, note, base_velocity=PAD_VELOCITY):
         bridge = self.bridge()
         if bridge is None:
             return False
         sender = getattr(bridge, "send_note_on", None)
         if not callable(sender):
             return False
+        velocity = self.humanized_velocity(base_velocity)
         try:
-            sender(note, velocity=PAD_VELOCITY, channel=0)
+            sender(note, velocity=velocity, channel=0)
             return True
         except TypeError:
             try:
@@ -1632,10 +1649,11 @@ class SequencerEngine:
             self._context.report_error(MISSING_BRIDGE_MESSAGE)
             return False
         for note in selection.notes:
+            velocity = self.humanized_velocity(PAD_VELOCITY)
             try:
                 sender(
                     note,
-                    velocity=PAD_VELOCITY,
+                    velocity=velocity,
                     channel=0,
                     duration=STEP_AUDITION_DURATION,
                 )

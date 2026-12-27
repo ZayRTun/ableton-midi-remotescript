@@ -19,6 +19,7 @@ buttons without a modifier role fire on press; pads react immediately on
 press. Only one modifier is active at a time.
 """
 
+import random
 import time
 
 from . import device_layer, mixer_layer, sequencer_layer, session_layer
@@ -68,6 +69,7 @@ from .events import (
     Refresh,
 )
 from .feedback import LedState, PadColour
+from .humanization import HumanizationEngine
 from .layers import (
     ACTION_DETAIL_VIEW_TOGGLE,
     ACTION_RECORD_QUANTIZATION_CYCLE,
@@ -146,6 +148,7 @@ class HidController:
         clock=None,
         session_highlight=None,
         settings=None,
+        rng=None,
     ):
         self._backend = backend
         self._surface = surface
@@ -156,6 +159,8 @@ class HidController:
         self._settings = (
             settings if settings is not None else SettingsStore(path=None)
         )
+        self._rng = rng if rng is not None else random.Random()
+        self._humanization = HumanizationEngine(self._rng)
         self._display = DisplayState(surface, clock=self._clock)
         self._layer = LAYERS[0]
         self._shift_held = False
@@ -204,6 +209,7 @@ class HidController:
         self._context.log_message = self._log_message
         self._context.consume_modifier = self._consume_modifier
         self._context.settings = self._settings
+        self._context.humanization = self._humanization
         self._handlers = {}
         for module in LAYER_MODULES:
             declaration = module.DECLARATION
