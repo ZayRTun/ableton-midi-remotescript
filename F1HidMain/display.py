@@ -12,7 +12,10 @@ helper's 81-byte output report layout and is defined here in one place:
     d = 1 << 6
 
 Numeric values 0-99 show zero-padded; 100-127 show 00-27 with the right dot
-(V2 convention). Glyph pairs (``KE``, ``St``, ...) show one glyph per digit.
+(V2 convention). Negative values show a minus sign on the left digit and the
+magnitude's ones digit on the right; a right dot marks a two-digit magnitude
+(so -2 shows ``-2`` and -12 shows ``-2.``) within the signed setting range.
+Glyph pairs (``KE``, ``St``, ``VE``, ...) show one glyph per digit.
 """
 
 import time
@@ -63,6 +66,7 @@ GLYPH_MASKS = {
     "P": SEGMENT_A | SEGMENT_B | SEGMENT_E | SEGMENT_F | SEGMENT_G,
     "r": SEGMENT_E | SEGMENT_G,
     "U": SEGMENT_B | SEGMENT_C | SEGMENT_D | SEGMENT_E | SEGMENT_F,
+    "V": SEGMENT_C | SEGMENT_D | SEGMENT_E,
     "y": SEGMENT_B | SEGMENT_C | SEGMENT_D | SEGMENT_F | SEGMENT_G,
     "-": SEGMENT_G,
     " ": 0,
@@ -87,18 +91,30 @@ def number_display(value):
     return (str(number // 10), str(number % 10), dot)
 
 
+def signed_display_parts(value):
+    """Split a negative int into minus sign, ones digit and tens dot."""
+    magnitude = abs(int(value))
+    return ("-", str(magnitude % 10), False, magnitude >= 10)
+
+
 def display_parts(value):
     """Convert a display value into ``(left, right, left_dot, right_dot)``.
 
-    Accepts an int (numeric convention) or a string (last two characters,
-    repeated when only one is given).
+    Accepts an int (numeric convention, including signed values with a
+    minus sign and right-dot two-digit marker) or a string (last two
+    characters, repeated when only one is given).
     """
     if value is None:
         return None
     if isinstance(value, str):
         text = value[-2:] if len(value) >= 2 else value * 2
         return (text[0], text[1], False, False)
-    left, right, dot = number_display(value)
+    if isinstance(value, bool):
+        value = int(value)
+    number = int(value)
+    if number < 0:
+        return signed_display_parts(number)
+    left, right, dot = number_display(number)
     return (left, right, False, dot)
 
 

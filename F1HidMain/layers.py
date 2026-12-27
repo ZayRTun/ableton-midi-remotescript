@@ -283,6 +283,9 @@ class LayerContext:
         # Optional shared DeviceControls instance and target-clearing hook
         # installed by the controller; direct handler tests create their own.
         self.device_controls = None
+        # Persisted script settings (SettingsStore); controllers install the
+        # loaded store before creating handlers.
+        self.settings = None
         self.clear_device_target: Callable[[], None] = lambda: None
         # Layers may consume the active modifier themselves for combo
         # gestures that controller dispatch does not infer (e.g. Steps
@@ -360,6 +363,10 @@ class LayerHandler:
 
     def handle_button_action(self, action, name, modifier):
         """Tap dispatch at the policy-correct time for a layer action."""
+        return False
+
+    def defers_tap_to_release(self, name):
+        """Whether a layer-owned button's tap fires on release, not press."""
         return False
 
     def handle_shared_button_press(self, name):
