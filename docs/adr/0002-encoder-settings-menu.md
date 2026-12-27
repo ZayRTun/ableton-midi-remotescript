@@ -2,7 +2,7 @@
 
 Humanization amounts (and future script settings) must be user-adjustable on
 a controller where every button and knob is already overloaded and the only
-display is four 7-segment characters. We decided to add a flat, one-level
+display is two 7-segment characters. We decided to add a flat, one-level
 Settings Menu opened by holding BROWSE for 0.5 s (mirroring the existing
 TYPE-hold overlay pattern): encoder turn scrolls settings, encoder push enters
 edit, turn changes the value, push confirms, BROWSE tap exits. Values persist

@@ -33,7 +33,11 @@ from tests.fakes.live import (
     FakeTrack,
     make_drum_rack,
 )
-from tests.fakes.surface import FakeNoteBridge
+from tests.fakes.humanization import NoDrawRng
+from tests.fakes.surface import (
+    FakeNoteBridge,
+    RecordingNoteBridge,
+)
 
 
 def make_melodic_song(clip_slots_count=1):
@@ -68,58 +72,6 @@ def make_drum_song(populated=(36, 38, 40)):
     song = FakeSong(tracks=[track])
     song.select_track(track)
     return song, track
-
-
-class ForbiddenRng:
-    """RNG stub that fails if anything draws while VEL is 0."""
-
-    def __init__(self):
-        self.calls = 0
-
-    def randint(self, low, high):
-        self.calls += 1
-        raise AssertionError("RNG drawn while VEL is 0")
-
-    def random(self):
-        self.calls += 1
-        raise AssertionError("RNG drawn while VEL is 0")
-
-
-class RecordingNoteBridge(FakeNoteBridge):
-    """Test fake of Live's MIDI capture through the armed-track bridge.
-
-    Live records the notes emitted by F1Bridge when session recording is
-    armed and the selected track is armed; this fake appends each note-on to
-    the armed clip with the exact velocity it received.
-    """
-
-    def __init__(self, song, track):
-        super(RecordingNoteBridge, self).__init__()
-        self._song = song
-        self._track = track
-
-    def send_note_on(self, note, velocity=100, channel=0):
-        super(RecordingNoteBridge, self).send_note_on(
-            note, velocity, channel
-        )
-        if not (self._song.session_record and self._track.arm):
-            return
-        slot = self._track.clip_slots[0]
-        clip = slot.clip
-        if clip is None:
-            return
-        clip.add_new_notes(
-            {
-                "notes": [
-                    {
-                        "pitch": int(note),
-                        "start_time": 0.0,
-                        "duration": 0.25,
-                        "velocity": int(velocity),
-                    }
-                ]
-            }
-        )
 
 
 class HumanizationKeysTestCase(unittest.TestCase):
@@ -314,7 +266,7 @@ class AuditionVelocityVariationTests(HumanizationKeysTestCase):
 class VelocityVariationSettingTests(HumanizationKeysTestCase):
     def test_zero_velocity_variation_restores_fixed_velocity_no_draws(self):
         song, _track = make_melodic_song()
-        rng = ForbiddenRng()
+        rng = NoDrawRng()
         self.make_controller(song, velocity_variation=0, rng=rng)
         self.enter_sequencer()
         self.enter_chords()
@@ -568,7 +520,7 @@ class VoicingTiltKeysTests(HumanizationKeysTestCase):
             song,
             velocity_variation=0,
             voicing_tilt=None,
-            rng=ForbiddenRng(),
+            rng=NoDrawRng(),
         )
         self.assertEqual(self.settings.voicing_tilt, 6)
         self.enter_sequencer()
@@ -593,7 +545,7 @@ class VoicingTiltKeysTests(HumanizationKeysTestCase):
             song,
             velocity_variation=0,
             voicing_tilt=12,
-            rng=ForbiddenRng(),
+            rng=NoDrawRng(),
         )
         self.enter_sequencer()
         self.bridge.events.clear()
@@ -609,7 +561,7 @@ class VoicingTiltKeysTests(HumanizationKeysTestCase):
             song,
             velocity_variation=0,
             voicing_tilt=0,
-            rng=ForbiddenRng(),
+            rng=NoDrawRng(),
         )
         self.enter_sequencer()
         self.enter_chords()

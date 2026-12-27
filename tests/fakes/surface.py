@@ -17,6 +17,49 @@ class FakeNoteBridge:
         self.events.append(("short", note, velocity, channel, duration))
 
 
+class RecordingNoteBridge(FakeNoteBridge):
+    """FakeNoteBridge that records emitted note-ons into the armed clip.
+
+    Live records the notes emitted by F1Bridge when session recording is
+    armed and the selected track is armed; this fake appends each note-on to
+    the armed clip with the exact velocity it received and tracks
+    ``release_all_notes`` calls used by panic/watchdog cancellation paths.
+    """
+
+    def __init__(self, song, track):
+        super(RecordingNoteBridge, self).__init__()
+        self._song = song
+        self._track = track
+        self.release_all_calls = 0
+
+    def send_note_on(self, note, velocity=100, channel=0):
+        super(RecordingNoteBridge, self).send_note_on(
+            note, velocity, channel
+        )
+        if not (self._song.session_record and self._track.arm):
+            return
+        slot = self._track.clip_slots[0]
+        clip = slot.clip
+        if clip is None:
+            return
+        clip.add_new_notes(
+            {
+                "notes": [
+                    {
+                        "pitch": int(note),
+                        "start_time": 0.0,
+                        "duration": 0.25,
+                        "velocity": int(velocity),
+                    }
+                ]
+            }
+        )
+
+    def release_all_notes(self):
+        self.release_all_calls += 1
+        self.events.append(("release_all",))
+
+
 class FakeSurfaceOutput:
     def __init__(self):
         self.pad_colours = {}

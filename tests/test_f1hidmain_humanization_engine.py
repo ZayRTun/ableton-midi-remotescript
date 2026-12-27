@@ -20,44 +20,12 @@ import unittest
 
 from F1HidMain import humanization
 from F1HidMain.humanization import (
+    ChordVoicing,
     HumanizationEngine,
     max_velocity_offset,
     tilt_base_velocities,
 )
-
-
-class ScriptedRng:
-    """Deterministic RNG stub returning a fixed sequence of randint draws."""
-
-    def __init__(self, draws):
-        self._draws = list(draws)
-        self.calls = 0
-
-    def randint(self, low, high):
-        self.calls += 1
-        if not self._draws:
-            raise AssertionError("unexpected randint draw")
-        value = self._draws.pop(0)
-        if not low <= value <= high:
-            raise AssertionError(
-                "draw %r outside randint(%r, %r)" % (value, low, high)
-            )
-        return value
-
-
-class NoDrawRng:
-    """RNG stub that fails if VEL=0 ever touches the random generator."""
-
-    def __init__(self):
-        self.calls = 0
-
-    def randint(self, low, high):
-        self.calls += 1
-        raise AssertionError("RNG drawn while VEL is 0")
-
-    def random(self):
-        self.calls += 1
-        raise AssertionError("RNG drawn while VEL is 0")
+from tests.fakes.humanization import NoDrawRng, ScriptedRng
 
 
 class VelocityVariationOffsetRangeTests(unittest.TestCase):
@@ -334,7 +302,9 @@ class VoicingTiltCompositionTests(unittest.TestCase):
         # would draw +1 around base 5 -> 6 then tilt it down to 1.
         engine = HumanizationEngine(ScriptedRng([1, 0, 3, 2]))
         self.assertEqual(
-            engine.final_chord_velocities((60, 67), (5, 100), 8, 12),
+            engine.final_chord_velocities(
+                ChordVoicing((60, 67), (5, 100)), 8, 12
+            ),
             (2, 101),
         )
 
@@ -343,7 +313,9 @@ class VoicingTiltCompositionTests(unittest.TestCase):
         # variation-first would clamp the lowered note to 1.
         engine = HumanizationEngine(random.Random(2024))
         self.assertEqual(
-            engine.final_chord_velocities((60, 67), (5, 100), 8, 12),
+            engine.final_chord_velocities(
+                ChordVoicing((60, 67), (5, 100)), 8, 12
+            ),
             (2, 101),
         )
 
@@ -352,17 +324,17 @@ class VoicingTiltCompositionTests(unittest.TestCase):
         engine = HumanizationEngine(rng)
         self.assertEqual(
             engine.final_chord_velocities(
-                (60, 64, 67), (100, 100, 100), 0, 6
+                ChordVoicing((60, 64, 67), (100, 100, 100)), 0, 6
             ),
             (94, 94, 100),
         )
         self.assertEqual(
             engine.final_chord_velocities(
-                (64, 67, 72),
-                (100, 100, 100),
+                ChordVoicing(
+                    (64, 67, 72), (100, 100, 100), root_pitch=60
+                ),
                 0,
                 -6,
-                root_pitch=60,
             ),
             (94, 94, 100),
         )
@@ -373,7 +345,9 @@ class VoicingTiltCompositionTests(unittest.TestCase):
         bases = (100, 100, 100)
         tilted = HumanizationEngine(random.Random(2024))
         plain = HumanizationEngine(random.Random(2024))
-        result = tilted.final_chord_velocities(notes, bases, 8, 0)
+        result = tilted.final_chord_velocities(
+            ChordVoicing(notes, bases), 8, 0
+        )
         self.assertEqual(result, (105, 101, 102))
         self.assertEqual(result, plain.final_velocities(bases, 8))
 

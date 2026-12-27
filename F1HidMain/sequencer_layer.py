@@ -85,6 +85,79 @@ DECLARATION = LayerDeclaration(
 )
 
 
+class _SettingsMenuView:
+    """Input/feedback view that owns the surface while Settings Menu is open.
+
+    All Sequencer public input and feedback methods dispatch through
+    :meth:`SequencerLayerHandler._active_view`, so this view is the single
+    place that defines how the open menu absorbs events and renders.
+    """
+
+    __module__ = __name__
+
+    def __init__(self, menu):
+        self._menu = menu
+
+    def refresh(self):
+        return None
+
+    def tick(self):
+        return None
+
+    def tick_note_activity(self):
+        return False
+
+    def handle_pad_press(self, index, modifier):
+        return True
+
+    def handle_pad_release(self, index):
+        return None
+
+    def handle_button_press(self, name, action, modifier):
+        return True
+
+    def handle_button_action(self, action, name, modifier):
+        if name == "ENCODER_PUSH":
+            return self._menu.handle_push()
+        return True
+
+    def handle_button_release(self, name, action):
+        return None
+
+    def handle_encoder(self, delta, modifier):
+        return self._menu.handle_turn(delta)
+
+    def handle_knob(self, index, value, modifier):
+        return True
+
+    def handle_fader(self, index, value, modifier):
+        return True
+
+    def handle_shared_button_press(self, name):
+        return None
+
+    def render_pads(self, surface):
+        for index in range(16):
+            surface.set_pad_colour(index, PadColour.OFF)
+
+    def render_bottom_leds(self, surface):
+        for index in range(1, 5):
+            surface.set_bottom_leds(index, LedState.OFF, LedState.OFF)
+
+    def button_led_state(self, name):
+        if name == "BROWSE":
+            return LedState.BRIGHT
+        if name in ("TYPE", "SIZE"):
+            return LedState.OFF
+        return None
+
+    def display_hold(self):
+        return False
+
+    def display_idle_value(self):
+        return self._menu.display_idle_value()
+
+
 class SequencerLayerHandler(LayerHandler):
     """Routes Keys/Steps sub-modes and shared Sequencer context."""
 
@@ -96,8 +169,8 @@ class SequencerLayerHandler(LayerHandler):
         if settings is None:
             settings = SettingsStore(path=None)
             context.settings = settings
-        self._settings = settings
         self._settings_menu = SettingsMenu(context, settings)
+        self._menu_view = _SettingsMenuView(self._settings_menu)
         self._browse_pressed_at = None
         self._browse_hold_triggered = False
         self._browse_started_in_menu = False
@@ -111,13 +184,13 @@ class SequencerLayerHandler(LayerHandler):
     def mode(self):
         return self._mode
 
-    @property
-    def settings(self):
-        return self._settings
-
-    @property
-    def settings_menu(self):
-        return self._settings_menu
+    def _active_view(self):
+        """Return the single input/feedback target for the current state."""
+        if self._settings_menu.active:
+            return self._menu_view
+        if self._mode == KEYS_MODE:
+            return self._keys
+        return self._steps
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -140,39 +213,32 @@ class SequencerLayerHandler(LayerHandler):
         self._steps.release_holds()
 
     def has_held_state(self):
+        # The open Settings Menu is not stale held input: a BROWSE tap exits
+        # it, and SHIFT/layer/panic close it through release_holds.
         return bool(
-            self._settings_menu.active
-            or self._browse_pressed_at is not None
+            self._browse_pressed_at is not None
             or self._keys.has_held_state()
             or self._steps.has_held_state()
         )
 
+    def has_overlay_state(self):
+        return self._settings_menu.active
+
     def refresh(self):
-        if self._settings_menu.active:
-            return
-        if self._mode == KEYS_MODE:
-            self._keys.refresh()
-            if self._announce_activation:
-                self._announce_activation = False
-                self._announce_keys()
-            return
-        self._steps.refresh()
+        view = self._active_view()
+        view.refresh()
+        if view is self._keys and self._announce_activation:
+            self._announce_activation = False
+            self._announce_keys()
 
     def tick(self):
         if self._update_browse_hold():
             return
-        if self._settings_menu.active:
-            return
-        if self._mode == KEYS_MODE:
-            self._keys.tick()
-        else:
-            self._steps.tick()
+        self._active_view().tick()
 
     def tick_note_activity(self):
-        if self._settings_menu.active:
-            return False
         if self._mode == KEYS_MODE:
-            return self._keys.tick_note_activity()
+            return self._active_view().tick_note_activity()
         return False
 
     # -- shared recording seams --------------------------------------------
@@ -298,10 +364,11 @@ class SequencerLayerHandler(LayerHandler):
             return True
         if started_in_menu:
             return True
-        if (
-            pressed_at is not None
-            and self._now() >= pressed_at + SETTINGS_HOLD_SECONDS
-        ):
+        if pressed_at is None:
+            # A release whose press was never routed to this layer (for
+            # example BROWSE pressed during the SHIFT overlay) is inert.
+            return True
+        if self._now() >= pressed_at + SETTINGS_HOLD_SECONDS:
             self._open_settings_menu()
             return True
         if self._mode == KEYS_MODE and self._keys.overlay_active:
@@ -314,88 +381,40 @@ class SequencerLayerHandler(LayerHandler):
     # -- input -------------------------------------------------------------
 
     def handle_pad_press(self, index, modifier):
-        if self._settings_menu.active:
-            return True
-        if self._mode == KEYS_MODE:
-            return self._keys.handle_pad_press(index, modifier)
-        return self._steps.handle_pad_press(index, modifier)
+        return self._active_view().handle_pad_press(index, modifier)
 
     def handle_pad_release(self, index):
-        if self._settings_menu.active:
-            return
-        if self._mode == KEYS_MODE:
-            self._keys.handle_pad_release(index)
-        else:
-            self._steps.handle_pad_release(index)
+        self._active_view().handle_pad_release(index)
 
     def handle_button_press(self, name, action, modifier):
         if name == "BROWSE":
             self._start_browse_gesture()
-            if self._settings_menu.active:
-                return True
-        elif self._settings_menu.active:
-            return True
-        if self._mode == KEYS_MODE:
-            return self._keys.handle_button_press(name, action, modifier)
-        return self._steps.handle_button_press(name, action, modifier)
+        return self._active_view().handle_button_press(
+            name, action, modifier
+        )
 
     def handle_button_action(self, action, name, modifier):
         if name == "BROWSE":
             return self._resolve_browse_tap(action, modifier)
-        if self._settings_menu.active:
-            if name == "ENCODER_PUSH":
-                return self._settings_menu.handle_push()
-            return True
-        if self._mode == KEYS_MODE:
-            return self._keys.handle_button_action(
-                action, name, modifier
-            )
-        return self._steps.handle_button_action(action, name, modifier)
+        return self._active_view().handle_button_action(
+            action, name, modifier
+        )
 
     def handle_button_release(self, name, action):
-        if self._settings_menu.active:
-            return
-        if self._mode == KEYS_MODE:
-            self._keys.handle_button_release(name, action)
-        else:
-            self._steps.handle_button_release(name, action)
+        self._active_view().handle_button_release(name, action)
 
     def handle_encoder(self, delta, modifier):
-        if self._settings_menu.active:
-            return self._settings_menu.handle_turn(delta)
-        if self._mode == KEYS_MODE:
-            return self._keys.handle_encoder(delta, modifier)
-        return self._steps.handle_encoder(delta, modifier)
+        return self._active_view().handle_encoder(delta, modifier)
 
     def handle_knob(self, index, value, modifier):
-        if self._settings_menu.active:
-            return True
-        if self._mode == STEPS_MODE:
-            return self._steps.handle_knob(index, value, modifier)
-        if modifier is not None:
-            if modifier == "TYPE":
-                self._keys.cancel_type_gesture()
-            return False
-        self._model.handle_knob(index, value)
-        return True
+        return self._active_view().handle_knob(index, value, modifier)
 
     def handle_fader(self, index, value, modifier):
-        if self._settings_menu.active:
-            return True
-        if self._mode == STEPS_MODE:
-            return self._steps.handle_fader(index, value, modifier)
-        if modifier is not None:
-            if modifier == "TYPE":
-                self._keys.cancel_type_gesture()
-            return False
-        self._model.handle_fader(index, value)
-        return True
+        return self._active_view().handle_fader(index, value, modifier)
 
     def handle_shared_button_press(self, name):
-        if self._settings_menu.active:
-            return
         if self._mode == STEPS_MODE:
-            self._steps.handle_shared_button_press(name)
+            self._active_view().handle_shared_button_press(name)
 
     def before_undo(self):
         if self._mode == STEPS_MODE:
@@ -409,42 +428,15 @@ class SequencerLayerHandler(LayerHandler):
     # -- feedback ----------------------------------------------------------
 
     def render_pads(self, surface):
-        if self._settings_menu.active:
-            for index in range(16):
-                surface.set_pad_colour(index, PadColour.OFF)
-            return
-        if self._mode == KEYS_MODE:
-            self._keys.render_pads(surface)
-        else:
-            self._steps.render_pads(surface)
+        self._active_view().render_pads(surface)
 
     def render_bottom_leds(self, surface):
-        if self._settings_menu.active:
-            for index in range(1, 5):
-                surface.set_bottom_leds(
-                    index, LedState.OFF, LedState.OFF
-                )
-            return
-        if self._mode == KEYS_MODE:
-            self._keys.render_bottom_leds(surface)
-        else:
-            self._steps.render_bottom_leds(surface)
+        self._active_view().render_bottom_leds(surface)
 
     def button_led_state(self, name):
-        if self._settings_menu.active:
-            if name == "BROWSE":
-                return LedState.BRIGHT
-            if name in ("TYPE", "SIZE"):
-                return LedState.OFF
-            return None
-        if self._mode == KEYS_MODE:
-            state = self._keys.button_led_state(name)
-            if state is not None:
-                return state
-        else:
-            state = self._steps.button_led_state(name)
-            if state is not None:
-                return state
+        state = self._active_view().button_led_state(name)
+        if state is not None:
+            return state
         if name == "BROWSE":
             return (
                 LedState.BRIGHT
@@ -456,18 +448,12 @@ class SequencerLayerHandler(LayerHandler):
         return None
 
     def display_hold(self):
-        if self._settings_menu.active:
-            return False
         if self._mode == STEPS_MODE:
-            return self._steps.display_hold()
+            return self._active_view().display_hold()
         return False
 
     def display_idle_value(self):
-        if self._settings_menu.active:
-            return self._settings_menu.display_idle_value()
-        if self._mode == KEYS_MODE:
-            return self._keys.display_idle_value()
-        return self._steps.display_idle_value()
+        return self._active_view().display_idle_value()
 
 
 HANDLER_CLASS = SequencerLayerHandler

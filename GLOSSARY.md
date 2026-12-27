@@ -134,3 +134,9 @@ _Avoid_: velocity curve, chord boost
 **Settings Menu**:
 The flat, encoder-driven menu of script settings, opened by holding BROWSE.
 _Avoid_: setup menu, settings overlay
+
+## Safety
+
+**Panic gesture**:
+Holding `TYPE` and pressing `ENCODER_PUSH` releases all held inputs and notes immediately, cancels pending **Strum** notes, and reports `F1: Panic — released held controls`.
+_Avoid_: panic button, stop all

@@ -13,9 +13,9 @@ Step pads use draft/commit semantics: a press captures the active selection
 release without any control interaction toggles the step (empty adds, occupied
 clears), while release after an interaction commits the final draft in one
 undo group. Newly placed steps and Drum voice retarget drafts get Velocity
-Variation values from the engine and VEL setting relative to PAD_VELOCITY;
-S1-S4 Velocity presets humanize relative to their preset level and re-apply
-with fresh draws. Empty clip creation happens once inside the same undo group.
+Variation values from the engine and VEL setting relative to the pad base
+velocity (100); S1-S4 Velocity presets humanize relative to their preset
+level and re-apply with fresh draws. Empty clip creation happens once inside the same undo group.
 Knobs K1-K4 edit Velocity/Gate/Nudge/Ratchet of the held draft relatively
 (one 7-bit CC step equals one parameter increment/index; the first CC seeds
 the physical position without jumping; manual Velocity edits are exact with
@@ -99,7 +99,6 @@ from .sequencer_state import (
     EMPTY_DRUM_PAD_MESSAGE,
     NO_ACTIVE_SELECTION_MESSAGE,
     NO_TRACK_MODE_MESSAGE,
-    PAD_VELOCITY,
     STEP_MATCH_TOLERANCE,
     ActiveSelection,
     PickerMode,
@@ -1886,7 +1885,7 @@ class StepsSubMode(LayerHandler):
                 pitch=int(pitch),
                 start_time=step_start,
                 duration=STEP_BEATS,
-                velocity=self._model.humanized_velocity(PAD_VELOCITY),
+                velocity=self._model.humanized_velocity(),
             )
             for pitch in selection.notes
         )
@@ -1972,7 +1971,7 @@ class StepsSubMode(LayerHandler):
                 pitch=int(pitch),
                 start_time=step_start,
                 duration=STEP_BEATS,
-                velocity=self._model.humanized_velocity(PAD_VELOCITY),
+                velocity=self._model.humanized_velocity(),
             )
             for pitch in selection.notes
         )

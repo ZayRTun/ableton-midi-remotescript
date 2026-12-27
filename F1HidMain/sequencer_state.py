@@ -31,7 +31,7 @@ from .backend import (
 )
 from .device_controls import DeviceControls
 from .feedback import PadColour
-from .humanization import HumanizationEngine
+from .humanization import ChordVoicing, HumanizationEngine
 from .layer_helpers import live_object_identity
 from .long_notes import find_chord_event_match
 from .safety import finite_float, safe_bool, safe_call
@@ -1589,12 +1589,16 @@ class SequencerEngine:
             available = safe_call(available, default=True)
         return bool(available)
 
+    def _velocity_settings(self):
+        """Return the ``(velocity_variation, voicing_tilt)`` settings pair."""
+        settings = getattr(self._context, "settings", None)
+        if settings is None:
+            return 0, 0
+        return settings.velocity_variation, settings.voicing_tilt
+
     def humanized_velocity(self, base_velocity=PAD_VELOCITY):
         """Apply the current VEL setting to one note's base velocity."""
-        settings = getattr(self._context, "settings", None)
-        velocity_variation = (
-            settings.velocity_variation if settings is not None else 0
-        )
+        velocity_variation, _voicing_tilt = self._velocity_settings()
         return self._humanization.final_velocity(
             base_velocity, velocity_variation
         )
@@ -1611,23 +1615,16 @@ class SequencerEngine:
         notes = tuple(selection.notes or ())
         if not notes:
             return ()
-        settings = getattr(self._context, "settings", None)
-        velocity_variation = (
-            settings.velocity_variation if settings is not None else 0
-        )
+        velocity_variation, setting_tilt = self._velocity_settings()
         root_pitch = getattr(selection, "root_pitch", None)
-        voicing_tilt = (
-            settings.voicing_tilt
-            if settings is not None and root_pitch is not None
-            else 0
-        )
-        bases = (base_velocity,) * len(notes)
-        return self._humanization.final_chord_velocities(
+        voicing_tilt = setting_tilt if root_pitch is not None else 0
+        chord = ChordVoicing(
             notes,
-            bases,
-            velocity_variation,
-            voicing_tilt,
+            (base_velocity,) * len(notes),
             root_pitch,
+        )
+        return self._humanization.final_chord_velocities(
+            chord, velocity_variation, voicing_tilt
         )
 
     def send_note_on(

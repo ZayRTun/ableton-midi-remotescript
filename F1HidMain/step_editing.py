@@ -339,49 +339,27 @@ def _read_velocity(target: HeldStepTarget) -> int:
 
 
 def _write_velocity(
-    target: HeldStepTarget, value: int
+    target: HeldStepTarget, value: int, humanize_velocity=None
 ) -> tuple[ClipNote, ...]:
-    notes = tuple(target.notes)
-    count = ratchet_count_from_notes(notes, target.step_index)
-    value = clamp_velocity(value)
-    if count <= 1:
-        return tuple(replace(note, velocity=value) for note in notes)
-    groups = {}
-    for note in notes:
-        groups.setdefault(int(note.pitch), []).append(note)
-    updated = []
-    for pitch in sorted(groups):
-        ordered = sorted(
-            groups[pitch], key=lambda note: float(note.start_time)
-        )
-        for index, note in enumerate(ordered):
-            updated.append(
-                replace(
-                    note,
-                    velocity=ratchet_hit_velocity(
-                        value, index, count
-                    ),
-                )
-            )
-    updated.sort(key=lambda note: (note.pitch, note.start_time))
-    return tuple(updated)
+    """Write ``value`` over the held notes, optionally transformed per note.
 
-
-def _write_humanized_velocity(
-    target: HeldStepTarget, value: int, humanize_velocity
-) -> tuple[ClipNote, ...]:
-    """Write ``value`` with each note drawn relative to its base velocity.
-
-    Non-ratcheted steps humanize every note independently around the preset
-    value. Ratcheted steps keep their descending ramp: each repeat hit's
-    ramp base is computed first and humanized relative to that hit's base.
+    Non-ratcheted steps use the same velocity for every note unless
+    ``humanize_velocity`` transforms each note's base independently.
+    Ratcheted steps keep their descending ramp: each repeat hit's ramp base
+    is computed first and then optionally transformed.
     """
     notes = tuple(target.notes)
     value = clamp_velocity(value)
+
+    def final_velocity(base):
+        if humanize_velocity is None:
+            return base
+        return humanize_velocity(base)
+
     count = ratchet_count_from_notes(notes, target.step_index)
     if count <= 1:
         return tuple(
-            replace(note, velocity=humanize_velocity(value))
+            replace(note, velocity=final_velocity(value))
             for note in notes
         )
     groups = {}
@@ -395,10 +373,7 @@ def _write_humanized_velocity(
         for index, note in enumerate(ordered):
             base = ratchet_hit_velocity(value, index, count)
             updated.append(
-                replace(
-                    note,
-                    velocity=humanize_velocity(base),
-                )
+                replace(note, velocity=final_velocity(base))
             )
     updated.sort(key=lambda note: (note.pitch, note.start_time))
     return tuple(updated)
@@ -583,8 +558,10 @@ def apply_held_step_preset(
     to the preset level while ``value`` stays the nominal preset for display
     and status. Pitch applies a relative octave move (-2, -1, +1, +2 octaves
     in scale degrees) from the target's current root pitch. Change detection
-    compares the resulting notes with the target notes so a re-applied
-    preset with fresh humanized values still commits.
+    for humanized Velocity presets compares the resulting notes with the
+    target notes so a re-applied preset with fresh values still commits;
+    all other presets compare the clamped preset value with the previous
+    value, preserving their prior canonicalization behavior.
     """
     try:
         index = int(slot)
@@ -622,18 +599,22 @@ def apply_held_step_preset(
         value = GATE_SLIDE_VALUE
     else:
         value = _clamp_spec_value(spec, target, raw_value)
-    if parameter is StepParameter.VELOCITY and humanize_velocity is not None:
-        notes = _write_humanized_velocity(
-            target, value, humanize_velocity
-        )
+    humanized_velocity = (
+        parameter is StepParameter.VELOCITY
+        and humanize_velocity is not None
+    )
+    if humanized_velocity:
+        notes = _write_velocity(target, value, humanize_velocity)
+        changed = notes != target.notes
     else:
         notes = spec.write(target, value)
+        changed = value != previous
     return HeldStepEdit(
         notes=notes,
         root_pitch=target.root_pitch,
         value=value,
         previous_value=previous,
-        changed=notes != target.notes,
+        changed=changed,
     )
 
 
