@@ -6,10 +6,19 @@ with a minimum range of +/-1) and clamped to the MIDI velocity bounds 1-127.
 With VEL at 0 the base velocity is returned unchanged and the random
 generator is not drawn from, preserving the fixed-velocity behavior.
 
+Voicing Tilt deterministically shapes a chord's base velocities before
+Velocity Variation draws its per-note offsets. Positive tilt keeps the
+highest note's base velocity and lowers every other note by the tilt amount
+(clamped at 1); negative tilt keeps the notes carrying the true root pitch
+(matched by pitch class so inversions and octave-doubled roots are
+emphasized together) and lowers the rest. Single-note selections and unisons
+(all notes the same pitch) skip tilt, tilt 0 disables shaping, and tilt never
+raises a note above its base velocity.
+
 The engine takes settings values and note data plus an injected random
 generator: it has no Live, bridge or surface access and never uses a global
-random generator. Voicing Tilt and Strum scheduling build on the same pure
-seam in later tickets.
+random generator. Strum scheduling builds on the same pure seam in later
+tickets.
 """
 
 import random
@@ -22,6 +31,51 @@ MIN_OFFSET_MAGNITUDE = 1
 def clamp_velocity(velocity):
     """Clamp ``velocity`` to the MIDI velocity range 1-127."""
     return max(MIN_VELOCITY, min(MAX_VELOCITY, int(velocity)))
+
+
+def tilt_base_velocities(
+    notes, base_velocities, voicing_tilt, root_pitch=None
+):
+    """Return deterministic Voicing Tilt-shaped base velocities for a chord.
+
+    ``notes`` and ``base_velocities`` correspond positionally. Positive
+    ``voicing_tilt`` keeps the highest note position(s) at base and lowers
+    every other note by the tilt amount, clamped at 1. Negative tilt keeps
+    notes whose pitch class matches ``root_pitch`` at base and lowers the
+    rest by the magnitude; because matching is by pitch class, an inversion
+    that raises the root still matches and octave-doubled roots are kept
+    together. Single-note selections and unisons (all notes the same pitch)
+    skip tilt, tilt 0 disables shaping, negative tilt without a root pitch
+    skips shaping, and no note is ever raised above its base velocity.
+    """
+    note_values = tuple(int(note) for note in notes)
+    bases = tuple(base_velocities)
+    tilt = int(voicing_tilt)
+    magnitude = abs(tilt)
+    if (
+        magnitude == 0
+        or len(note_values) <= 1
+        or len(set(note_values)) <= 1
+        or len(bases) != len(note_values)
+    ):
+        return bases
+
+    def lowered(base):
+        return min(base, max(MIN_VELOCITY, base - magnitude))
+
+    if tilt > 0:
+        top = max(note_values)
+        return tuple(
+            base if note == top else lowered(base)
+            for note, base in zip(note_values, bases)
+        )
+    if root_pitch is None:
+        return bases
+    root_class = int(root_pitch) % 12
+    return tuple(
+        base if note % 12 == root_class else lowered(base)
+        for note, base in zip(note_values, bases)
+    )
 
 
 def max_velocity_offset(base_velocity, velocity_variation):
@@ -71,3 +125,17 @@ class HumanizationEngine:
             self.final_velocity(base, velocity_variation)
             for base in base_velocities
         )
+
+    def final_chord_velocities(
+        self,
+        notes,
+        base_velocities,
+        velocity_variation,
+        voicing_tilt,
+        root_pitch=None,
+    ):
+        """Tilt-shape chord bases, then apply Velocity Variation per note."""
+        shaped_bases = tilt_base_velocities(
+            notes, base_velocities, voicing_tilt, root_pitch
+        )
+        return self.final_velocities(shaped_bases, velocity_variation)
