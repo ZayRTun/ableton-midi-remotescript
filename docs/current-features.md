@@ -629,7 +629,8 @@ beside `TraktorKontrolF1.ncs`.
   launch. Pressing an **empty Clip Pad on a MIDI track creates an empty 1-bar
   (4-beat) MIDI clip** in that slot in one undo group without launching it or
   stopping a clip already playing on the track, and immediately targets it for
-  Keys/Steps; in `F1HidMain` it also arms that track. Empty slots on non-MIDI tracks report
+  Keys/Steps; in `F1HidMain` it also arms that track exclusively (disarming
+  other armed tracks). Empty slots on non-MIDI tracks report
   `F1Main: failed to create a clip in the selected clip slot`; missing window cells report
   `F1: no clip slot at this position`; other clips are never deleted/edited.
   Status examples: `F1: Launched Track 1 / Scene 1 — ClipName`,

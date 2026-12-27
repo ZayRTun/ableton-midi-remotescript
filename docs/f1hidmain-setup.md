@@ -248,8 +248,9 @@ Bottom rows:  Parameter bank 1-8
   If the selected track has a playing MIDI clip (Drum or Melodic), that
   clip slot becomes the highlighted/selected clip, so after releasing
   `SHIFT` the current Keys or Steps mode is immediately targeting the
-  played clip on that track. Selecting a track also arms it (Track Arm ON),
-  and if no clip is playing, normal track selection applies (the
+  played clip on that track. Selecting a track also arms it exclusively
+  (Track Arm ON, other tracks disarmed), and if no clip is playing, normal
+  track selection applies (the
   corresponding scene slot on the track). During the SHIFT
   overlay the S1-S4 LEDs show only the selected lane: the selected track's
   S LED is bright and the other lane LEDs are off; selecting another track

@@ -185,13 +185,17 @@ class ClipGridActionTests(SessionGridTestCase):
 
     def test_empty_midi_slot_creates_one_bar_clip(self):
         song = self.make_song()
+        song.tracks[0].arm = True
+        song.tracks[2].arm = True
         self.make_controller(song)
         self.pad_press(5)  # row 1 (scene 2), column 1 (track 2)
         slot = song.tracks[1].clip_slots[1]
         self.assertTrue(slot.has_clip)
         self.assertEqual(slot.clip.length, 4.0)
         self.assertIs(song.view.highlighted_clip_slot, slot)
+        self.assertFalse(song.tracks[0].arm)
         self.assertTrue(song.tracks[1].arm)
+        self.assertFalse(song.tracks[2].arm)
         self.assertIn(
             "F1: Created 1-bar clip — Track 2 / Scene 2",
             self.surface.statuses,

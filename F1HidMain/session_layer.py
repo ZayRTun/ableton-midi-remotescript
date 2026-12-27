@@ -306,12 +306,20 @@ class SessionLayerHandler(LayerHandler):
         if not created:
             self._context.report_error(CLIP_CREATE_FAILED_MESSAGE)
             return
-        armed = safe_bool(
-            getattr(backend, "set_track_armed", None),
-            slot.track_index,
-            True,
-            default=True,
+        exclusive_arm = getattr(
+            backend, "set_exclusive_track_armed", None
         )
+        if callable(exclusive_arm):
+            armed = safe_bool(
+                exclusive_arm, slot.track_index, default=True
+            )
+        else:
+            armed = safe_bool(
+                getattr(backend, "set_track_armed", None),
+                slot.track_index,
+                True,
+                default=True,
+            )
         if not self._focus_target(slot.track_index, slot.scene_index):
             return
         self.refresh()

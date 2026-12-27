@@ -144,6 +144,17 @@ class BackendPlayingClipSelectionTests(ShiftTrackSelectTestCase):
         self.assertEqual(backend.regular_track_name(0), "Drums")
         self.assertIsNone(backend.regular_track_name(99))
 
+    def test_exclusive_arm_disarms_other_tracks(self):
+        song, tracks = make_song()
+        tracks[0].arm = True
+        tracks[2].arm = True
+        backend = LomLiveBackend(song)
+        self.assertTrue(backend.set_exclusive_track_armed(1))
+        self.assertFalse(tracks[0].arm)
+        self.assertTrue(tracks[1].arm)
+        self.assertFalse(tracks[2].arm)
+        self.assertFalse(backend.set_exclusive_track_armed(99))
+
 
 class ShiftTrackSelectControllerTests(ShiftTrackSelectTestCase):
     def test_shift_s_selects_track_with_playing_clip_and_keeps_steps_mode(self):
@@ -259,6 +270,19 @@ class ShiftTrackSelectControllerTests(ShiftTrackSelectTestCase):
         # Leaving SHIFT restores the active layer's normal bottom LEDs.
         self.assertEqual(self.surface.bottom_leds[1], bright)
         self.assertEqual(self.surface.bottom_leds[2], bright)
+
+    def test_shift_s_disarms_previously_armed_tracks(self):
+        song, tracks = make_song()
+        tracks[0].arm = True
+        tracks[2].arm = True
+        self.make_controller(song)
+        self.press("SHIFT")
+        self.press("S2")
+        self.release("S2")
+        self.assertFalse(tracks[0].arm)
+        self.assertTrue(tracks[1].arm)
+        self.assertFalse(tracks[2].arm)
+        self.release("SHIFT")
 
     def test_missing_lane_reports_status_without_changing_track(self):
         song, tracks = make_song()

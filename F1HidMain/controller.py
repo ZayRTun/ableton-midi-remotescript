@@ -876,12 +876,18 @@ class HidController:
                     mixer_layer.SELECT_TRACK_FAILED_MESSAGE
                 )
             return
-        armed = safe_bool(
-            getattr(backend, "set_track_armed", None),
-            track_index,
-            True,
-            default=True,
+        exclusive_arm = getattr(
+            backend, "set_exclusive_track_armed", None
         )
+        if callable(exclusive_arm):
+            armed = safe_bool(exclusive_arm, track_index, default=True)
+        else:
+            armed = safe_bool(
+                getattr(backend, "set_track_armed", None),
+                track_index,
+                True,
+                default=True,
+            )
         handler = self._active_handler()
         safe_call(handler.refresh)
         self._refresh_overlay_device_context()

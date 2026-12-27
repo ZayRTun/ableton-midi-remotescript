@@ -368,6 +368,8 @@ class LiveBackend(Protocol):
 
     def set_track_armed(self, track_index: int, armed: bool) -> bool: ...
 
+    def set_exclusive_track_armed(self, track_index: int) -> bool: ...
+
     def set_track_solo(self, track_index: int, solo: bool) -> bool: ...
 
     def set_track_mute(self, track_index: int, muted: bool) -> bool: ...
@@ -2751,6 +2753,22 @@ class LomLiveBackend:
 
     def set_track_armed(self, track_index: int, armed: bool) -> bool:
         return self._set_track_flag(track_index, "arm", armed)
+
+    def set_exclusive_track_armed(self, track_index: int) -> bool:
+        """Arm only ``track_index``, disarming all other regular tracks."""
+        target = self._regular_track(track_index)
+        if target is None:
+            return False
+        if not self.set_track_armed(track_index, True):
+            return False
+        ok = True
+        for index, track in enumerate(self._regular_tracks()):
+            if _same_live_object(track, target):
+                continue
+            if self.track_armed(track):
+                if not self.set_track_armed(index, False):
+                    ok = False
+        return ok
 
     def set_track_solo(self, track_index: int, solo: bool) -> bool:
         return self._set_track_flag(track_index, "solo", solo)
