@@ -246,6 +246,9 @@ class KeysTestCase(unittest.TestCase):
         )
         settings = SettingsStore(path=None)
         settings.set("VEL", 0)
+        # These Keys tests assert immediate chord note-ons; strum scheduling
+        # is covered by test_f1hidmain_humanization_strum.
+        settings.set("STRM", 0)
         self.controller = HidController(
             backend=self.backend,
             surface=self.surface,

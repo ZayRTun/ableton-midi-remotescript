@@ -134,6 +134,9 @@ class HumanizationKeysTestCase(unittest.TestCase):
         self.clock = FakeClock()
         self.settings = SettingsStore(path=None)
         self.settings.set("VEL", velocity_variation)
+        # Chord velocity tests exercise immediate chord notes; strum is
+        # covered by the dedicated Chords-layer strum tests.
+        self.settings.set("STRM", 0)
         self.controller = HidController(
             backend=LomLiveBackend(song),
             surface=self.surface,

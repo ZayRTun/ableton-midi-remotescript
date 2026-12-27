@@ -200,5 +200,56 @@ class EnginePurityTests(unittest.TestCase):
         self.assertLessEqual(imported, {"random"})
 
 
+class StrumScheduleTests(unittest.TestCase):
+    def test_strum_delays_start_at_zero_and_step_by_ms(self):
+        self.assertEqual(
+            humanization.strum_delays_seconds(0, 12), ()
+        )
+        self.assertEqual(
+            humanization.strum_delays_seconds(1, 12), (0.0,)
+        )
+        default = humanization.strum_delays_seconds(4, 12)
+        self.assertEqual(len(default), 4)
+        for actual, expected in zip(
+            default, (0.0, 0.012, 0.024, 0.036)
+        ):
+            self.assertAlmostEqual(actual, expected)
+        custom = humanization.strum_delays_seconds(3, 5)
+        for actual, expected in zip(custom, (0.0, 0.005, 0.010)):
+            self.assertAlmostEqual(actual, expected)
+
+    def test_strum_delays_zero_ms_are_all_zero_and_negative_clamps(self):
+        self.assertEqual(
+            humanization.strum_delays_seconds(3, 0), (0.0, 0.0, 0.0)
+        )
+        self.assertEqual(
+            humanization.strum_delays_seconds(2, -10), (0.0, 0.0)
+        )
+        self.assertEqual(
+            humanization.strum_delays_seconds(-3, 12), ()
+        )
+
+    def test_strum_schedule_orders_notes_low_to_high(self):
+        schedule = humanization.strum_schedule((67, 60, 64), 12)
+        self.assertEqual(
+            tuple(note for note, _delay in schedule), (60, 64, 67)
+        )
+        for (_note, delay), expected in zip(
+            schedule, (0.0, 0.012, 0.024)
+        ):
+            self.assertAlmostEqual(delay, expected)
+
+    def test_strum_schedule_zero_ms_and_single_note_have_zero_delay(self):
+        self.assertEqual(
+            humanization.strum_schedule((67, 60, 64), 0),
+            ((60, 0.0), (64, 0.0), (67, 0.0)),
+        )
+        self.assertEqual(
+            humanization.strum_schedule((60,), 25),
+            ((60, 0.0),),
+        )
+        self.assertEqual(humanization.strum_schedule((), 12), ())
+
+
 if __name__ == "__main__":
     unittest.main()
