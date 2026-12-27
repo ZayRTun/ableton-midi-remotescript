@@ -101,6 +101,8 @@ class _ClipPlaybackState:
         "rate",
         "last_observed",
         "last_observed_time",
+        "last_advance_time",
+        "expected_since_observed",
         "epoch",
     )
 
@@ -114,6 +116,8 @@ class _ClipPlaybackState:
         self.rate = rate
         self.last_observed = last_observed
         self.last_observed_time = last_observed_time
+        self.last_advance_time = anchor_time
+        self.expected_since_observed = 0.0
         self.epoch = epoch
 
 
@@ -195,11 +199,19 @@ class ClipPlaybackTracker:
             )
             return observed_relative
         elapsed_total = max(0.0, current_time - state.anchor_time)
+        # Accumulate expected progress between observations using the rate
+        # that was active for that interval. A tempo change therefore never
+        # retroactively applies the new rate to earlier time.
+        advance_elapsed = max(
+            0.0, current_time - state.last_advance_time
+        )
+        state.expected_since_observed += advance_elapsed * state.rate / 60.0
+        state.last_advance_time = current_time
         if rate != state.rate:
-            # A tempo change moves the anchor forward at the previous rate
-            # before applying the new rate. This keeps the timeline
-            # continuous through gradual tempo automation instead of
-            # resetting the epoch on every sample.
+            # Move the prediction anchor forward at the previous rate before
+            # applying the new rate. This keeps the timeline continuous
+            # through gradual tempo automation instead of resetting the
+            # epoch on every sample.
             state.anchor_unwrapped += elapsed_total * state.rate / 60.0
             state.anchor_time = current_time
             state.rate = rate
@@ -219,8 +231,7 @@ class ClipPlaybackTracker:
             observed_relative, state.last_observed, loop, looping
         )
         if abs(movement) > 1e-9:
-            elapsed = max(0.0, current_time - state.last_observed_time)
-            expected = elapsed * rate / 60.0
+            expected = state.expected_since_observed
             mismatch = movement - expected
             if looping:
                 mismatch %= loop
@@ -262,5 +273,6 @@ class ClipPlaybackTracker:
                 )
             state.last_observed = observed_relative
             state.last_observed_time = current_time
+            state.expected_since_observed = 0.0
             return predicted
         return predicted

@@ -1506,10 +1506,24 @@ class HidController:
 
     # -- periodic tick ---------------------------------------------------------
 
+    def _begin_backend_tick_cache(self):
+        callback = getattr(self._backend, "begin_tick_cache", None)
+        if callable(callback):
+            safe_call(callback)
+
+    def _end_backend_tick_cache(self):
+        callback = getattr(self._backend, "end_tick_cache", None)
+        if callable(callback):
+            safe_call(callback)
+
     def tick(self):
         """Refresh LEDs from the backend and expire display transients."""
         try:
-            self._tick_state()
+            self._begin_backend_tick_cache()
+            try:
+                self._tick_state()
+            finally:
+                self._end_backend_tick_cache()
         except Exception as error:
             self._log_event_error("tick", error)
 
@@ -1518,10 +1532,14 @@ class HidController:
         try:
             if self._shift_held or self._layer != "SEQUENCER":
                 return
-            handler = self._handlers.get("SEQUENCER")
-            ticker = getattr(handler, "tick_note_activity", None)
-            if callable(ticker) and ticker():
-                self._render_pads()
+            self._begin_backend_tick_cache()
+            try:
+                handler = self._handlers.get("SEQUENCER")
+                ticker = getattr(handler, "tick_note_activity", None)
+                if callable(ticker) and ticker():
+                    self._render_pads()
+            finally:
+                self._end_backend_tick_cache()
         except Exception as error:
             self._log_event_error("keys_notes", error)
 

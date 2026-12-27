@@ -1026,6 +1026,26 @@ class LomLiveBackend:
         # explicit creation). Steps pending loop length must never override
         # those clips.
         self._session_created_clips = set()
+        # Per-tick memo for expensive, stable Live object resolution. The
+        # controller opens this around read-only periodic ticks and closes it
+        # in a finally block; event-time lookups stay uncached.
+        self._tick_cache = None
+
+    def begin_tick_cache(self) -> None:
+        self._tick_cache = {}
+
+    def end_tick_cache(self) -> None:
+        self._tick_cache = None
+
+    def _cached_tick_value(self, key, compute):
+        cache = self._tick_cache
+        if cache is None:
+            return compute()
+        if key in cache:
+            return cache[key]
+        value = compute()
+        cache[key] = value
+        return value
 
     def prefer_selected_track(self) -> None:
         """Use Song.view.selected_track after an explicit track selection.
@@ -1096,7 +1116,7 @@ class LomLiveBackend:
                     return candidate
         return None
 
-    def _highlighted_clip_slot(self):
+    def _resolve_highlighted_clip_slot(self):
         view = getattr(self._song, "view", None)
         if view is None:
             return None
@@ -1105,7 +1125,13 @@ class LomLiveBackend:
         except Exception:
             return None
 
-    def _selected_track(self):
+    def _highlighted_clip_slot(self):
+        return self._cached_tick_value(
+            "highlighted_clip_slot",
+            self._resolve_highlighted_clip_slot,
+        )
+
+    def _resolve_selected_track(self):
         view = _safe_attribute(self._song, "view", None)
         if view is None:
             return None
@@ -1118,10 +1144,15 @@ class LomLiveBackend:
                 return slot_track
         return selected
 
+    def _selected_track(self):
+        return self._cached_tick_value(
+            "selected_track", self._resolve_selected_track
+        )
+
     def selected_track(self):
         return self._selected_track()
 
-    def selected_track_mode(self) -> TrackMode:
+    def _resolve_selected_track_mode(self) -> TrackMode:
         track = self._selected_track()
         if track is None or not _safe_attribute(
             track, "has_midi_input", False
@@ -1136,6 +1167,11 @@ class LomLiveBackend:
         if devices:
             return TrackMode.MELODIC
         return TrackMode.NONE
+
+    def selected_track_mode(self) -> TrackMode:
+        return self._cached_tick_value(
+            "selected_track_mode", self._resolve_selected_track_mode
+        )
 
     def _selected_drum_rack_device(self):
         track = self._selected_track()
@@ -1346,11 +1382,11 @@ class LomLiveBackend:
                 return index
         return None
 
-    def _selected_clip_slot(self):
+    def _resolve_selected_clip_slot(self):
         view = _safe_attribute(self._song, "view", None)
         if view is None:
             return None
-        highlighted = _safe_attribute(view, "highlighted_clip_slot", None)
+        highlighted = self._highlighted_clip_slot()
         if not self._prefer_selected_track:
             return highlighted
         selected = self._valid_track_candidate(
@@ -1383,6 +1419,11 @@ class LomLiveBackend:
             if 0 <= index < len(slots):
                 return slots[index]
         return slots[0]
+
+    def _selected_clip_slot(self):
+        return self._cached_tick_value(
+            "selected_clip_slot", self._resolve_selected_clip_slot
+        )
 
     def _selected_clip(self):
         slot = self._selected_clip_slot()

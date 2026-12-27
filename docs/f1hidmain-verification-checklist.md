@@ -515,6 +515,14 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   (or force a resend): pulses are requeued, not lost. Muted clip notes never
   pulse. A 16-note hi-hat pattern and fast 1/32 notes flash evenly from the
   first loop through several loops with no dropped beats or double-flashes.
+- [ ] Dense burst and tempo drift: queue more than 64 onsets in one lookahead
+  window (for example repeated same-pad notes on one step); the first 64
+  pulse immediately and the retained remainder drains on the next feedback
+  tick with no lost onsets. Under small gradual tempo moves queued pulses stay
+  in place; once accumulated timing drift for the furthest queued onset
+  exceeds about 15 ms the queue clears and requeues at the new tempo without
+  doubled pulses. Large simultaneous bursts do not stall Steps/Keys pad
+  response or change recording red / held-white precedence.
 
 ### B7. Sequencer layer — Keys view (Drum)
 

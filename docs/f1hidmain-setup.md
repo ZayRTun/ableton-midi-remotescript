@@ -295,9 +295,11 @@ pad selection/held state, so pressing or releasing pads never clears or
 rebuilds the clip pulse queue. Muted clip notes do not pulse. Phase
 corrections bump the schedule revision and requeue clip pulses with
 corrected timings; tempo moves update the tracker rate continuously and
-small moves within a 0.5 BPM bucket keep the queued pulses. Hard seeks,
-loop/clip changes, SHIFT overlay round-trips, and helper restarts invalidate
-and requeue pulses cleanly. Pads do not stay lit for the note duration and there is no
+queued pulses are rebased only when the accumulated timing error exceeds
+15 ms. Large simultaneous onset bursts retain overflow pulses in order and
+drain them on the next feedback tick instead of dropping them past the late
+window. Hard seeks, loop/clip changes, SHIFT overlay round-trips, and helper
+restarts invalidate and requeue pulses cleanly. Pads do not stay lit for the note duration and there is no
 after-release trail; releasing an F1 pad clears its held flash immediately.
 In the Chords layer, holding a root chord pad keeps the other matching
 chord-tone pads green for the whole hold (they clear on release), and clip

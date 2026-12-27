@@ -950,16 +950,24 @@ Variation, Strum, Voicing Tilt, Settings Menu).
   pulse start/end edges immediately even between 60 Hz frames, keeping fast
   hi-hat patterns evenly synced. Selection/held state never changes the pulse
   schedule key; SHIFT overlay round-trips and helper restarts invalidate and
-  requeue pulses. Muted notes are skipped. User-held/audition notes use green
-  `(0,127,0)` while clip playback pulses use blue `(0,0,127)`; the active
-  white pad remains guarded by the helper.
+  requeue pulses. Muted notes are skipped. Overflow beyond 64 queued pulses
+  in one burst is retained and retimed on the next tick instead of dropped.
+  Tempo changes update the tracker continuously; queued pulses are rebased
+  when accumulated timing drift exceeds 15 ms. User-held/audition notes use
+  green `(0,127,0)` while clip playback pulses use blue `(0,0,127)`; the
+  active white pad remains guarded by the helper.
 - **Keys/Steps performance cache and palette:** the shared Sequencer clip
   state builds an immutable step-cell note/continuation index once per clip
-  revision; Keys chord presence, clip-flash preparation, and Steps event/
-  continuation rendering use it. Keys flash scheduling caches prepared notes
-  and only rebuilds events when the lookahead needs a refill or a schedule
-  input changes. Steps render caches per-pad colours and paints only changed
-  pads, invalidated by SHIFT/layer/mode/Settings/helper-reset hooks; its
-  playhead uses the monotonic tracker. External clip note edits refresh on a
-  1 s bounded content poll. Palette keeps green for feedback/matched steps,
-  replaces the old cyan third role with red, and uses blue for clip pulses.
+  revision; Keys chord presence and Steps event/continuation rendering use
+  it, while Keys flash preparation caches its own filtered note list per
+  clip revision and visible pad map. Keys flash scheduling only rebuilds
+  events when the lookahead needs a refill or a schedule input changes. Steps
+  render caches per-pad colours and paints only changed pads, with recording
+  state and breathing level read once per render; invalidation covers
+  SHIFT/layer/mode/Settings/helper-reset paths, and its playhead uses the
+  monotonic tracker. A per-tick backend memo shares highlighted-slot,
+  selected-track, mode and clip-slot resolution within one periodic tick or
+  fast Keys tick; event-time lookups stay uncached. External clip note edits
+  refresh on a 1 s bounded content poll. Palette keeps green for
+  feedback/matched steps, replaces the old cyan third role with red, and
+  uses blue for clip pulses.

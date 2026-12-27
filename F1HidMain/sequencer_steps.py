@@ -2638,7 +2638,7 @@ class StepsSubMode(LayerHandler):
         )
         return colours[max(0, min(len(colours) - 1, level))]
 
-    def _step_pad_colour(self, pad_index):
+    def _step_pad_colour(self, pad_index, recording=None):
         global_index = self._global_step_index(pad_index)
         # Priority: held white -> playhead yellow -> recording red ->
         # outside-loop/occupied content colours -> off. Long-note
@@ -2652,7 +2652,9 @@ class StepsSubMode(LayerHandler):
             and global_index == self._playhead_step - 1
         ):
             return PadColour.STEP_PLAYHEAD
-        if self._record_state_active():
+        if recording is None:
+            recording = self._record_state_active()
+        if recording:
             return PadColour.STEP_RECORD
         return self._step_content_colour(
             pad_index, global_index, inactive
@@ -2684,9 +2686,12 @@ class StepsSubMode(LayerHandler):
         # commands; controller/lifecycle invalidation clears this cache
         # whenever another view or the helper surface overwrote the pads.
         self._render_breath_level = breathing_level(self._now())
+        recording = self._record_state_active()
         try:
             for pad_index in range(16):
-                colour = self._step_pad_colour(pad_index)
+                colour = self._step_pad_colour(
+                    pad_index, recording=recording
+                )
                 if self._rendered_pad_colours[pad_index] == colour:
                     continue
                 self._rendered_pad_colours[pad_index] = colour

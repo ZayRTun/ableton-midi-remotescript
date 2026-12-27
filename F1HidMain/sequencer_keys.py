@@ -61,9 +61,10 @@ FLASH_MAX_PULSES = 64
 # Refill the helper queue before the remaining scheduled lookahead gets this
 # short. Between refills an unchanged schedule needs no event rebuild.
 FLASH_MIN_LOOKAHEAD_SECONDS = 0.25
-# Tempo changes within one bucket keep queued helper pulses; the tracker
-# itself handles rate changes continuously without resetting the epoch.
-FLASH_TEMPO_BUCKET_BPM = 0.5
+# Requeue scheduled helper pulses when the accumulated timing error from a
+# tempo change would exceed this many seconds for the furthest queued onset.
+# Small tempo moves accumulate in the tracker rate without clearing pulses.
+FLASH_TEMPO_REBASE_SECONDS = 0.015
 
 
 @dataclass(frozen=True)
@@ -137,7 +138,8 @@ class KeysSubMode:
         self._clip_flash_scheduled_events = {}
         self._clip_flash_prepared = None
         self._clip_flash_horizon_beats = None
-        self._clip_flash_backlog = False
+        self._clip_flash_pending = ()
+        self._clip_flash_tempo = None
         self._last_highlighted = frozenset()
         self._last_track_mode = None
 
@@ -991,19 +993,11 @@ class KeysSubMode:
         visible_key = tuple(sorted(pad_by_pitch.items()))
         prepared = self._prepared_clip_flash_notes(notes, pad_by_pitch)
         tracker = self._clip_playback_tracker
-        tempo_bucket = (
-            round(
-                finite_float(tempo, 120.0)
-                / FLASH_TEMPO_BUCKET_BPM
-            )
-            * FLASH_TEMPO_BUCKET_BPM
-        )
         schedule_key = (
             self._model.clip_identity,
             bool(looping),
             round(finite_float(loop_length, 0.0), 6),
             round(finite_float(origin, 0.0), 6),
-            round(tempo_bucket, 6),
             self._model.clip_revision,
             tracker.epoch,
             tracker.revision,
@@ -1134,7 +1128,8 @@ class KeysSubMode:
         self._clip_flash_schedule_key = None
         self._clip_flash_scheduled_events.clear()
         self._clip_flash_horizon_beats = None
-        self._clip_flash_backlog = False
+        self._clip_flash_pending = ()
+        self._clip_flash_tempo = None
 
     def invalidate_feedback_cache(self):
         """Controller cleared helper pulses or reset the surface."""
@@ -1153,6 +1148,61 @@ class KeysSubMode:
             clearer()
         self._forget_clip_flash_pulses()
 
+    def _queued_tempo_drift_seconds(self, context):
+        tempo = self._clip_flash_tempo
+        if tempo is None or tempo <= 0.0:
+            return 0.0
+        highest_occurrence = context.unwrapped
+        for occurrence in self._clip_flash_scheduled_events.values():
+            if occurrence > highest_occurrence:
+                highest_occurrence = occurrence
+        for _event_id, _pulse, occurrence in self._clip_flash_pending:
+            if occurrence > highest_occurrence:
+                highest_occurrence = occurrence
+        remaining_beats = max(
+            0.0, highest_occurrence - context.unwrapped
+        )
+        old_seconds_per_beat = 60.0 / tempo
+        return remaining_beats * abs(
+            context.seconds_per_beat - old_seconds_per_beat
+        )
+
+    def _drain_clip_flash_pending(self, surface, context):
+        """Send retained overflow pulses using the current timeline/tempo."""
+        pending = self._clip_flash_pending
+        if not pending:
+            return True
+        appender = getattr(surface, "append_flash_pulses", None)
+        if not callable(appender):
+            self._clip_flash_pending = ()
+            return False
+        batch = pending[:FLASH_MAX_PULSES]
+        remainder = pending[FLASH_MAX_PULSES:]
+        timed = []
+        for event_id, pulse, occurrence in batch:
+            pad, _old_delay, duration, red, green, blue = pulse
+            delay_beats = max(0.0, occurrence - context.unwrapped)
+            delay_ms = int(
+                round(
+                    delay_beats
+                    * context.seconds_per_beat
+                    * 1000.0
+                )
+            )
+            timed.append((
+                event_id,
+                (pad, delay_ms, duration, red, green, blue),
+                occurrence,
+            ))
+        sent = appender([pulse for _id, pulse, _occ in timed])
+        if not sent:
+            self._clip_flash_pending = tuple(batch) + tuple(remainder)
+            return False
+        for event_id, _pulse, occurrence in timed:
+            self._clip_flash_scheduled_events[event_id] = occurrence
+        self._clip_flash_pending = tuple(remainder)
+        return True
+
     def _update_clip_flash_schedule(self):
         surface = getattr(self._context, "surface", None)
         if surface is None:
@@ -1161,7 +1211,11 @@ class KeysSubMode:
         if context is None:
             self._clear_clip_flash_pulses()
             return
-        if context.schedule_key != self._clip_flash_schedule_key:
+        key_changed = (
+            context.schedule_key != self._clip_flash_schedule_key
+        )
+        tempo_rebase = False
+        if key_changed:
             if (
                 self._clip_pulses_scheduled
                 or self._clip_flash_schedule_key is not None
@@ -1169,8 +1223,8 @@ class KeysSubMode:
                 self._clear_clip_flash_pulses(force=True)
             self._clip_flash_schedule_key = context.schedule_key
             self._clip_flash_scheduled_events = {}
+            self._clip_flash_pending = ()
             self._clip_flash_horizon_beats = None
-            self._clip_flash_backlog = False
         else:
             prune_before = context.prune_before
             scheduled = self._clip_flash_scheduled_events
@@ -1179,22 +1233,37 @@ class KeysSubMode:
                 for event_id, occurrence in scheduled.items()
                 if occurrence >= prune_before
             }
-            horizon = self._clip_flash_horizon_beats
-            remaining_seconds = 0.0
-            if horizon is not None:
-                remaining_seconds = (
-                    horizon - context.unwrapped
-                ) * context.seconds_per_beat
-            if (
-                self._clip_pulses_scheduled
-                and not self._clip_flash_backlog
-                and remaining_seconds >= FLASH_MIN_LOOKAHEAD_SECONDS
-            ):
+            tempo_rebase = (
+                self._queued_tempo_drift_seconds(context)
+                > FLASH_TEMPO_REBASE_SECONDS
+            )
+            if tempo_rebase:
+                self._clear_clip_flash_pulses(force=True)
+                self._clip_flash_schedule_key = context.schedule_key
+                self._clip_flash_scheduled_events = {}
+                self._clip_flash_pending = ()
+                self._clip_flash_horizon_beats = None
+        if self._clip_flash_pending:
+            self._clip_pulses_scheduled = True
+            self._drain_clip_flash_pending(surface, context)
+            if self._clip_flash_pending:
                 return
+        horizon = self._clip_flash_horizon_beats
+        remaining_seconds = 0.0
+        if horizon is not None:
+            remaining_seconds = (
+                horizon - context.unwrapped
+            ) * context.seconds_per_beat
+        if (
+            self._clip_pulses_scheduled
+            and remaining_seconds >= FLASH_MIN_LOOKAHEAD_SECONDS
+        ):
+            return
         events = self._clip_flash_events(context)
         self._clip_flash_horizon_beats = (
             context.unwrapped + context.lookahead_beats
         )
+        self._clip_flash_tempo = context.tempo
         scheduled = self._clip_flash_scheduled_events
         new_events = [
             (event_id, pulse, occurrence)
@@ -1203,13 +1272,14 @@ class KeysSubMode:
         ]
         self._clip_pulses_scheduled = True
         if not new_events:
-            self._clip_flash_backlog = False
             return
         new_events.sort(
             key=lambda item: (item[1][1], item[1][0], item[0])
         )
-        self._clip_flash_backlog = len(new_events) > FLASH_MAX_PULSES
         send_events = new_events[:FLASH_MAX_PULSES]
+        self._clip_flash_pending = tuple(
+            new_events[FLASH_MAX_PULSES:]
+        )
         appender = getattr(surface, "append_flash_pulses", None)
         if callable(appender):
             sent = appender(
@@ -1218,6 +1288,8 @@ class KeysSubMode:
             if sent:
                 for event_id, _pulse, occurrence in send_events:
                     scheduled[event_id] = occurrence
+            else:
+                self._clip_flash_pending = tuple(new_events)
             return
         scheduler = getattr(surface, "schedule_flash_pulses", None)
         if not callable(scheduler):
@@ -1226,7 +1298,7 @@ class KeysSubMode:
         if sent:
             for event_id, _pulse, occurrence in events:
                 scheduled[event_id] = occurrence
-            self._clip_flash_backlog = False
+            self._clip_flash_pending = ()
 
     def _clear_note_activity(self):
         self._audition_flash_until.clear()

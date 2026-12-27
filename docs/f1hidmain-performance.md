@@ -216,8 +216,10 @@ Python suite: 1420 tests OK; Rust helper: 21 tests OK.
   refresh requeues upcoming pulses; Steps resets its per-pad render cache.
 - Playback tracker phase corrections bump a revision counter, which changes
   the pulse schedule key and rebases queued helper pulses. Tempo changes
-  update the rate without resetting the epoch, and the pulse key uses a
-  0.5 BPM bucket so tiny tempo moves do not clear the queue.
+  update the rate without resetting the epoch; expected observation progress
+  integrates the rate history per interval so large tempo jumps do not
+  trigger false resyncs. Queued pulses are rebased only when accumulated
+  tempo drift for the furthest queued onset exceeds 15 ms.
 - Muted clip notes are skipped. Strummed encoder auditions flash each pad when
   its note actually fires.
 - Palette: third role is red `(127,0,0)`/dim `(32,0,0)`, replacing cyan so
@@ -233,10 +235,19 @@ Python suite: 1420 tests OK; Rust helper: 21 tests OK.
 - Keys flash scheduling caches prepared note descriptors per clip revision and
   visible pad map, keeps a scheduled-event horizon, and only rebuilds events
   when refilling the lookahead (minimum 0.25 s remaining), when schedule
-  inputs change, or while draining a >64-pulse backlog.
+  inputs change, or while draining a >64-pulse backlog. Unsent overflow
+  events are retained in order and retimed to the current timeline when the
+  next batch drains, so near-term pulses are never dropped by the moving
+  grace window.
 - Steps render caches per-pad colours and skips unchanged pad commands;
-  breathing level is computed once per render. `StepsSubMode.tick` reads the
-  loop state once and passes it to playback refresh.
+  breathing level and recording state are read once per render.
+  `StepsSubMode.tick` reads the loop state once and passes it to playback
+  refresh.
+- Controller periodic ticks open a per-tick backend memo for expensive stable
+  Live lookups (highlighted slot, selected track, selected track mode, and
+  selected clip slot). Microtasks within one `tick()` or `tick_keys_notes()`
+  share one resolution; event-time lookups remain uncached so selection
+  changes are immediate.
 - Steps playhead uses the monotonic `ClipPlaybackTracker` with a half-step
   resync threshold; auto-follow follows predicted step transitions.
 - External clip-note edits are detected by a bounded 1 s content poll in
@@ -261,7 +272,7 @@ Chords clip could spend tens of milliseconds per Python tick in
 pads. The after numbers leave the 16 ms/100 ms frame paths dominated by real
 Live API/serial I/O rather than Python note scanning.
 
-Python suite: 1592 tests OK; Rust helper: 22 tests OK.
+Python suite: 1598 tests OK; Rust helper: 22 tests OK.
 
 ## 4. What is not measured automatically
 

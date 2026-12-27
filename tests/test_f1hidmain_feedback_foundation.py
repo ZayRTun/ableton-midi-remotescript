@@ -35,8 +35,30 @@ def note(pitch, start, duration=0.25, velocity=100, mute=False):
     }
 
 
+class CountingBackend(LomLiveBackend):
+    def __init__(self, song):
+        super(CountingBackend, self).__init__(song)
+        self.slot_resolves = 0
+        self.mode_resolves = 0
+        self.track_resolves = 0
+
+    def _resolve_selected_clip_slot(self):
+        self.slot_resolves += 1
+        return super(CountingBackend, self)._resolve_selected_clip_slot()
+
+    def _resolve_selected_track_mode(self):
+        self.mode_resolves += 1
+        return super(CountingBackend, self)._resolve_selected_track_mode()
+
+    def _resolve_selected_track(self):
+        self.track_resolves += 1
+        return super(CountingBackend, self)._resolve_selected_track()
+
+
 class FeedbackTestCase(unittest.TestCase):
-    def make_controller(self, notes=None, chords=False):
+    def make_controller(
+        self, notes=None, chords=False, backend_class=None
+    ):
         song, track, _device, _params = make_song(
             scale_catalog=CATALOG_BASIC
         )
@@ -50,8 +72,13 @@ class FeedbackTestCase(unittest.TestCase):
         self.settings.set("VEL", 0)
         self.settings.set("TILT", 0)
         self.settings.set("STRM", 0)
+        backend = (
+            backend_class(song)
+            if backend_class is not None
+            else LomLiveBackend(song)
+        )
         self.controller = HidController(
-            backend=LomLiveBackend(song),
+            backend=backend,
             surface=self.surface,
             log_message=lambda message: None,
             clock=self.clock,
@@ -185,13 +212,38 @@ class KeysPulseLifecycleTests(FeedbackTestCase):
         self.start_clip()
         self.controller.tick()
         self.assertEqual(len(self.surface.flash_pulses), 64)
+        # Advance past the 30 ms late-grace window before draining. Retained
+        # overflow pulses must still be sent with delay 0 instead of being
+        # dropped when they slide out of the moving event window.
+        self.clock.advance(0.05)
+        self.clip.playing_position = 0.1
         self.controller.tick()
         self.assertEqual(len(self.surface.flash_pulses), 80)
         self.assertEqual(
             len({pulse for pulse in self.surface.flash_pulses}), 1
         )
+        self.assertEqual(len(self.surface.flash_pulse_appends[-1]), 16)
+        self.assertTrue(
+            all(pulse[1] == 0 for pulse in self.surface.flash_pulse_appends[-1])
+        )
         self.controller.tick()
         self.assertEqual(len(self.surface.flash_pulses), 80)
+
+    def test_schedule_key_change_clears_pending_backlog(self):
+        self.make_controller(
+            notes=[note(67, 0.0, 0.5) for _ in range(80)]
+        )
+        self.start_clip()
+        self.controller.tick()
+        self.assertEqual(len(self.surface.flash_pulses), 64)
+        # A seek past the resync threshold changes epoch/key and invalidates
+        # the retained overflow instead of delivering stale pulses.
+        self.clock.advance(0.5)
+        self.clip.playing_position = 2.0
+        self.controller.tick()
+        self.assertEqual(self.surface.flash_pulses, [])
+        self.controller.tick()
+        self.assertEqual(self.surface.flash_pulses, [])
 
     def test_phase_correction_clears_and_rebases_queued_pulses(self):
         self.make_controller(notes=[note(64, 2.0, 0.5)])
@@ -212,6 +264,26 @@ class KeysPulseLifecycleTests(FeedbackTestCase):
         ]
         self.assertTrue(pulses)
         self.assertAlmostEqual(pulses[-1][1], 300, delta=2)
+
+
+    def test_tempo_change_drift_rebases_queued_pulses_above_threshold(self):
+        self.make_controller(notes=[note(64, 1.0, 0.5)])
+        self.start_clip()
+        self.controller.tick()
+        clears = self.surface.flash_pulse_clears
+        self.song.tempo = 121.0
+        self.controller.tick()
+        self.assertEqual(self.surface.flash_pulse_clears, clears)
+        self.song.tempo = 125.0
+        self.controller.tick()
+        self.assertGreater(self.surface.flash_pulse_clears, clears)
+        pulses = [
+            pulse
+            for pulse in self.surface.flash_pulses
+            if pulse[0] == keys_pad_index(2)
+        ]
+        self.assertTrue(pulses)
+        self.assertAlmostEqual(pulses[-1][1], 480, delta=2)
 
 
 class PlaybackTrackerTempoTests(unittest.TestCase):
@@ -245,6 +317,33 @@ class PlaybackTrackerTempoTests(unittest.TestCase):
             self.KEY, 3.0167, 1.5, 121.0, 4.0, True
         )
         self.assertAlmostEqual(predicted_later, 3.0083, delta=0.002)
+        self.assertEqual(tracker.epoch, epoch)
+        self.assertEqual(tracker.revision, revision)
+
+
+    def test_large_tempo_jump_with_frozen_observation_does_not_resync(self):
+        tracker = ClipPlaybackTracker(resync_beats=0.125)
+        self.assertEqual(
+            tracker.advance(
+                self.KEY, 0.0, 0.0, 120.0, 4.0, True
+            ),
+            0.0,
+        )
+        epoch = tracker.epoch
+        revision = tracker.revision
+        # Observation stays frozen at 0 while half a second passes at 120,
+        # then the tempo jumps to 180 for the next half second. The actual
+        # position at t=1.0 is 1.0 + 1.5 = 2.5 beats.
+        self.assertAlmostEqual(
+            tracker.advance(self.KEY, 0.0, 0.5, 180.0, 4.0, True),
+            1.0,
+            delta=1e-6,
+        )
+        self.assertAlmostEqual(
+            tracker.advance(self.KEY, 2.5, 1.0, 180.0, 4.0, True),
+            2.5,
+            delta=1e-6,
+        )
         self.assertEqual(tracker.epoch, epoch)
         self.assertEqual(tracker.revision, revision)
 
@@ -311,6 +410,43 @@ class ClipContentIndexTests(unittest.TestCase):
         )
 
 
+class BackendTickCacheTests(FeedbackTestCase):
+    def test_steps_tick_resolves_slot_and_mode_once_per_tick(self):
+        self.make_controller(
+            notes=[note(60, 0.0), note(64, 0.25)],
+            backend_class=CountingBackend,
+        )
+        self.tap("BROWSE")
+        backend = self.controller._backend
+        self.start_clip(0.0)
+        backend.slot_resolves = 0
+        backend.mode_resolves = 0
+        backend.track_resolves = 0
+        self.controller.tick()
+        self.assertLessEqual(backend.slot_resolves, 1)
+        self.assertLessEqual(backend.mode_resolves, 1)
+        self.assertLessEqual(backend.track_resolves, 1)
+        # Event-time lookups stay uncached outside periodic ticks.
+        backend.slot_resolves = 0
+        backend.selected_clip_slot()
+        backend.selected_clip_slot()
+        self.assertEqual(backend.slot_resolves, 2)
+
+    def test_keys_fast_tick_resolves_slot_once(self):
+        self.make_controller(
+            notes=[note(60, 0.0), note(64, 0.5)],
+            backend_class=CountingBackend,
+        )
+        self.start_clip(0.0)
+        self.controller.tick()
+        backend = self.controller._backend
+        backend.slot_resolves = 0
+        self.clock.advance(0.016)
+        self.clip.playing_position = 0.032
+        self.controller.tick_keys_notes()
+        self.assertLessEqual(backend.slot_resolves, 1)
+
+
 class StepsFeedbackFoundationTests(FeedbackTestCase):
     def enter_steps(self):
         self.tap("BROWSE")
@@ -332,6 +468,20 @@ class StepsFeedbackFoundationTests(FeedbackTestCase):
         self.clip.playing_position = 3.0
         self.controller.tick()
         self.assertEqual(self.steps.playhead_step, 13)
+
+    def test_render_reads_recording_state_once_for_all_pads(self):
+        self.make_controller(notes=[note(60, 0.0)])
+        self.enter_steps()
+        calls = [0]
+
+        def record_state():
+            calls[0] += 1
+            return False
+
+        self.steps._record_state_active = record_state
+        self.steps.invalidate_feedback_cache()
+        self.steps.render_pads(self.surface)
+        self.assertEqual(calls[0], 1)
 
     def test_steps_render_cache_skips_unchanged_pads_and_invalidates(self):
         self.make_controller(
