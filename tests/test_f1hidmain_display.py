@@ -71,6 +71,7 @@ class GlyphMaskTests(unittest.TestCase):
             "P": 61,
             "r": 33,
             "U": 118,
+            "V": 98,
             "y": 87,
             "-": 1,
             " ": 0,
@@ -117,6 +118,19 @@ class DisplayPartsTests(unittest.TestCase):
 
     def test_single_character_repeats_on_both_digits(self):
         self.assertEqual(display_parts("-"), ("-", "-", False, False))
+
+    def test_negative_values_show_minus_sign_and_ones_digit(self):
+        self.assertEqual(display_parts(-1), ("-", "1", False, False))
+        self.assertEqual(display_parts(-6), ("-", "6", False, False))
+        self.assertEqual(display_parts(-9), ("-", "9", False, False))
+
+    def test_two_digit_negative_magnitudes_mark_the_tens_with_right_dot(self):
+        # -10..-12 cannot fit "-10".."-12" in two digits; the right dot
+        # marks the two-digit magnitude so -2 and -12 stay distinct.
+        self.assertEqual(display_parts(-10), ("-", "0", False, True))
+        self.assertEqual(display_parts(-11), ("-", "1", False, True))
+        self.assertEqual(display_parts(-12), ("-", "2", False, True))
+        self.assertEqual(display_parts(-2), ("-", "2", False, False))
 
 
 class FakeSurface:

@@ -86,6 +86,7 @@ from .layers import (
     layer_problems,
 )
 from .safety import safe_bool, safe_call
+from .settings import SettingsStore
 
 LAYER_MODULES = (session_layer, mixer_layer, device_layer, sequencer_layer)
 
@@ -144,6 +145,7 @@ class HidController:
         log_message=None,
         clock=None,
         session_highlight=None,
+        settings=None,
     ):
         self._backend = backend
         self._surface = surface
@@ -151,6 +153,9 @@ class HidController:
             log_message if log_message is not None else (lambda message: None)
         )
         self._clock = clock if clock is not None else time.monotonic
+        self._settings = (
+            settings if settings is not None else SettingsStore(path=None)
+        )
         self._display = DisplayState(surface, clock=self._clock)
         self._layer = LAYERS[0]
         self._shift_held = False
@@ -198,6 +203,7 @@ class HidController:
         self._context.bridge = self._available_bridge
         self._context.log_message = self._log_message
         self._context.consume_modifier = self._consume_modifier
+        self._context.settings = self._settings
         self._handlers = {}
         for module in LAYER_MODULES:
             declaration = module.DECLARATION
@@ -221,6 +227,11 @@ class HidController:
     @property
     def device_targets(self):
         return self._targets
+
+    @property
+    def settings(self):
+        """Persisted script settings store (and engine/layer input)."""
+        return self._settings
 
     @property
     def device_control_mode(self):
@@ -395,16 +406,23 @@ class HidController:
             return
         declaration = self._active_declaration()
         action = declaration.binding(name)
-        if action is not RESERVED and action not in SHARED_ACTIONS:
-            handler = self._active_handler()
+        handler = self._active_handler()
+        layer_owned = action is not RESERVED and action not in SHARED_ACTIONS
+        if layer_owned:
             handler.handle_button_press(name, action, self._active_modifier)
         elif action in SHARED_ACTIONS:
-            self._active_handler().handle_shared_button_press(name)
+            handler.handle_shared_button_press(name)
         if declaration.is_modifier(name):
             if self._active_modifier is None:
                 self._active_modifier = name
                 self._render_button_leds()
             # A modifier press never fires its tap; the release does.
+            return
+        if layer_owned and safe_bool(
+            getattr(handler, "defers_tap_to_release", None),
+            name,
+            default=False,
+        ):
             return
         self._fire_button_action(name, action)
 
@@ -438,6 +456,12 @@ class HidController:
                 handler.handle_button_release(name, action)
             return
         if layer_owned:
+            if safe_bool(
+                getattr(handler, "defers_tap_to_release", None),
+                name,
+                default=False,
+            ):
+                self._fire_button_action(name, action)
             handler.handle_button_release(name, action)
 
     def _fire_button_action(self, name, action):

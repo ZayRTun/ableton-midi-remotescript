@@ -31,6 +31,7 @@ from .helper_client import (
     F1HidSurface,
     HELPER_FILENAME as HID_HELPER_FILENAME,
 )
+from .settings import SettingsStore
 
 POLL_INTERVAL_SECONDS = 0.05
 ANALOG_FLUSH_INTERVAL_SECONDS = 0.016
@@ -89,11 +90,13 @@ class F1HidMain(ControlSurface):
                 except Exception:
                     pass
         self._backend = LomLiveBackend(self.song())
+        self._settings = SettingsStore().load()
         self._controller = HidController(
             backend=self._backend,
             surface=self._output,
             log_message=self.log_message,
             session_highlight=self._set_native_session_highlight,
+            settings=self._settings,
         )
         self._controller.set_bridge(self._find_bridge())
         if not self._controller.bridge_available:
