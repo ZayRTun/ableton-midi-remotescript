@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from .backend import STEP_BEATS, ClipKind, TrackMode
 from .feedback import LedState, PadColour
 from .humanization import strum_schedule
+from .playback import ClipPlaybackTracker, clip_relative_position
 from .safety import (
     finite_float,
     safe_bool,
@@ -104,6 +105,7 @@ class KeysSubMode:
         self._pending_strum = []
         self._audition_flash_until = {}
         self._clip_pulses_scheduled = False
+        self._clip_playback_tracker = ClipPlaybackTracker()
         self._last_highlighted = frozenset()
         self._last_track_mode = None
 
@@ -786,19 +788,25 @@ class KeysSubMode:
         return frozenset(pitches)
 
     def _clip_playback_state(self):
+        tracker = self._clip_playback_tracker
         if not self._in_keys_views():
+            tracker.reset()
             return None
         backend = self._context.backend
         if not safe_bool(getattr(backend, "song_is_playing", None)):
+            tracker.reset()
             return None
         if not safe_bool(
             getattr(backend, "selected_clip_is_playing", None)
         ):
+            tracker.reset()
             return None
         if self._model.clip_kind is not ClipKind.MIDI:
+            tracker.reset()
             return None
         notes = self._model.clip_notes
         if not notes:
+            tracker.reset()
             return None
         position = safe_float(
             getattr(
@@ -839,12 +847,37 @@ class KeysSubMode:
             loop_length = max(
                 STEP_BEATS, self._model.sequence_steps * STEP_BEATS
             )
-        relative = position - origin
-        if looping:
-            relative = relative % loop_length
-        elif relative < 0.0 or relative > loop_length:
+        tempo = safe_call(
+            getattr(backend, "song_tempo", None), default=120.0
+        )
+        tempo = finite_float(tempo, 120.0)
+        if tempo <= 0.0:
+            tempo = 120.0
+        observed_relative = clip_relative_position(
+            position, origin, loop_length, looping
+        )
+        if observed_relative is None:
+            tracker.reset()
             return None
-        return looping, loop_length, origin, relative, notes
+        key = (
+            self._model.clip_identity,
+            bool(looping),
+            round(finite_float(loop_length, 0.0), 6),
+            round(finite_float(origin, 0.0), 6),
+            round(tempo, 6),
+        )
+        relative = tracker.advance(
+            key,
+            position - origin,
+            self._now(),
+            tempo,
+            loop_length,
+            looping,
+        )
+        if relative is None:
+            tracker.reset()
+            return None
+        return looping, loop_length, origin, relative, notes, tempo
 
     def _visible_pitch_pads(self):
         pads = {}
@@ -872,17 +905,10 @@ class KeysSubMode:
         state = self._clip_playback_state()
         if state is None:
             return None
-        looping, loop_length, origin, relative, notes = state
+        looping, loop_length, origin, relative, notes, tempo = state
         pad_by_pitch = self._visible_pitch_pads()
         if not pad_by_pitch:
             return []
-        backend = self._context.backend
-        tempo = safe_call(
-            getattr(backend, "song_tempo", None), default=120.0
-        )
-        tempo = finite_float(tempo, 120.0)
-        if tempo <= 0.0:
-            tempo = 120.0
         seconds_per_beat = 60.0 / tempo
         lookahead_beats = FLASH_LOOKAHEAD_SECONDS / seconds_per_beat
         duration_ms = max(1, int(round(NOTE_FLASH_SECONDS * 1000.0)))
@@ -948,6 +974,7 @@ class KeysSubMode:
 
     def _clear_note_activity(self):
         self._audition_flash_until.clear()
+        self._clip_playback_tracker.reset()
         self._last_highlighted = frozenset()
 
     def _update_note_activity(self):
