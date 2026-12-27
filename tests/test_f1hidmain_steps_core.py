@@ -69,6 +69,7 @@ from F1HidMain.sequencer_steps import (
     STEP_PARAMETER_NO_TARGET_MESSAGE,
     PRESET_ASSIGNMENT_BY_BUTTON,
 )
+from F1HidMain.settings import SettingsStore
 from F1HidMain.step_editing import StepParameter
 from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
 from tests.fakes.live import (
@@ -146,11 +147,16 @@ class StepsTestCase(unittest.TestCase):
         self.backend = (
             backend if backend is not None else LomLiveBackend(song)
         )
+        # Fixed-velocity fixtures: Steps humanization variation is covered
+        # by tests/test_f1hidmain_humanization_steps.py with seeded RNG.
+        self.settings = SettingsStore(path=None)
+        self.settings.set("VEL", 0)
         self.controller = HidController(
             backend=self.backend,
             surface=self.surface,
             log_message=self.logs.append,
             clock=self.clock,
+            settings=self.settings,
         )
         self.bridge = None
         if with_bridge:
