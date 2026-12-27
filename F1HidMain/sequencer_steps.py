@@ -1255,7 +1255,7 @@ class StepsSubMode(LayerHandler):
             slot,
             self._model.scale,
             allow_slide=self._allow_gate_slide(),
-            humanize_velocity=self._model.humanized_velocity,
+            humanize_velocities=self._humanize_step_velocities,
         )
         if edit is None:
             self._context.report_error(STEP_PARAMETER_NO_TARGET_MESSAGE)
@@ -1312,7 +1312,11 @@ class StepsSubMode(LayerHandler):
             self._context.report_error(STEP_PARAMETER_NO_TARGET_MESSAGE)
             return True
         self._model.audition_selection(
-            ActiveSelection(notes=pitches, pad_index=0)
+            ActiveSelection(
+                notes=pitches,
+                pad_index=0,
+                root_pitch=target.root_pitch,
+            )
         )
         return True
 
@@ -1712,6 +1716,15 @@ class StepsSubMode(LayerHandler):
                 parameter, edit, target.step_index
             )
 
+    def _humanize_step_velocities(
+        self, notes, base_velocities, root_pitch
+    ):
+        return self._model.step_voicing_velocities(
+            [note.pitch for note in notes],
+            base_velocities,
+            root_pitch,
+        )
+
     def _apply_held_step_update(
         self, target, updated_notes, root_pitch
     ):
@@ -1880,19 +1893,38 @@ class StepsSubMode(LayerHandler):
             return None
         global_index = self._global_step_index(pad_index)
         step_start = self._step_start(global_index)
+        pitches = tuple(int(pitch) for pitch in selection.notes)
+        root_pitch = self._selection_root_pitch(selection)
+        if (
+            len(pitches) > 1
+            and self._model.track_mode is TrackMode.MELODIC
+        ):
+            selection_root = getattr(selection, "root_pitch", None)
+            if selection_root is not None:
+                root_pitch = selection_root
+            else:
+                matched_root = self._chord_root_for_event(set(pitches))
+                if matched_root is not None:
+                    root_pitch = matched_root
+        starts = self._model.step_note_start_times(pitches, step_start)
+        velocities = self._model.selection_velocities(
+            selection, root_pitch=root_pitch
+        )
         draft_notes = tuple(
             ClipNote(
-                pitch=int(pitch),
-                start_time=step_start,
+                pitch=pitch,
+                start_time=start,
                 duration=STEP_BEATS,
-                velocity=self._model.humanized_velocity(),
+                velocity=velocity,
             )
-            for pitch in selection.notes
+            for pitch, start, velocity in zip(
+                pitches, starts, velocities
+            )
         )
         draft = HeldStepTarget(
             step_index=global_index,
             notes=draft_notes,
-            root_pitch=self._selection_root_pitch(selection),
+            root_pitch=root_pitch,
         )
         return _HeldStepItem(
             pad_index=pad_index,
@@ -1966,14 +1998,19 @@ class StepsSubMode(LayerHandler):
             self._held_step_clear_on_release = True
             return
         step_start = self._step_start(global_index)
+        pitches = tuple(int(pitch) for pitch in selection.notes)
+        starts = self._model.step_note_start_times(pitches, step_start)
+        velocities = self._model.selection_velocities(selection)
         draft_notes = tuple(
             ClipNote(
-                pitch=int(pitch),
-                start_time=step_start,
+                pitch=pitch,
+                start_time=start,
                 duration=STEP_BEATS,
-                velocity=self._model.humanized_velocity(),
+                velocity=velocity,
             )
-            for pitch in selection.notes
+            for pitch, start, velocity in zip(
+                pitches, starts, velocities
+            )
         )
         draft = HeldStepTarget(
             step_index=global_index,

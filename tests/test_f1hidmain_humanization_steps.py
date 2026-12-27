@@ -98,6 +98,8 @@ class HumanizationStepsTestCase(unittest.TestCase):
         self,
         song,
         velocity_variation=8,
+        voicing_tilt=0,
+        strum_ms=0,
         rng=None,
         backend=None,
     ):
@@ -107,6 +109,8 @@ class HumanizationStepsTestCase(unittest.TestCase):
         self.clock = FakeClock()
         self.settings = SettingsStore(path=None)
         self.settings.set("VEL", velocity_variation)
+        self.settings.set("TILT", voicing_tilt)
+        self.settings.set("STRM", strum_ms)
         self.backend = (
             backend if backend is not None else LomLiveBackend(song)
         )

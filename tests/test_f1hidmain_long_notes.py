@@ -40,6 +40,7 @@ from F1HidMain.palette import (
     STEP_OUTSIDE_LOOP_RGB,
 )
 from F1HidMain.sequencer_state import MISSING_BRIDGE_MESSAGE, PickerMode
+from F1HidMain.settings import SettingsStore
 from F1HidMain.sequencer_steps import (
     CLIP_CREATE_FAILED_MESSAGE,
     LONG_NOTE_DRUM_DISABLED_MESSAGE,
@@ -145,11 +146,16 @@ class LongNotesTestCase(unittest.TestCase):
         self.backend = (
             backend if backend is not None else LomLiveBackend(song)
         )
+        settings = SettingsStore(path=None)
+        settings.set("VEL", 0)
+        settings.set("TILT", 0)
+        settings.set("STRM", 0)
         self.controller = HidController(
             backend=self.backend,
             surface=self.surface,
             log_message=self.logs.append,
             clock=self.clock,
+            settings=settings,
         )
         self.bridge = None
         if with_bridge:

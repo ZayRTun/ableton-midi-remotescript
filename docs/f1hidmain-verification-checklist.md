@@ -584,8 +584,10 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
 - [ ] Humanization in Steps view: newly placed steps (including chord notes
   and Drum voice retargets) and Velocity presets write varied velocities
   relative to their base/preset level; re-applying the same preset re-rolls;
-  `K1` manual Velocity edits stay exact; step timing stays exactly on grid;
-  see the detailed checks in B12b.
+  `K1` manual Velocity edits stay exact. Melodic chord steps also apply Tilt
+  and Strum at placement (lowest note on the step start, higher notes delayed
+  inside the same step cell); `STRM 0`/`TILT 0` disable each independently;
+  Drum steps apply Velocity Variation only. See the detailed checks in B12b.
 
 ### B9. Long notes and dim-pad pick
 
@@ -785,7 +787,8 @@ rationale. All items below require the installed `F1HidMain` package.
   same baked velocities (no `velocity_deviation` expression needed).
 - [ ] Steps mode new step placement (Melodic Notes/Chords, Drum, drum voice
   retarget) writes varied velocities into the clip notes; chord notes vary
-  independently; timing/start stays exactly on grid.
+  independently. Drum and single-note Starts stay on the grid; chord step
+  Strum offsets are covered below.
 - [ ] Steps mode Velocity `S1`–`S4` presets (32/64/96/127) humanize relative
   to each preset level (ghost 32 varies less than accent 127); re-applying
   the same S preset draws fresh values and commits them.
@@ -809,6 +812,11 @@ rationale. All items below require the installed `F1HidMain` package.
 - [ ] With VEL >0, tilt then variation applies: target notes vary around the
   base and non-target notes vary around the lowered base, preserving the
   emphasis and never exceeding base headroom.
+- [ ] Steps mode Melodic chord placement and Velocity `S1`–`S4` presets apply
+  Tilt before Velocity Variation; positive Tilt keeps the top note at base and
+  lowers the other notes, negative Tilt keeps the true root (including under
+  inversion) and lowers the rest; single/drum/unison steps skip Tilt; TILT 0
+  leaves chord notes equal; manual K1 edits stay exact.
 
 #### Strum
 
@@ -837,6 +845,19 @@ rationale. All items below require the installed `F1HidMain` package.
 - [ ] With CAPTURE recording armed, a Chords layer strum records the notes
   low-to-high with the staggered timing in the recorded clip (and humanized/
   tilted velocities), consistent with what is heard.
+- [ ] Steps mode Melodic chord placement with STRM >0 bakes low-to-high note
+  start offsets: lowest note is on the step start, later notes are delayed by
+  `rank × STRM ms` converted at the current Song tempo (e.g. 12 ms at 120 BPM
+  gives 0.024-beat steps: 0 / 0.024 / 0.048 for a triad), capped at 75% of one
+  16th step; STRM 0 writes all notes on the step start. Step pad shows matched
+  (all notes stay in the step cell); changing tempo after placement scales the
+  baked beat offsets.
+- [ ] On a strummed chord step, Gate/Pitch/Velocity edits, long-note gestures,
+  page copy, and undo/redo preserve the relative start offsets; Nudge preserves
+  the spread and clamps its maximum so the last note stays inside the step;
+  Ratchet preserves per-pitch offsets (scaling them if needed) and Ratchet
+  readback still reports the count. Drum and single-note melodic steps never
+  strum.
 - [ ] By-ear A/B (tick-quantized): on typical chords/patches/tempos, set
   `STRM 5` and compare against `STRM 12–18`. Because due notes fire on the
   next ~16 ms fast tick (50 ms poll fallback), 5 and 12 ms can quantize to the

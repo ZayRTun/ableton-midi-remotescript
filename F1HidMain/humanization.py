@@ -28,6 +28,7 @@ import random
 MIN_VELOCITY = 1
 MAX_VELOCITY = 127
 MIN_OFFSET_MAGNITUDE = 1
+STEP_STRUM_MAX_SPREAD_FRACTION = 0.75
 
 
 def clamp_velocity(velocity):
@@ -55,6 +56,54 @@ def strum_schedule(notes, strum_ms):
     ordered = sorted(int(note) for note in notes)
     delays = strum_delays_seconds(len(ordered), strum_ms)
     return tuple(zip(ordered, delays))
+
+
+def _finite_float(value, default):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if number != number or abs(number) == float("inf"):
+        return default
+    return number
+
+
+def step_strum_offsets(notes, strum_ms, tempo, step_beats):
+    """Return low-to-high onset offsets in beats for one chord step.
+
+    The lowest pitch stays on the step start; higher pitches receive their
+    pitch-rank delay converted from milliseconds at the supplied tempo. The
+    whole spread is scaled down when needed so the last note remains well
+    inside the step window (75% of ``step_beats`` maximum).
+    """
+    pitches = tuple(int(note) for note in notes or ())
+    zeros = (0.0,) * len(pitches)
+    if len(pitches) <= 1:
+        return zeros
+    strum = _finite_float(strum_ms, 0.0)
+    if strum <= 0.0:
+        return zeros
+    rate = _finite_float(tempo, 120.0)
+    if rate <= 0.0:
+        rate = 120.0
+    step = _finite_float(step_beats, 0.0)
+    if step <= 0.0:
+        return zeros
+    unique = sorted(set(pitches))
+    if len(unique) <= 1:
+        return zeros
+    rank = {pitch: index for index, pitch in enumerate(unique)}
+    seconds_per_beat = 60.0 / rate
+    raw = tuple(
+        rank[pitch] * (strum / 1000.0) / seconds_per_beat
+        for pitch in pitches
+    )
+    max_offset = max(raw)
+    max_spread = step * STEP_STRUM_MAX_SPREAD_FRACTION
+    if max_offset > max_spread and max_offset > 0.0:
+        scale = max_spread / max_offset
+        return tuple(offset * scale for offset in raw)
+    return raw
 
 
 class ChordVoicing:

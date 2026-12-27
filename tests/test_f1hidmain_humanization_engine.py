@@ -417,5 +417,56 @@ class StrumScheduleTests(unittest.TestCase):
         self.assertEqual(humanization.strum_schedule((), 12), ())
 
 
+class StepStrumOffsetTests(unittest.TestCase):
+    def test_offsets_are_low_to_high_milliseconds_at_tempo(self):
+        offsets = humanization.step_strum_offsets(
+            (60, 64, 67), 12, 120.0, 0.25
+        )
+        self.assertEqual(len(offsets), 3)
+        self.assertAlmostEqual(offsets[0], 0.0)
+        self.assertAlmostEqual(offsets[1], 0.024)
+        self.assertAlmostEqual(offsets[2], 0.048)
+        # 12 ms at 90 BPM is fewer beats than at 120 BPM.
+        slow = humanization.step_strum_offsets(
+            (60, 64, 67), 12, 90.0, 0.25
+        )
+        self.assertAlmostEqual(slow[1], 0.018)
+        self.assertAlmostEqual(slow[2], 0.036)
+
+    def test_offsets_preserve_input_order_and_group_unisons(self):
+        offsets = humanization.step_strum_offsets(
+            (67, 60, 64, 60), 12, 120.0, 0.25
+        )
+        self.assertAlmostEqual(offsets[0], 0.048)
+        self.assertAlmostEqual(offsets[1], 0.0)
+        self.assertAlmostEqual(offsets[2], 0.024)
+        self.assertAlmostEqual(offsets[3], 0.0)
+
+    def test_offsets_clamp_total_spread_inside_step_cell(self):
+        # 25 ms per note at 360 BPM would span 0.30 beats for a triad;
+        # the cap keeps it at 75% of the 0.25-beat step.
+        offsets = humanization.step_strum_offsets(
+            (60, 64, 67), 25, 360.0, 0.25
+        )
+        self.assertAlmostEqual(offsets[0], 0.0)
+        self.assertAlmostEqual(offsets[1], 0.09375)
+        self.assertAlmostEqual(offsets[2], 0.1875)
+        self.assertLess(offsets[-1], 0.25)
+
+    def test_zero_strum_single_and_unison_are_zero(self):
+        self.assertEqual(
+            humanization.step_strum_offsets((60, 64, 67), 0, 120.0, 0.25),
+            (0.0, 0.0, 0.0),
+        )
+        self.assertEqual(
+            humanization.step_strum_offsets((60,), 25, 120.0, 0.25),
+            (0.0,),
+        )
+        self.assertEqual(
+            humanization.step_strum_offsets((60, 60), 25, 120.0, 0.25),
+            (0.0, 0.0),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

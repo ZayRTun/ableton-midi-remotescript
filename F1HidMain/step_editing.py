@@ -19,6 +19,7 @@ kept for display and status. Manual K1-K4 velocity edits write exact values
 without humanization.
 """
 
+import math
 from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Callable
@@ -58,6 +59,7 @@ RATCHET_MIN = 1
 RATCHET_MAX = 4
 RATCHET_DEFAULT = 1
 RATCHET_TOLERANCE = 1e-4
+STEP_EDGE_MARGIN = 2e-3
 RATCHET_VELOCITY_DECAY = 50
 VELOCITY_PRESETS = (32, 64, 96, 127)
 GATE_PRESETS = (1, 2, 4, GATE_SLIDE_VALUE)
@@ -230,8 +232,10 @@ def ratchet_count_from_notes(notes, step_index: int) -> int:
     """Infer F1-style ratchet count from repeated notes inside one step.
 
     Returns 1 unless every pitch in the step repeats the same number (2..4)
-    at evenly spaced ratchet starts inside the step. Ambiguous/manual notes
-    therefore read as Ratchet 1.
+    at evenly spaced starts inside the step. Each pitch may carry its own
+    start offset (for Strumbaked chord steps); offsets are bounded so every
+    repeat stays inside the step window. Ambiguous/manual notes therefore
+    read as Ratchet 1.
     """
     notes = tuple(notes)
     if len(notes) <= 1:
@@ -247,26 +251,25 @@ def ratchet_count_from_notes(notes, step_index: int) -> int:
         return 1
     interval = STEP_BEATS / count
     step_start = int(step_index) * STEP_BEATS
-    first_starts = [
-        min(float(note.start_time) for note in group)
-        for group in groups.values()
-    ]
-    first_start = first_starts[0]
-    if any(
-        abs(start - first_start) > RATCHET_TOLERANCE
-        for start in first_starts
-    ):
-        return 1
-    offset = first_start - step_start
-    if offset < -RATCHET_TOLERANCE or offset >= interval + RATCHET_TOLERANCE:
-        return 1
     for group in groups.values():
         ordered = sorted(group, key=lambda note: float(note.start_time))
-        if ordered[-1].start_time >= step_start + STEP_BEATS - RATCHET_TOLERANCE:
+        first_start = float(ordered[0].start_time)
+        offset = first_start - step_start
+        if offset < -RATCHET_TOLERANCE:
+            return 1
+        if offset >= interval - RATCHET_TOLERANCE:
+            return 1
+        if (
+            float(ordered[-1].start_time)
+            > step_start + STEP_BEATS - STEP_EDGE_MARGIN + 1e-9
+        ):
             return 1
         for index, note in enumerate(ordered):
             expected = first_start + index * interval
-            if abs(float(note.start_time) - expected) > RATCHET_TOLERANCE:
+            if (
+                abs(float(note.start_time) - expected)
+                > RATCHET_TOLERANCE
+            ):
                 return 1
     return count
 
@@ -338,43 +341,61 @@ def _read_velocity(target: HeldStepTarget) -> int:
     return target.notes[0].velocity
 
 
+def _transform_velocities(
+    notes, bases, root_pitch, humanize_velocities
+):
+    if humanize_velocities is None:
+        return tuple(clamp_velocity(base) for base in bases)
+    transformed = humanize_velocities(
+        tuple(notes), tuple(bases), root_pitch
+    )
+    if transformed is None or len(transformed) != len(bases):
+        return tuple(clamp_velocity(base) for base in bases)
+    return tuple(clamp_velocity(value) for value in transformed)
+
+
 def _write_velocity(
-    target: HeldStepTarget, value: int, humanize_velocity=None
+    target: HeldStepTarget, value: int, humanize_velocities=None
 ) -> tuple[ClipNote, ...]:
     """Write ``value`` over the held notes, optionally transformed per note.
 
-    Non-ratcheted steps use the same velocity for every note unless
-    ``humanize_velocity`` transforms each note's base independently.
-    Ratcheted steps keep their descending ramp: each repeat hit's ramp base
-    is computed first and then optionally transformed.
+    Non-ratcheted steps use the same base velocity for every note unless
+    ``humanize_velocities(notes, bases, root_pitch)`` shapes them (Voicing
+    Tilt then Velocity Variation). Ratcheted steps keep their descending
+    ramp: each repeat hit's ramp base is computed first and then transformed.
     """
     notes = tuple(target.notes)
     value = clamp_velocity(value)
-
-    def final_velocity(base):
-        if humanize_velocity is None:
-            return base
-        return humanize_velocity(base)
-
     count = ratchet_count_from_notes(notes, target.step_index)
     if count <= 1:
-        return tuple(
-            replace(note, velocity=final_velocity(value))
-            for note in notes
+        bases = (value,) * len(notes)
+        finals = _transform_velocities(
+            notes, bases, target.root_pitch, humanize_velocities
         )
+        return tuple(
+            replace(note, velocity=velocity)
+            for note, velocity in zip(notes, finals)
+        )
+    bases = [value] * len(notes)
     groups = {}
-    for note in notes:
-        groups.setdefault(int(note.pitch), []).append(note)
-    updated = []
+    for index, note in enumerate(notes):
+        groups.setdefault(int(note.pitch), []).append((index, note))
     for pitch in sorted(groups):
         ordered = sorted(
-            groups[pitch], key=lambda note: float(note.start_time)
+            groups[pitch],
+            key=lambda item: float(item[1].start_time),
         )
-        for index, note in enumerate(ordered):
-            base = ratchet_hit_velocity(value, index, count)
-            updated.append(
-                replace(note, velocity=final_velocity(base))
+        for hit_index, (original_index, _note) in enumerate(ordered):
+            bases[original_index] = ratchet_hit_velocity(
+                value, hit_index, count
             )
+    finals = _transform_velocities(
+        notes, bases, target.root_pitch, humanize_velocities
+    )
+    updated = [
+        replace(note, velocity=velocity)
+        for note, velocity in zip(notes, finals)
+    ]
     updated.sort(key=lambda note: (note.pitch, note.start_time))
     return tuple(updated)
 
@@ -419,13 +440,29 @@ def _write_ratchet(
     if new_count > 1:
         duration = min(duration / new_count, new_interval)
     bases = _base_notes_by_pitch(notes)
+    offsets = [
+        max(0.0, float(base.start_time) - old_first) for base in bases
+    ]
+    max_allowed_offset = max(
+        0.0,
+        STEP_BEATS
+        - STEP_EDGE_MARGIN
+        - first_start
+        - (new_count - 1) * new_interval,
+    )
+    max_offset = max(offsets) if offsets else 0.0
+    if max_offset > max_allowed_offset and max_offset > 0.0:
+        scale = max_allowed_offset / max_offset
+        offsets = [offset * scale for offset in offsets]
     repeated = []
-    for base in bases:
+    for base, offset in zip(bases, offsets):
         for index in range(new_count):
             repeated.append(
                 replace(
                     base,
-                    start_time=first_start + index * new_interval,
+                    start_time=(
+                        first_start + offset + index * new_interval
+                    ),
                     duration=duration,
                     velocity=ratchet_hit_velocity(
                         base.velocity, index, new_count
@@ -451,14 +488,30 @@ def _write_gate(target: HeldStepTarget, steps: int) -> tuple[ClipNote, ...]:
     return tuple(replace(note, duration=duration) for note in target.notes)
 
 
+def _max_nudge_for_target(target: HeldStepTarget) -> int:
+    notes = tuple(target.notes)
+    if not notes:
+        return NUDGE_MAX
+    count = ratchet_count_from_notes(notes, target.step_index)
+    interval = STEP_BEATS / count
+    starts = [float(note.start_time) for note in notes]
+    spread = max(starts) - min(starts)
+    available = STEP_BEATS - STEP_EDGE_MARGIN - spread
+    if available <= 0.0:
+        return NUDGE_MIN
+    value = int(math.floor((available / interval) * 100.0))
+    return max(NUDGE_MIN, min(NUDGE_MAX, value))
+
+
 def _read_nudge(target: HeldStepTarget) -> int:
     step_start = target.step_index * STEP_BEATS
     count = ratchet_count_from_notes(target.notes, target.step_index)
     interval = STEP_BEATS / count
     first_start = min(float(note.start_time) for note in target.notes)
-    return clamp_nudge(
+    value = clamp_nudge(
         int(round(((first_start - step_start) / interval) * 100.0))
     )
+    return min(value, _max_nudge_for_target(target))
 
 
 def _write_nudge(target: HeldStepTarget, nudge: int) -> tuple[ClipNote, ...]:
@@ -466,7 +519,8 @@ def _write_nudge(target: HeldStepTarget, nudge: int) -> tuple[ClipNote, ...]:
     count = ratchet_count_from_notes(target.notes, target.step_index)
     interval = STEP_BEATS / count
     first_start = min(float(note.start_time) for note in target.notes)
-    new_first = step_start + interval * (clamp_nudge(nudge) / 100.0)
+    nudge = min(clamp_nudge(nudge), _max_nudge_for_target(target))
+    new_first = step_start + interval * (nudge / 100.0)
     delta = new_first - first_start
     return tuple(
         replace(note, start_time=float(note.start_time) + delta)
@@ -496,7 +550,10 @@ NUMERIC_STEP_EDITORS = {
         _read_ratchet, clamp_ratchet, _write_ratchet
     ),
     StepParameter.NUDGE: _NumericEditSpec(
-        _read_nudge, clamp_nudge, _write_nudge
+        _read_nudge,
+        clamp_nudge,
+        _write_nudge,
+        max_for_target=_max_nudge_for_target,
     ),
 }
 
@@ -548,16 +605,17 @@ def apply_held_step_preset(
     slot: int,
     scale,
     allow_slide: bool = False,
-    humanize_velocity=None,
+    humanize_velocities=None,
 ) -> HeldStepEdit | None:
     """Apply the S1-S4 preset for an armed held-step parameter.
 
     Velocity, Gate and Nudge use absolute preset values. When
-    ``humanize_velocity`` (a base-velocity to final-velocity callable) is
-    supplied, the Velocity preset writes humanized note velocities relative
-    to the preset level while ``value`` stays the nominal preset for display
-    and status. Pitch applies a relative octave move (-2, -1, +1, +2 octaves
-    in scale degrees) from the target's current root pitch. Change detection
+    ``humanize_velocities(notes, base_velocities, root_pitch)`` is supplied,
+    the Velocity preset writes Tilt-shaped/Velocity-Variation note velocities
+    relative to the preset level while ``value`` stays the nominal preset for
+    display and status. Pitch applies a relative octave move (-2, -1, +1, +2
+    octaves in scale degrees) from the target's current root pitch. Change
+    detection
     for humanized Velocity presets compares the resulting notes with the
     target notes so a re-applied preset with fresh values still commits;
     all other presets compare the clamped preset value with the previous
@@ -601,10 +659,10 @@ def apply_held_step_preset(
         value = _clamp_spec_value(spec, target, raw_value)
     humanized_velocity = (
         parameter is StepParameter.VELOCITY
-        and humanize_velocity is not None
+        and humanize_velocities is not None
     )
     if humanized_velocity:
-        notes = _write_velocity(target, value, humanize_velocity)
+        notes = _write_velocity(target, value, humanize_velocities)
         changed = notes != target.notes
     else:
         notes = spec.write(target, value)

@@ -39,8 +39,10 @@ Humanized velocities are **baked directly into the notes** at write time:
   always reads it as 0.0) and **no** playback-time velocity scaling.
 - Each loop pass replays the same stored values. Manual velocity edits after
   placement are exact and are never re-randomized.
-- Strum only staggers the note-ons; note-offs are never delayed, and step
-  starts in Steps mode stay on the grid.
+- Keys Strum only staggers the note-ons; note-offs are never delayed. In
+  Steps mode Strum bakes low-to-high start-time offsets inside the chord's
+  own step cell while the lowest note stays on the step start; note-offs and
+  step grid cells are never delayed.
 
 ## 3. Settings Menu (ADR 0002)
 
@@ -145,6 +147,15 @@ root pitch).
 - `TILT 0` disables shaping. Because tilt only lowers non-target notes, full-
   velocity accents keep their dynamic headroom.
 
+In **Steps mode**, Tilt is applied when placing a new Melodic chord step and
+when applying a Velocity `S1`–`S4` preset to a held chord step. The chord's
+true root comes from the active Chords selection or from formula/inversion
+matching on existing clip notes, so inverted chord steps keep the correct
+root. Tilt shapes the base (`100` on placement, or the preset level `32/64/96/
+127`) before Velocity Variation, and each ratchet hit is shaped around its own
+ramp base. Single-note drum/melodic steps and unisons skip Tilt. Manual `K1`
+velocity edits remain exact; `TILT 0` disables Step Tilt as well.
+
 ## 6. Strum
 
 Strum applies to the **Chords layer** only, with fixed low-to-high direction:
@@ -165,6 +176,33 @@ Strum applies to the **Chords layer** only, with fixed low-to-high direction:
   on the first tick, while `STRM 12` and `STRM 24` separate across one and two
   ticks. The pure schedule/deadline values remain exact and unit-tested; the
   limitation is only the tick resolution of the audible dispatch.
+
+### Strum in Steps mode
+
+Steps mode has no live note-on scheduling; clip notes carry their own start
+times, so Strum is **baked into the chord step's note start times** at
+placement:
+
+- Only newly placed Melodic Chords steps are strummed. The lowest pitch stays
+  exactly on the step start; higher pitches are delayed in ascending pitch
+  order by `rank × STRM` milliseconds, converted to beats at the current Song
+  tempo (`delay_beats = (ms / 1000) × (tempo / 60)`). Unisons share a rank.
+- The whole spread is scaled down if needed to at most 75% of one 16th step,
+  so every note remains inside the step's grid cell. Changing tempo later
+  scales the baked beat offsets with the clip tempo, as with any clip note.
+- `STRM 0` writes all chord notes exactly on the step start. Existing placed
+  steps are not re-strummed when `STRM` changes; only new placements use the
+  current setting.
+- The Step cell is a hard invariant: no note of a strummed chord may start in
+  the next step cell. Nudge preserves the strum spread but its maximum is
+  reduced for a strummed step so the last delayed note stays inside the cell.
+  Ratchet detection works per pitch and preserves each pitch's strum offset;
+  if repeats would overflow the cell, the offsets are scaled down. Gate,
+  Pitch, Velocity presets, manual velocity edits, long-note gestures, page
+  copies, and undo/redo all preserve the baked start times.
+- Step-pad occupancy, matching, clearing, and copy keep using the step's grid
+  cell window, so strummed chord notes still belong to their original step.
+- Drum and single-note Melodic steps never receive strum offsets.
 
 ### Strum cancellation
 
@@ -212,8 +250,10 @@ Settings persist to a small JSON file next to the script:
 
 ## 8. Scope and verification
 
-- Scope is the `F1HidMain` package only. No timing offsets are written in
-  Steps mode; steps stay exactly on the grid.
+- Scope is the `F1HidMain` package only. In Steps mode, Velocity Variation,
+  Voicing Tilt, and chord Strum are baked into clip notes; step cells remain
+  fixed grid windows and the lowest note of a chord step stays on the step
+  start.
 - Out of scope: a Strum direction setting, humanization of note length/gate,
   probability/chance, or swing, per-track/per-pattern amounts, and any changes
   to the legacy `F1Main` package or Controller Editor template.

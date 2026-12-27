@@ -151,6 +151,8 @@ class StepsTestCase(unittest.TestCase):
         # by tests/test_f1hidmain_humanization_steps.py with seeded RNG.
         self.settings = SettingsStore(path=None)
         self.settings.set("VEL", 0)
+        self.settings.set("TILT", 0)
+        self.settings.set("STRM", 0)
         self.controller = HidController(
             backend=self.backend,
             surface=self.surface,

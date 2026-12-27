@@ -31,7 +31,11 @@ from .backend import (
 )
 from .device_controls import DeviceControls
 from .feedback import PadColour
-from .humanization import ChordVoicing, HumanizationEngine
+from .humanization import (
+    ChordVoicing,
+    HumanizationEngine,
+    step_strum_offsets,
+)
 from .layer_helpers import live_object_identity
 from .long_notes import find_chord_event_match
 from .safety import finite_float, safe_bool, safe_call
@@ -1236,6 +1240,11 @@ class SequencerEngine:
             notes=target,
             pad_index=local_index,
             display_code=display_code,
+            root_pitch=(
+                scale.degree_midi(root_degree)
+                if root_degree is not None
+                else None
+            ),
         )
         self._active_selection = selection
         self._refresh_context()
@@ -1596,6 +1605,15 @@ class SequencerEngine:
             return 0, 0
         return settings.velocity_variation, settings.voicing_tilt
 
+    def current_tempo(self):
+        """Return the current song tempo in BPM (safe fallback 120)."""
+        tempo = safe_call(
+            getattr(self._context.backend, "song_tempo", None),
+            default=120.0,
+        )
+        tempo = finite_float(tempo, 120.0)
+        return tempo if tempo > 0.0 else 120.0
+
     def humanized_velocity(self, base_velocity=PAD_VELOCITY):
         """Apply the current VEL setting to one note's base velocity."""
         velocity_variation, _voicing_tilt = self._velocity_settings()
@@ -1603,7 +1621,46 @@ class SequencerEngine:
             base_velocity, velocity_variation
         )
 
-    def selection_velocities(self, selection, base_velocity=PAD_VELOCITY):
+    def step_voicing_velocities(
+        self, notes, base_velocities, root_pitch=None
+    ):
+        """Shape chord bases with Tilt, then apply Velocity Variation."""
+        pitches = tuple(int(note) for note in notes or ())
+        bases = tuple(base_velocities or ())
+        if not pitches or len(bases) != len(pitches):
+            return bases
+        velocity_variation, setting_tilt = self._velocity_settings()
+        voicing_tilt = setting_tilt if root_pitch is not None else 0
+        chord = ChordVoicing(pitches, bases, root_pitch)
+        return self._humanization.final_chord_velocities(
+            chord, velocity_variation, voicing_tilt
+        )
+
+    def step_note_start_times(self, notes, step_start):
+        """Return per-note step start times, including baked Strum offsets."""
+        pitches = tuple(int(note) for note in notes or ())
+        base_start = float(step_start)
+        if len(pitches) <= 1:
+            return tuple(base_start for _ in pitches)
+        if self._track_mode is not TrackMode.MELODIC:
+            return tuple(base_start for _ in pitches)
+        settings = getattr(self._context, "settings", None)
+        if settings is None:
+            return tuple(base_start for _ in pitches)
+        try:
+            strum_ms = max(0, int(settings.strum_ms))
+        except (AttributeError, TypeError, ValueError):
+            strum_ms = 0
+        if strum_ms <= 0:
+            return tuple(base_start for _ in pitches)
+        offsets = step_strum_offsets(
+            pitches, strum_ms, self.current_tempo(), STEP_BEATS
+        )
+        return tuple(base_start + offset for offset in offsets)
+
+    def selection_velocities(
+        self, selection, base_velocity=PAD_VELOCITY, root_pitch=None
+    ):
         """Return final velocities for a selection's notes, tilt then VEL.
 
         Selections carrying a true root pitch (the Chords layer) get Voicing
@@ -1615,16 +1672,10 @@ class SequencerEngine:
         notes = tuple(selection.notes or ())
         if not notes:
             return ()
-        velocity_variation, setting_tilt = self._velocity_settings()
-        root_pitch = getattr(selection, "root_pitch", None)
-        voicing_tilt = setting_tilt if root_pitch is not None else 0
-        chord = ChordVoicing(
-            notes,
-            (base_velocity,) * len(notes),
-            root_pitch,
-        )
-        return self._humanization.final_chord_velocities(
-            chord, velocity_variation, voicing_tilt
+        if root_pitch is None:
+            root_pitch = getattr(selection, "root_pitch", None)
+        return self.step_voicing_velocities(
+            notes, (base_velocity,) * len(notes), root_pitch
         )
 
     def send_note_on(
