@@ -862,7 +862,10 @@ Variation, Strum, Voicing Tilt, Settings Menu).
   playback-time velocity scaling. Each loop pass replays the same stored
   values, manual velocity edits remain exact, and recording captures the
   emitted velocities. Voicing Tilt shapes chord base velocities first, then
-  Velocity Variation draws per note; step starts stay on the grid.
+  Velocity Variation draws per note. In Steps mode, Tilt and chord Strum are
+  baked into chord step notes at placement (Strum as low-to-high start offsets
+  inside the step cell); the lowest chord note stays on the step start and
+  step cells remain fixed grid windows.
 - **Velocity Variation:** per-note symmetric discrete triangular random offset
   around the base velocity, scaled relative to the base (`VEL` percent, with a
   minimum range of ±1 and clamping to MIDI velocity 1-127). Applies at write
@@ -878,15 +881,27 @@ Variation, Strum, Voicing Tilt, Settings Menu).
   other note by the tilt amount; negative keeps the notes carrying the true
   root pitch through inversions (doubled octave roots emphasized together) and
   lowers the others. Single-note selections and unisons skip tilt; no note is
-  raised above its base. Values clamp at 1.
+  raised above its base. Values clamp at 1. In Steps mode, Tilt shapes new
+  Melodic chord step placements and Velocity `S1`–`S4` presets on chord steps
+  (including ratchet ramp hits) before Velocity Variation; root pitch is
+  tracked through inversions and doubled roots; Drum and single-note steps
+  skip tilt.
 - **Strum:** Chords layer only, low-to-high by pitch, `STRM 0-25` ms per note
-  (default 12; `0` bypasses scheduling and sends immediately). First note
-  sounds on press; note `i` is delayed `i × STRM` ms and note-offs are never
-  delayed. Pending note-ons are canceled on early pad release, Keys/Steps mode
-  switch, layer switch/SHIFT overlay, and panic/release-all, with any already
-  fired notes released immediately. Audible delays are quantized to the
-  existing tick cadence (~16 ms fast Keys tick / 50 ms controller poll; no new
-  timer), and recording captures the staggered notes.
+  (default 12; `0` bypasses scheduling and sends immediately). In Keys mode,
+  the first note sounds on press; note `i` is delayed `i × STRM` ms and
+  note-offs are never delayed. Pending note-ons are canceled on early pad
+  release, Keys/Steps mode switch, layer switch/SHIFT overlay, and
+  panic/release-all, with any already fired notes released immediately.
+  Audible delays are quantized to the existing tick cadence (~16 ms fast Keys
+  tick / 50 ms controller poll; no new timer), and recording captures the
+  staggered notes. In Steps mode, Strum is baked into new Melodic chord step
+  placements as low-to-high note start offsets: lowest note on the step start,
+  higher notes delayed by pitch rank × `STRM` converted to beats at the current
+  tempo and capped at 75% of one step so all notes stay inside the step cell;
+  `STRM 0` writes exact grid starts. Gate/Pitch/Velocity edits, long notes,
+  page copy, and undo preserve the offsets; Nudge reduces its maximum to keep
+  the last note inside the cell; Ratchet preserves per-pitch offsets and scales
+  them when repeats would overflow. Drum and single-note steps never strum.
 - **Settings Menu (ADR 0002):** hold `BROWSE` 0.5 s from Keys or Steps to open
   a flat one-level encoder menu; releasing the hold keeps it open; `BROWSE`
   tap exits from browse or edit (discarding an unconfirmed edit); a quick
@@ -904,3 +919,27 @@ Variation, Strum, Voicing Tilt, Settings Menu).
   to `settings.json` next to the script, loaded at startup, and a failed save
   reports `F1HidMain: failed to save settings` (latched code `99`) without
   raising into Live, keeping the confirmed in-memory value active.
+
+
+## 10. Other F1HidMain updates
+
+- **SHIFT overlay track select (`S1`–`S4`):** while `SHIFT` is held, `S1`–`S4`
+  select the four lane tracks of the active layer's Session/Mixer track window
+  (or the Session window when the active layer has none). Selecting a track
+  keeps the current layer and Keys/Steps mode, focuses that track's currently
+  playing MIDI clip (Drum or Melodic) so the Sequencer follows it after SHIFT
+  is released, and arms that track exclusively (disarming other armed tracks).
+  The display shows the 1-based track number and status
+  `F1: Selected track — <name>`. During the SHIFT overlay only the selected
+  lane's S LED is bright; selecting another track moves the lit LED, and
+  releasing SHIFT restores the active layer's normal S LED states.
+- **Session empty clip creation and arm:** tapping an empty MIDI slot creates
+  the 1-bar clip, targets it for Keys/Steps, and arms that track exclusively;
+  the status message stays `F1: Created 1-bar clip — <Track> / Scene <N>`.
+- **Keys clip-playback flash reliability:** upcoming clip note onsets are
+  tracked with a monotonic playback timeline that smooths stepped/frozen
+  `clip.playing_position` updates, corrects meaningful phase drift, and resyncs
+  on seeks/clip/tempo/loop changes. Each note occurrence is queued once to the
+  helper (append-only `pulse` commands; `pulseclear` only on stop/seek/schedule
+  changes), and the helper writes pulse start/end edges immediately even
+  between 60 Hz frames, keeping fast hi-hat patterns evenly synced.

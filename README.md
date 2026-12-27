@@ -17,18 +17,26 @@ macOS.
   V2 domain feature set (clip grid/mixer, device banks/takeover, scale/
   chords/Melodic and Drum Keys, 64-step editing, long notes, dim-pad pick,
   TYPE+S presets, page copy, recording/playback, live-show safeguards).
-  The global SHIFT overlay adds four device-target lock pads and direct
-  parameter-bank pads 1–8; selecting a target or bank in Session/Mixer
+  The global SHIFT overlay adds four device-target lock pads, direct
+  parameter-bank pads 1–8, and S1–S4 lane track selection: selecting a track
+  focuses its playing MIDI clip (so Keys/Steps follows it after SHIFT
+  release), arms that track exclusively, and shows only the selected lane's
+  S LED while SHIFT is held. Selecting a target or bank in Session/Mixer
   switches K/F into device-control mode until the active layer pad is
   pressed again. Drum voice pick cycles all voices at a held unedited step
   starting from the active voice and auditions only the selected voice.
+  Empty MIDI slot creation in Session also arms that track exclusively.
   Install it as a separate Control Surface row with Input
   `IAC Driver (Bus 1)` and Output `None`. The old `F1Main` package,
   template and tests remain untouched and should be disabled while
   `F1HidMain` runs; `F1Bridge` remains unchanged for audition/recording
   notes. Humanization adds Velocity Variation, Chords layer Strum and Voicing
   Tilt, adjustable in the hold-BROWSE Settings Menu and persisted to
-  `settings.json` next to the script. See [F1HidMain setup](docs/f1hidmain-setup.md),
+  `settings.json` next to the script. In Steps mode, Velocity Variation,
+  Voicing Tilt, and chord Strum are baked into placed clip notes (Strum as
+  low-to-high start offsets inside the step cell). Keys clip-playback flashes
+  use a monotonic playback tracker and one-shot helper-queued pulses with
+  immediate start/end frame writes. See [F1HidMain setup](docs/f1hidmain-setup.md),
   [Humanization and Settings Menu](docs/f1hidmain-humanization.md) and the
   [verification checklist](docs/f1hidmain-verification-checklist.md).
 - **HID transport (F1Main)**: a bundled Rust helper (`F1Main/helper`, built
