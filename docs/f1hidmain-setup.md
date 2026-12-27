@@ -20,10 +20,17 @@ dumb Rust HID helper.
 - **Tickets/features:** four SHIFT-menu layers (Session, Mixer/Track,
   Device, Sequencer Keys/Steps), exact RGB pad colours, 2-digit 7-segment
   display, V2 parity step editing/long notes/dim-pad pick/presets/scale/
-  chords/recording/playback, and V2 live-show safeguards.
+  chords/recording/playback, V2 live-show safeguards, and Humanization
+  (Velocity Variation, Chords layer Strum and Voicing Tilt via the hold-BROWSE
+  Settings Menu).
 
-The old `F1Main` package, `F1Main` Controller Editor template, `F1Bridge`
-package and existing V2 documentation remain in the repository untouched.
+The old `F1Main` package, `F1Main` Controller Editor template and `F1Bridge`
+package remain in the repository untouched; the baseline V1/V2 historical
+docs (`setup.md`, `manual-verification-checklist.md`,
+`control-framework.md`, `specs/`) also stay unchanged, while current-behavior
+docs (`current-features.md`, this setup guide,
+[f1hidmain-humanization.md](f1hidmain-humanization.md), and the verification
+checklist) track the current `F1HidMain` behavior.
 `F1Bridge` is still required for audible audition and recording notes.
 Hardware verification evidence and the manual checklist are in
 [f1hidmain-verification-checklist.md](f1hidmain-verification-checklist.md);
@@ -73,6 +80,10 @@ If `cargo` is missing, the build script exits 1 with
 
    The folder name becomes the Control Surface name and must be
    `F1HidMain`; `F1HidMain/__init__.py` exposes `create_instance`.
+   The installed folder must be writable: the Settings Menu saves
+   `settings.json` next to the script (`F1HidMain/settings.json`) on each
+   confirmed edit, and loads it at startup. Deleting that file resets the
+   humanization settings to defaults (VEL 8, STRM 12, TILT +6).
 
 2. Keep `F1Bridge` installed as before (Input = None, Output = None). If you
    need to rebuild its bundled helper:
@@ -252,6 +263,34 @@ and clip chord onsets pulse the matching pads, not only the root pad. Empty
 or unpopulated Drum pads stay off even if the clip contains that MIDI note;
 the Scale/Key overlay keeps its existing rendering.
 
+### Settings Menu and humanization
+
+`F1HidMain` adds Humanization to the Sequencer layer; details, display
+conventions, and rationale are in
+[f1hidmain-humanization.md](f1hidmain-humanization.md).
+
+- Hold `BROWSE` for 0.5 s from Keys mode or Steps mode to open the flat
+  encoder-driven **Settings Menu**; a quick `BROWSE` tap still toggles
+  Keys ↔ Steps. While browsing, encoder turn scrolls entries; push enters
+  edit, turn changes the value, push confirms and saves; `BROWSE` tap exits
+  from browse or edit (discarding an unconfirmed edit).
+- Entries: `VEL` (`VE`, 0–15%, default 8), `STRM` (`Sr`, 0–25 ms, default
+  12), `TILT` (`tL`, -12…+12, default +6). Each neutral `0` value is the off
+  state (no separate toggle). The two-digit display alternates the entry code
+  and value while browsing; negative TILT uses a left-digit minus sign (`-6`)
+  and a right dot for -10…-12 (`-0.`/`-1.`/`-2.`).
+- **Baked values:** Velocity Variation writes varied velocities directly into
+  note-ons and clip notes (no `velocity_deviation` expression or playback
+  scaling); manual velocity edits stay exact and each loop pass replays the
+  stored values. Voicing Tilt shapes chord bases first; Strum staggers Chords
+  layer notes low-to-high without delaying note-offs.
+- On confirm the values are saved to `settings.json` next to the script
+  (`~/Music/Ableton/User Library/Remote Scripts/F1HidMain/settings.json`). If
+  the save fails, the status/log report
+  `F1HidMain: failed to save settings`, display latches code `99`, the
+  confirmed value stays active in memory, and Live continues without a
+  traceback.
+
 ### What to do after a helper problem
 
 `F1HidMain` stays loaded even when the helper is missing or fails. It logs
@@ -383,6 +422,7 @@ display flicker/instability at 60 Hz, use the helper's 30 Hz fallback:
   logged with the same text, e.g.
   `F1HidMain: failed to toggle Song transport`,
   `F1HidMain: failed to set device parameter`,
+  `F1HidMain: failed to save settings`,
   `F1HidMain: F1Bridge control surface not found; audition will be silent`.
 - The display latches the error code after the 2-second transient expires.
   The next display action clears the latch and shows the new value.
@@ -395,7 +435,7 @@ display flicker/instability at 60 Hz, use the helper's 30 Hz fallback:
 | `94` | Recording/quantization session operation failed. |
 | `95` | Transport, undo, detail-view or stop-all-clips action failed. |
 | `96` | Panic or 8-second stale-input release occurred. |
-| `99` | Other failed status not matched above (e.g. device select/toggle, track state/pan, scene launch). |
+| `99` | Other failed status not matched above (e.g. device select/toggle, track state/pan, scene launch, failed settings save). |
 
 ### Common problems
 
@@ -412,6 +452,7 @@ display flicker/instability at 60 Hz, use the helper's 30 Hz fallback:
 | `F1HidMain: F1Bridge control surface not found; audition will be silent` + display `90` | F1Bridge row missing/disabled or package not loaded. | Enable/add `F1Bridge` row (Input/Output None), confirm `F1Bridge loaded` in Log.txt; selection/editing still work without it. |
 | F1Bridge logs notes but target track is silent | IAC `from_python` offline/renamed, target MIDI track not routed/monitored/armed, bridge helper missing. | Check `F1Bridge: helper output ready -> IAC Driver from_python`; rebuild with `bash F1Bridge/build_helper.sh` if missing; verify Audio MIDI Setup port `from_python`, Live Input Track ON, target track MIDI From `from_python`, Monitor In, Armed, volume/instrument audible. |
 | Display shows an error code after a failed action | Latched error code (90-96/99) from `_report_status`. | Fix the cause; the next display action clears the latch. Codes are listed above. |
+| `F1HidMain: failed to save settings` after confirming a Settings Menu edit | Installed `F1HidMain` folder or `settings.json` is not writable, or the disk is full. | Make the installed `F1HidMain` folder writable and remove a stale read-only `settings.json`; the confirmed value already stays active in memory for the current session. Re-confirm to save it. |
 | Pads blink/flicker or LEDs unstable at 60 Hz | Hardware 60 Hz sensitivity. | Apply the 30 Hz fallback (`args=["--fps", "30"]` in installed `main.py` or helper `--fps 30`); verify stability visually. |
 | Lights stay lit after closing Live/crashing | Helper was killed without its clear frame. | The helper clears on `quit`, stdin close and SIGINT/SIGTERM. If the script/OS killed it, unplug/replug the F1 or run `F1HidMain/f1-hid-helper --test-lights --interval-ms 50` (ends all off). |
 | Old `F1Main` behavior disappears after installing F1HidMain | Expected: this is a separate package. | To use the old package, disable `F1HidMain`, re-enable the untouched `F1Main` row with its original F1 port configuration and template. |

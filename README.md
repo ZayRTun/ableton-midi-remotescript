@@ -26,7 +26,10 @@ macOS.
   `IAC Driver (Bus 1)` and Output `None`. The old `F1Main` package,
   template and tests remain untouched and should be disabled while
   `F1HidMain` runs; `F1Bridge` remains unchanged for audition/recording
-  notes. See [F1HidMain setup](docs/f1hidmain-setup.md) and the
+  notes. Humanization adds Velocity Variation, Chords layer Strum and Voicing
+  Tilt, adjustable in the hold-BROWSE Settings Menu and persisted to
+  `settings.json` next to the script. See [F1HidMain setup](docs/f1hidmain-setup.md),
+  [Humanization and Settings Menu](docs/f1hidmain-humanization.md) and the
   [verification checklist](docs/f1hidmain-verification-checklist.md).
 - **HID transport (F1Main)**: a bundled Rust helper (`F1Main/helper`, built
   with `F1Main/build_helper.sh`) owns the F1 native HID device. It sends input
@@ -52,13 +55,13 @@ macOS.
   identify sub-steps.
 - **Steps targets Live's highlighted clip**: launching or relaunching a clip
   from the session Clip Grid immediately highlights that launched slot in
-  Live and refreshes the Select/Steps context, so switching to the step page
+  Live and refreshes the Keys/Steps context, so switching to the step page
   already targets the launched clip. Manual clip selection in Live always
   wins.
-- **Select mode and scales**: per-clip root/scale control with pending
+- **Keys mode and scales**: per-clip root/scale control with pending
   inheritance for new clips, defensive Live scale catalog, three scale banks,
   a Scale/Key overlay (TYPE hold), chord formula families (scale-bound 8 /
-  Chromatic 15), shared inversion, and S3/S4 whole-window octave jumps in Melodic and Drum Select.
+  Chromatic 15), shared inversion, and S3/S4 whole-window octave jumps in Melodic and Drum Keys.
 - **Drum / Melodic / none context detection**, including Drum Racks nested in
   rack chains, plus defensive handling of Live's non-drum pad query exception.
 - **Session page / Shift page swap**: the template's default **Basic** page now
@@ -66,7 +69,7 @@ macOS.
   the native 4x4 session box/pads render on project load before any input and
   the session highlight stays visible across Basic/Shift page switches;
   pressing F1 SHIFT opens the Controller Editor **Shift** page carrying the
-  Select/Steps sequencer and base device controls.
+  Keys/Steps sequencer and base device controls.
 - **Session controls (isolated Shift CC map / Track Controls / Device Controls / Mixer)**: a native 4x4 Live session window (one-track/one-scene
   encoder navigation; `BROWSE`+encoder vertical), Clip Grid that always
   launches/restarts clips under Live launch quantization with clip color and
@@ -131,7 +134,12 @@ macOS.
   and TB-303 rack mapping. Supersedes older baseline statements in the
   documents below. (Describes the legacy `F1Main` package; `F1HidMain`
   layers preserve the same domain behavior with HID-native transport and
-  `F1HidMain:` error prefixes.)
+  `F1HidMain:` error prefixes. Section 9 documents the F1HidMain Humanization
+  and Settings Menu additions.)
+- [F1HidMain Humanization and Settings Menu](docs/f1hidmain-humanization.md)
+  — Velocity Variation, Chords layer Strum and Voicing Tilt (baked values),
+  the hold-BROWSE Settings Menu entries/ranges/off states and display
+  conventions, and `settings.json` persistence.
 - [Glossary](GLOSSARY.md) — canonical terms for the Basic and Shift pages.
 - [Controller Editor template guide](docs/controller-editor-template.md) — how
   to generate/import the `.nckf1` template, avoid the `.ncs`/`.nckf1` traps,
@@ -157,7 +165,7 @@ macOS.
   plus its Rust helper in `F1HidMain/helper`. Build the helper with
   `bash F1HidMain/build_helper.sh`; the binary `F1HidMain/f1-hid-helper` is
   gitignored. Run helper tests with `cd F1HidMain/helper && cargo test`.
-- `F1Main/` — legacy main Remote Script (Basic Select/Steps page and Shift
+- `F1Main/` — legacy main Remote Script (Basic Keys/Steps page and Shift
   page); remains untouched and available as the old MIDI/HID-mode package.
 - `F1Bridge/` — note-bridge Remote Script plus bundled macOS Swift CoreMIDI
   helper. Build locally with `bash F1Bridge/build_helper.sh`; the compiled

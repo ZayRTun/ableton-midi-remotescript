@@ -9,7 +9,7 @@ The Controller Editor page shown when the F1 starts; in the current template it 
 _Avoid_: Page 1, main page
 
 **Shift page**:
-The Controller Editor page toggled by the F1 SHIFT button; in the current template it hosts Select, Steps, scale/overlay, and step sequencer controls.
+The Controller Editor page toggled by the F1 SHIFT button; in the current template it hosts Keys, Steps, scale/overlay, and step sequencer controls.
 _Avoid_: Session page, page 2
 
 ## Shift Page Modes

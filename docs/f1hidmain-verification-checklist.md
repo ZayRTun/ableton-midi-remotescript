@@ -14,15 +14,20 @@ Date: 2026-12-24
 - **Verified only by automated headless/Live-shell/fake-helper tests:**
   `F1HidMain` script loading/shell registration, input translation,
   all layer mappings/gestures, display/feedback rendering, Live-show
-  safeguards, error-code latching, and helper restart/resend logic. The
-  worktree package was **not installed or loaded in Ableton Live** during
-  this session (Live 12.4.17 was running with the legacy `F1Main` +
-  `F1Bridge` scripts instead).
+  safeguards, error-code latching, helper restart/resend logic, the pure
+  humanization engine, the Settings Menu gestures/display, `settings.json`
+  load/save/error handling, Velocity Variation, Voicing Tilt, and Strum
+  scheduling/cancellation/recording. The worktree package was **not installed
+  or loaded in Ableton Live** during this session (Live 12.4.17 was running
+  with the legacy `F1Main` + `F1Bridge` scripts instead).
 - **Not hardware/human-verified in this session (manual checklist below):**
   physical button/pad/knob/fader input delivery and gestures, audible
-  F1Bridge notes/recording, visible LED/display colours and orientation,
-  hotplug/unplug/reconnect, 60 Hz visual flicker stability, real Live LOM
-  behavior/latency, and all Live end-to-end interactions.
+  F1Bridge notes/recording and humanization/strum/tilt by ear (including the
+  Strum 5 ms vs 12–18 ms A/B), Settings Menu gestures and display legibility,
+  `settings.json` persistence/failed-save on the installed folder, visible
+  LED/display colours and orientation, hotplug/unplug/reconnect, 60 Hz visual
+  flicker stability, real Live LOM behavior/latency, and all Live end-to-end
+  interactions.
 
 Environment:
 
@@ -210,6 +215,12 @@ available hardware write evidence.
   `Log.txt` lines, LOM behavior, timing, recording).
 - Physical hotplug/unplug/reconnect behavior.
 - All manual gestures and audible F1Bridge audition/recording.
+- Settings Menu hold-BROWSE/tap/scroll/edit/confirm/exit gestures, two-digit
+  code/value alternation and negative TILT minus/dot display legibility.
+- Audible humanization (Velocity Variation, Voicing Tilt, Strum), strum
+  cancellation timing, and the by-ear Strum 5 ms vs 12–18 ms A/B.
+- `settings.json` persistence across Live restart and failed-save reporting
+  on the installed writable/unwritable folder.
 
 ## B. Manual hardware/Live verification checklist (human required)
 
@@ -460,6 +471,10 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   display action.
 - [ ] `K1-K4`/`F1-F4` stay live context device controls with value-scaling
   takeover while in Keys view.
+- [ ] Humanization in Keys view: pad presses and encoder-push auditions vary
+  velocity (VEL), Chords layer strums low-to-high (STRM) and applies Voicing
+  Tilt (TILT); hold `BROWSE` 0.5 s opens the Settings Menu and its tap exits;
+  see the detailed checks in B12b.
 
 - [ ] Playing-note flash (Melodic Notes, Melodic Chords, and Drum):
   pressed/auditioned notes and note onsets from the selected clip flash
@@ -548,6 +563,11 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   Velocity 32/64/96/127; Gate 1/2/4/Slide (or 16 for Drum); Nudge 0/33/66/
   99; Ratchet 1/2/3/4, with status confirmation; presets do not edit other
   parameters.
+- [ ] Humanization in Steps view: newly placed steps (including chord notes
+  and Drum voice retargets) and Velocity presets write varied velocities
+  relative to their base/preset level; re-applying the same preset re-rolls;
+  `K1` manual Velocity edits stay exact; step timing stays exactly on grid;
+  see the detailed checks in B12b.
 
 ### B9. Long notes and dim-pad pick
 
@@ -601,13 +621,16 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
 - [ ] `QUANT` cycles Live's recording quantization (while stopped stores
   choice; applies on record or immediately if recording); display/status
   confirm; failures report `F1HidMain:` and latched error code.
-- [ ] `CAPTURE` toggles recording from Keys/Select on a valid selected MIDI
+- [ ] `CAPTURE` toggles recording from Keys mode on a valid selected MIDI
   slot: arms/restores the selected track, uses Live/recording length rules
   (empty clip created as required), applies pending quantization, stops and
   restores arm state; already-armed track stays armed; blocked in Steps with
-  `F1HidMain: record is only available in Select mode`; audio/empty slots
+  `F1HidMain: record is only available in Keys mode`; audio/empty slots
   rejected with status; recording/queued clips refuse delete/duplicate/page
   copy/loop edits.
+- [ ] Recorded Keys mode notes preserve the humanized velocities (and
+  low-to-high Chords layer strum stagger with Voicing Tilt applied) in the
+  recorded clip; VEL 0 records the fixed base velocity.
 - [ ] F1Bridge audition/recording actually produces sound on the target
   track (MIDI From `IAC Driver (from_python)`, Monitor In, Armed, instrument
   audible); Log.txt shows `F1Bridge note on`/`note off`; missing F1Bridge
@@ -623,7 +646,9 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
 ### B12. Live-show safeguards and error paths
 
 - [ ] Panic: hold any controls/step/overlay/menu then press
-  `TYPE`+`ENCODER_PUSH` -> all held inputs/notes release, drafts cancelled,
+  `TYPE`+`ENCODER_PUSH` -> all held inputs/notes release, pending Strum
+  note-ons cancel with already-fired chord notes released and `release_all_notes`
+  called so no late/stuck notes sound, drafts cancelled,
   display clears held transient, status `F1: Panic — released held controls`,
   error code `96` latches on display until next display action; works across
   all four layers and Keys/Steps/overlay; suppresses audition/pick/TYPE tap.
@@ -656,6 +681,135 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   etc.) does nothing and leaves LEDs in their normal state; failed Live
   operations show status/error instead of crashing or silently doing nothing.
 
+### B12b. Humanization and Settings Menu
+
+See [F1HidMain Humanization and Settings Menu](f1hidmain-humanization.md)
+for the authoritative behaviour, display conventions, and ADR 0001/0002
+rationale. All items below require the installed `F1HidMain` package.
+
+#### Settings Menu gestures and display
+
+- [ ] From Keys mode, hold `BROWSE` for 0.5 s (without turning anything else):
+  the Settings Menu opens at the first entry (`VE`), status
+  `F1: Settings — VEL 8%`, `BROWSE` LED bright. Releasing the hold keeps the
+  menu open.
+- [ ] From Steps mode, hold `BROWSE` 0.5 s: the menu opens the same way; tap
+  `BROWSE` exits back to Steps (`St`, status `F1: Steps view`).
+- [ ] Quick `BROWSE` tap (<0.5 s) still toggles Keys ↔ Steps and never opens
+  the menu.
+- [ ] While the menu is open, pads are off and pads/knobs/faders/`S1`-`S4`/
+  `TYPE`/`SIZE` do not change clips or mode; shared `SYNC`/`QUANT`/`CAPTURE`/
+  `REVERSE` remain live, and pressing `SHIFT` opens the layer menu and closes
+  the Settings Menu.
+- [ ] Encoder turn scrolls entries with wrap-around `VE` → `Sr` → `tL` →
+  `VE` (reverse too); status shows `F1: Settings — VEL 8%`, `F1: Settings —
+  STRM 12 ms`, `F1: Settings — TILT 6`; scrolling resets the code transient.
+- [ ] Browsing display: after opening/scrolling, the two-character code is
+  shown for ~2 s, then idle ticks alternate the formatted value and the code
+  each second (e.g. `08` then `VE`); editing shows the live value.
+- [ ] Encoder push enters edit (display `08`, status `F1: Edit VEL — 8%`);
+  encoder turn changes by one per step and clamps at range limits; encoder
+  push confirms, saves, and returns to browse status `F1: Settings — ...`.
+- [ ] `BROWSE` tap exits the menu from browse and from edit; an unconfirmed
+  edit is discarded (not saved and not applied), display returns to `KE` or
+  `St`.
+- [ ] Negative TILT display: `-1`..`-9` show minus on the left digit and the
+  magnitude digit on the right; `-10`/`-11`/`-12` show `-0.`/`-1.`/`-2.`
+  (right dot marks two-digit magnitude) and are distinguishable from
+  `-0`..`-2`; positive values show `06`/`12`.
+
+#### Ranges, defaults and off states
+
+- [ ] `VEL` 0–15 (default 8): at 0, Velocity Variation is off — repeated pad
+  presses/auditions/step placements write the exact base velocity (100; or
+  32/64/96/127 for S presets) with no random variation.
+- [ ] `STRM` 0–25 ms (default 12): at 0, Strum is off — Chords layer notes and
+  encoder-push auditions fire together immediately with no tick delay.
+- [ ] `TILT` -12…+12 (default +6): at 0, Voicing Tilt is off — all chord notes
+  keep the same base velocity before Velocity Variation.
+- [ ] Values clamp at both ends (VEL 15/0, STRM 25/0, TILT +12/-12) and
+  persist as confirmed.
+
+#### Persistence and failed save
+
+- [ ] Confirm an edit: `settings.json` appears/updates next to the installed
+  package (`~/Music/Ableton/User Library/Remote Scripts/F1HidMain/settings.json`)
+  with keys `VEL`, `STRM`, `TILT`; restart Live/script and confirm the menu
+  and note behavior use the saved values (defaults 8/12/+6 when absent).
+- [ ] Delete `settings.json` and reload: defaults return; corrupt/truncated
+  JSON, non-object JSON, or out-of-range/bad values load safely (defaults or
+  clamped) with no traceback.
+- [ ] Failed save (e.g. make the installed `settings.json` read-only/folder
+  unwritable, confirm an edit): status/log show
+  `F1HidMain: failed to save settings`, display latches code `99` after the
+  transient, no traceback, the confirmed value stays active in memory, and
+  the controller stays responsive (exit/reopen works).
+
+#### Velocity Variation (baked values)
+
+- [ ] Keys mode Notes layer, Chords layer, and Drum pads: repeated presses of
+  the same pad emit slightly different velocities around 100 (default VEL 8;
+  range scales with base, ±1 minimum, clamped 1–127); encoder-push auditions
+  vary the same way; with VEL 0 they are all exactly 100.
+- [ ] Velocity Variation also applies on a Drum Rack track in Drum Keys and
+  Steps mode (Drums have no chord tilt/strum, only Velocity Variation).
+- [ ] With CAPTURE armed and F1Bridge routed to an audible instrument, recorded
+  notes carry the emitted varied velocities; the recorded clip loops with the
+  same baked velocities (no `velocity_deviation` expression needed).
+- [ ] Steps mode new step placement (Melodic Notes/Chords, Drum, drum voice
+  retarget) writes varied velocities into the clip notes; chord notes vary
+  independently; timing/start stays exactly on grid.
+- [ ] Steps mode Velocity `S1`–`S4` presets (32/64/96/127) humanize relative
+  to each preset level (ghost 32 varies less than accent 127); re-applying
+  the same S preset draws fresh values and commits them.
+- [ ] Ratcheted step: Velocity `S1`–`S4` humanizes every ramp hit around its
+  ramp base; manual `K1` Velocity edits after placement or on an existing
+  humanized step write the exact dialed value (no re-roll); Gate/Pitch/Nudge/
+  Ratchet edits preserve baked velocities; page copy preserves baked values.
+
+#### Voicing Tilt
+
+- [ ] Positive TILT (default +6 or +12): Chords layer pad press and
+  encoder-push audition keep the highest note at base velocity and lower the
+  other notes by the tilt amount (clamp 1); no note is raised above base.
+- [ ] Negative TILT (-6 or -12): the chord's root pitch keeps base velocity
+  and other notes are lowered; use S2 to invert the chord (e.g. second
+  inversion) and confirm the true root is still emphasized even when it is no
+  longer the lowest/highest note; use `Octave` formula (S1 cycle) and confirm
+  both doubled root pitches keep base velocity together.
+- [ ] Single-note Notes layer selections and unisons skip tilt (velocity
+  unchanged before Velocity Variation); TILT 0 leaves all chord notes equal.
+- [ ] With VEL >0, tilt then variation applies: target notes vary around the
+  base and non-target notes vary around the lowered base, preserving the
+  emphasis and never exceeding base headroom.
+
+#### Strum
+
+- [ ] Chords layer pad press staggers notes low-to-high: lowest sounds on
+  press, later notes on ticks at `i × STRM` ms (default 12 ms, e.g. C-E-G at
+  press / 12 ms / 24 ms); encoder-push chord audition staggers the same way;
+  note-offs on pad release are immediate for all fired notes.
+- [ ] Set `STRM 0`: Chords layer pad/audition fires the full chord immediately
+  with no delay and no later scheduled notes.
+- [ ] Release the chord pad before the final note is due: remaining pending
+  notes are canceled (no late note-ons), already-fired notes receive note-offs
+  immediately, and later ticks emit no stray notes or note-offs.
+- [ ] Switch Keys ↔ Steps during a pending strum, leave the Sequencer layer
+  via SHIFT/another layer pad, or open the SHIFT overlay: pending strum notes
+  cancel immediately, fired notes release, and no late notes sound.
+- [ ] Panic `TYPE`+`ENCODER_PUSH` during a pending strum: pending notes cancel
+  and already-fired notes release along with `release_all_notes` (all notes
+  silent, no stuck/late notes); panic status/error code `96` behaves as in
+  B12.
+- [ ] With CAPTURE recording armed, a Chords layer strum records the notes
+  low-to-high with the staggered timing in the recorded clip (and humanized/
+  tilted velocities), consistent with what is heard.
+- [ ] By-ear A/B: on typical chords/patches/tempos, set `STRM 5` and compare
+  against `STRM 12–18`; record the preferred feel in B13. If the ear decides a
+  different default is better, change the `STRM` default in
+  `F1HidMain/settings.py` (`SETTINGS_ENTRIES`) and update tests/docs to match;
+  otherwise keep the 12 ms default.
+
 ### B13. Performance, flicker and sign-off
 
 - [ ] 60 Hz animation stability on real F1/Live: run an animated state
@@ -674,10 +828,17 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   test unit.
 - [ ] Record a summary of hardware results here (date, unit serial, Live
   version, pass/fail per section, observed latencies/CPU/RSS, flicker
-  observations, any deviations): ________________________________________.
+  observations, Strum 5 ms vs 12–18 ms A/B preference, any humanization
+  observations, and any deviations): ________________________________________.
 
 ## C. Known verification status for this commit
 
+- Humanization (Velocity Variation, Strum, Voicing Tilt), the Settings Menu
+  gestures/display, and `settings.json` persistence/save-failure handling are
+  covered by headless event-seam, engine-seam, and settings-store tests only.
+  No human/F1 hardware verification of the Settings Menu, audible humanization,
+  recorded stagger, or the Strum 5 ms vs 12–18 ms A/B has been performed yet;
+  see B12b.
 - Helper output frame path, debug modes, exit cleanup code path, error
   handling, 60 Hz/30 Hz streams, coalescing burst, and host-side performance
   were exercised on real F1 serial `E56F529B`.

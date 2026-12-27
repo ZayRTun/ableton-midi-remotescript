@@ -68,16 +68,16 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 
 | Control | Behaviour |
 |---|---|
-| `BROWSE` | Toggle Select <-> Steps. LED bright in Steps. |
-| `TYPE` | Melodic Select only: tap toggles Notes <-> Chords; hold 0.5 s opens Scale/Key overlay. Unavailable otherwise. |
+| `BROWSE` | Tap: toggle Keys <-> Steps. LED bright in Steps. Hold 0.5 s from Keys or Steps: open the Settings Menu (tap exits the menu). |
+| `TYPE` | Melodic Keys mode only: tap toggles Notes <-> Chords; hold 0.5 s opens Scale/Key overlay. Unavailable otherwise. |
 | `SIZE` | Cycles armed held-step parameter and shows parameter code + status message. |
-| `CAPTURE` | Tap (on release): Select mode record/overdub into selected slot; Steps mode unavailable status. Hold + encoder turn: change device parameter bank (never toggles record). |
+| `CAPTURE` | Tap (on release): Keys mode record/overdub into selected slot; Steps mode unavailable status. Hold + encoder turn: change device parameter bank (never toggles record). |
 | `QUANT` | Cycles recording quantization. |
 | `SYNC` | Play/stop transport; LED follows `Song.is_playing`. |
 | `REVERSE` | Live undo. |
-| `ENCODER_PUSH` | Select/Steps: audition active selection. Steps with `S1` held: copy extended pages. Blocked in overlay. |
+| `ENCODER_PUSH` | Keys/Steps: audition active selection. Steps with `S1` held: copy extended pages. Blocked in overlay. |
 | `K1-K4`, `F1-F4` | Context device real parameters 1-8 of the current bank; values shown on the display. |
-| `S1-S4` | Context-sensitive; see Select and Steps sections. |
+| `S1-S4` | Context-sensitive; see Keys and Steps sections. |
 | Pads | Context-sensitive picker, steps, and overlay roots. |
 
 ### Device controls and parameter banks
@@ -138,12 +138,15 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   (including missing personal-bank slots) are inert.
 - `CAPTURE` toggles recording on release when tapped without turning the
   encoder; pressing and holding `CAPTURE` does not toggle recording.
-- Device controls remain live in Select, Steps, and the Scale/Key overlay.
+- Device controls remain live in Keys mode, Steps mode, and the Scale/Key overlay.
 
-### Select mode
+### Keys mode
 
 - Pads pick and audition the active selection: Drum voice, melodic note, or
-  diatonic chord.
+  diatonic chord. In `F1HidMain`, played pad notes and encoder-push auditions
+  carry Velocity Variation; the **Chords layer** also applies Voicing Tilt and
+  low-to-high Strum (see section 9 and
+  [f1hidmain-humanization.md](f1hidmain-humanization.md)).
 - Melodic Notes/Chords 16-pad window: pad 1 defaults to the octave-3 scale
   root (**C3 / MIDI 60** for root C), ascending consecutive scale degrees
   left-to-right, bottom-to-top. The window scrolls across the full MIDI
@@ -157,7 +160,7 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   use chord-tone intervals; Chromatic uses root, major/minor third, perfect
   fifth, minor/major seventh. See [scale-role-highlighting.md](scale-role-highlighting.md).
 - Encoder turn scrolls the active selection.
-- Drum Select:
+- Drum Keys:
   - 16 pads show a 16-note Drum Rack page (pad 1 bottom-left = page start
     note, ascending). Pages are anchored at C1=36 in cyclic 16-note groups:
     `36-51, 52-67, 68-83, 84-99, 100-115, 116-127 + 0-3, 4-19, 20-35`.
@@ -182,7 +185,7 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
     within-page encoder turn or pad press returns to local pad numbers `1-16`.
     Page jumps wrap through all 8 cyclic pages. After an octave jump, page
     jumps remain 16 notes relative to the shifted window start.
-  - **Octave jump**: tap `S3` or `S4` alone in Drum Select to shift the whole
+  - **Octave jump**: tap `S3` or `S4` alone in Drum Keys to shift the whole
     16-note drum window down/up one octave (12 MIDI notes), preserving the
     local pad position. Windows wrap modulo MIDI 0–127 (for example 36 →
     24 on S3, 36 → 48 on S4, 0 → 116 on S3). Display shows the new window
@@ -192,7 +195,7 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
     wrap **within the current 16-note page** (display local pad number `1-16`),
     and `S3`/`S4` + encoder jumps drum pages (display new page start note until
     next action; suppress that press's step-page select on release).
-- Melodic Select:
+- Melodic Keys:
   - `S1`: chord formula cycle (1-8 scale-bound, 1-15 Chromatic), with LED.
   - `S2`: shared chord inversion cycle 0-1-2.
   - `S3`: jump the whole 16-pad window down one octave; keep the same local
@@ -206,7 +209,7 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 
 ### Scale/Key overlay
 
-- Opened by holding `TYPE` 0.5 s from Melodic Select.
+- Opened by holding `TYPE` 0.5 s from Melodic Keys.
 - Pads 1-12 select root notes C-B; pads 13-16 off/inert.
 - Encoder turn cycles scales in the active bank with wrap-around.
 - `S3`/`S4` switch scale banks cyclically through Main,
@@ -224,7 +227,7 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 
 - 4 pages x 16 steps = 64 steps. Page 1 is steps 1-16, page 2 is 17-32, etc.
 - In Steps mode, pad order is top-left -> bottom-right: step 1 is CC 32,
-  step 16 is CC 23 (`flip_pad_rows` maps from Select order).
+  step 16 is CC 23 (`flip_pad_rows` maps from Keys order).
 - `S1`-`S4` tap (on release) selects page 1-4 and shows the selected page
   number `1`-`4` on the display.
   - S1-S4 LEDs show the page the playhead is running on (bright), plus
@@ -247,11 +250,11 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   stable until release.
 - The playhead is a global step 1-64, wrapping at the current loop length. The
   7-segment display never counts running steps.
-- **Clip Grid launch sets the Step/Select target**: Select/Steps normally
+- **Clip Grid launch sets the Step/Keys target**: Keys/Steps normally
   target Live's highlighted clip slot. Successfully launching (or relaunching)
   a clip from the session Clip Grid immediately highlights that launched slot
-  in Live and refreshes the Basic Select/Steps context, so the launched clip
-  is already the target when you later switch to the step/select page. Manual
+  in Live and refreshes the Basic Keys/Steps context, so the launched clip
+  is already the target when you later switch to the step/Keys page. Manual
   clip selection in Live always wins; empty/failed launches never change the
   highlighted slot. While the session page remains active in Steps mode, each
   playhead step change continues pre-rendering the hidden Basic step pads and
@@ -267,7 +270,9 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   the one toggled/edited/cleared; other hits remain.
 - **Press an empty step / an absent active drum hit:** adds the current active
   selection at the step start with defaults (velocity 100, gate 1 step, nudge
-  0) and captures that new event for editing while held.
+  0) and captures that new event for editing while held. In `F1HidMain`, new
+  placements use Velocity Variation around base 100 (baked into the note);
+  manual velocity edits stay exact.
 - **Press an occupied step:** does not delete or modify the Live clip. It
   captures the event (all event notes for Melodic/Chords; active drum hit for
   Drum) as an in-memory original/draft.
@@ -310,7 +315,7 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   - Occupied with other notes: dim green.
   - Empty: off.
   - Occupied but outside current loop: dim blue-grey; editable and stored.
-- Step audio is silent for Steps presses (Select pads/encoder push audition).
+- Step audio is silent for Steps presses (Keys pads/encoder push audition).
 
 ### Armed parameter (`SIZE`)
 
@@ -335,9 +340,15 @@ Held-step encoder and presets:
 | Ratchet | +/-1, clamp 1-4 | 1x | 2x | 3x | 4x |
 | Nudge | +/-1%, clamp 0-99% | 0% | 33% | 66% | 99% |
 
+- In `F1HidMain`, Velocity S1-S4 presets humanize each note relative to the
+  preset level (32/64/96/127) and re-applying a preset draws fresh values;
+  ratcheted steps humanize each ramp hit around its ramp base. Manual `K1`
+  Velocity edits are written exactly as dialed. All values are baked into the
+  clip notes (ADR 0001).
+
 - Pitch transposes the step event diatonically, stays in scale, and updates the
   active selection to the new root pitch/degree (and shifts the melodic window
-  so it stays visible in Select). If an event contains notes outside the active
+  so it stays visible in Keys). If an event contains notes outside the active
   scale, pitch editing reports
   `F1: Step N pitch unavailable outside scale` and keeps the notes.
 - Root resolution for chords uses the active selection root when the event
@@ -470,14 +481,16 @@ Held-step encoder and presets:
 ## 5. Display and status summary
 
 - Two-digit numeric display; values 0-99 literal; values 100-127 shown as
-  00-27 with the dot.
+  00-27 with the dot. Two-character status/entry codes and negative values
+  (minus on the left digit, right dot for two-digit magnitudes) are covered in
+  section 9.
 - Transient display ~2.0 s (`DISPLAY_TRANSIENT_SECONDS`); latest value wins.
   While a button or pad is held, transient feedback does not expire; releasing
   the held control settles promptly to the active context. This applies to all
   hold gestures (S+encoder pan/loop length, BROWSE/SCALE/CAPTURE/SIZE+encoder,
   held step/pad editing, etc.). After expiry the display settles to the active
   context instead of keeping stale values forever.
-- Contextual idle display after a transient has appeared: Basic Select shows
+- Contextual idle display after a transient has appeared: Basic Keys shows
   the active selection code; Steps shows the current step page 1-4; overlay
   shows the active root code 1-12; Shift Mixer shows the selected send slot
   1-N; Shift Device Controls shows the current bank number 1-N. When no
@@ -493,7 +506,8 @@ Held-step encoder and presets:
   quantization codes; Velocity 0-127; Gate 25/50/75 or 1-16 or Slide 127;
   Pitch degree 1-N; Ratchet 1-4; Nudge 0-99; page 1-4; device parameter bank
   1-N; continuous device parameter value 0-127; quantized device parameter
-  option number 1-N.
+  option number 1-N; Settings Menu codes `VE`/`Sr`/`tL` with values
+  `VEL 0-15`, `STRM 0-25`, `TILT -12…+12`.
 - Informational status uses `F1: ...`; errors use `F1Main: ...`.
 - `SIZE` status:
   `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Ratchet/Nudge`.
@@ -528,7 +542,7 @@ The session controls use a fully isolated Shift CC map on MIDI channel 13
 the pages are **swapped physically** so F1 starts on session controls:
 
 - Controller Editor **Basic page** (default at startup) = session map (CC 44–81)
-- Controller Editor **Shift page** (physical SHIFT) = Select/Steps/scale map
+- Controller Editor **Shift page** (physical SHIFT) = Keys/Steps/scale map
   (CC 2–43)
 
 The script identifies the active context by incoming CC map, not by page name.
@@ -542,7 +556,7 @@ newly active page.
 
 When this document says "Shift page" below it refers to the session-control
 context/layers (now on the Controller Editor Basic page after the template
-swap); "Basic page" refers to Select/Steps/step device controls (now on the
+swap); "Basic page" refers to Keys/Steps/step device controls (now on the
 Controller Editor Shift page).
 
 ### 7.1 Shift page CC map
@@ -559,7 +573,7 @@ Controller Editor Shift page).
 | Display | 81 | 43 |
 
 The Controller Editor template `F1Main_Sequencer` has this map on its
-**Basic page** (startup page); its **Shift page** carries the step/select CC
+**Basic page** (startup page); its **Shift page** carries the step/Keys CC
 map 2–43. All 16 pads on both pages use Indexed LED mode. Backups are kept
 beside `TraktorKontrolF1.ncs`.
 
@@ -574,7 +588,7 @@ beside `TraktorKontrolF1.ncs`.
 - LEDs: BROWSE dim in Clip Grid / bright in Track Controls; TYPE off in Mixer /
   bright in Device Controls; SIZE bright while held, off otherwise (F1 buttons
   are binary off/on in MIDI mode).
-- Basic Select/Steps/overlay state is untouched while Shift is active.
+- Basic Keys/Steps/overlay state is untouched while Shift is active.
 
 ### 7.3 Session Window and navigation
 
@@ -612,7 +626,7 @@ beside `TraktorKontrolF1.ncs`.
   launch. Pressing an **empty Clip Pad on a MIDI track creates an empty 1-bar
   (4-beat) MIDI clip** in that slot in one undo group without launching it or
   stopping a clip already playing on the track, and immediately targets it for
-  Select/Steps. Empty slots on non-MIDI tracks report
+  Keys/Steps. Empty slots on non-MIDI tracks report
   `F1Main: failed to create a clip in the selected clip slot`; missing window cells report
   `F1: no clip slot at this position`; other clips are never deleted/edited.
   Status examples: `F1: Launched Track 1 / Scene 1 — ClipName`,
@@ -649,8 +663,8 @@ beside `TraktorKontrolF1.ncs`.
     pads show `F1: Clip actions require Clip Grid`; both are safe no-ops with
     modifier release suppressed. No modifier preview colors/modes.
 - After a successful Clip Pad launch or empty-slot clip creation, that slot
-  becomes Live's highlighted clip slot (and the Basic Select/Steps target), so
-  switching to the step/select page already has the clip selected without an
+  becomes Live's highlighted clip slot (and the Basic Keys/Steps target), so
+  switching to the step/Keys page already has the clip selected without an
   extra BROWSE/control press. Basic pad/button feedback is also pre-rendered on
   the disjoint Basic page CCs so the hidden step page shows the updated grid on
   page switch (no Basic display feedback is sent during Shift activity), and
@@ -830,3 +844,54 @@ Vertical lane columns, bottom -> top pads:
   gate sub-steps, and step editing robustness.
 - Hardware verification is still required for the current features; see the
   appended checklist section in `docs/manual-verification-checklist.md`.
+
+## 9. Humanization and Settings Menu (F1HidMain)
+
+This section documents the `F1HidMain` Humanization feature set; the legacy
+`F1Main` package is untouched. Full details and rationale are in
+[f1hidmain-humanization.md](f1hidmain-humanization.md). Vocabulary follows
+`GLOSSARY.md` (Keys mode, Steps mode, Notes layer, Chords layer, Velocity
+Variation, Strum, Voicing Tilt, Settings Menu).
+
+- **Baked values (ADR 0001):** humanized velocities are written into note-ons
+  and clip notes; there is no Live `velocity_deviation` expression and no
+  playback-time velocity scaling. Each loop pass replays the same stored
+  values, manual velocity edits remain exact, and recording captures the
+  emitted velocities. Voicing Tilt shapes chord base velocities first, then
+  Velocity Variation draws per note; step starts stay on the grid.
+- **Velocity Variation:** per-note symmetric discrete triangular random offset
+  around the base velocity, scaled relative to the base (`VEL` percent, with a
+  minimum range of ±1 and clamping to MIDI velocity 1-127). Applies at write
+  events: Keys mode pad note-ons (Notes layer, Chords layer, Drum), encoder-push
+  auditions in Keys and Steps, Steps-mode placements (including Chords notes
+  and Drum voice retargets), and Velocity S1-S4 presets relative to each preset
+  level. `VEL 0` is off (base velocity unchanged, no random draw).
+- **Voicing Tilt:** Chords layer only, signed `TILT -12…+12` (default +6,
+  `0` off). Positive keeps the highest voiced note at base and lowers every
+  other note by the tilt amount; negative keeps the notes carrying the true
+  root pitch through inversions (doubled octave roots emphasized together) and
+  lowers the others. Single-note selections and unisons skip tilt; no note is
+  raised above its base. Values clamp at 1.
+- **Strum:** Chords layer only, low-to-high by pitch, `STRM 0-25` ms per note
+  (default 12; `0` bypasses scheduling and sends immediately). First note
+  sounds on press; note `i` is delayed `i × STRM` ms and note-offs are never
+  delayed. Pending note-ons are canceled on early pad release, Keys/Steps mode
+  switch, layer switch/SHIFT overlay, and panic/release-all, with any already
+  fired notes released immediately. Recording captures the staggered notes.
+- **Settings Menu (ADR 0002):** hold `BROWSE` 0.5 s from Keys or Steps to open
+  a flat one-level encoder menu; releasing the hold keeps it open; `BROWSE`
+  tap exits from browse or edit (discarding an unconfirmed edit); a quick
+  `BROWSE` tap still toggles Keys/Steps. Encoder turn scrolls entries (wrap) or
+  changes the value while editing; encoder push enters edit and confirms +
+  saves. Entries are generic data (future settings are new entries):
+  `VEL` (`VE`, 0-15%, default 8), `STRM` (`Sr`, 0-25 ms, default 12), `TILT`
+  (`tL`, -12…+12, default +6). Neutral value (`0`) is each entry's off state.
+  Browsing shows the two-character code transient (~2 s) then alternates the
+  value and code each second on idle refresh ticks; editing shows the live
+  value. Negative TILT shows `-` on the left digit with the magnitude's ones
+  digit on the right (`-6`), and `-0.` / `-1.` / `-2.` with the right dot for
+  -10/-11/-12; positive values use the normal zero-padded number (`06`).
+  Status shows `F1: Settings — VEL 8%` or `F1: Edit VEL — 8%`; values persist
+  to `settings.json` next to the script, loaded at startup, and a failed save
+  reports `F1HidMain: failed to save settings` (latched code `99`) without
+  raising into Live, keeping the confirmed in-memory value active.
