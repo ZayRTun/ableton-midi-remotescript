@@ -206,7 +206,7 @@ tracks; `F1Bridge` does.
    and the display latches error code `90` until the next display action.
    Selection and step editing still work; audition/recording need F1Bridge.
 
-### Global SHIFT overlay: device targets and parameter banks
+### Global SHIFT overlay: device targets, parameter banks, and track select
 
 Holding `SHIFT` from any layer shows three pad groups:
 
@@ -240,6 +240,20 @@ Bottom rows:  Parameter bank 1-8
   controls for the active target/current device. Press the same active layer
   pad again while holding `SHIFT` to return to track controls. Leaving
   Session/Mixer also resets to track controls.
+- **Track select with S1-S4:** while `SHIFT` is held, `S1`-`S4` select the
+  four lane tracks of the active layer's Session/Mixer track window (or the
+  Session window when the current layer has no track window). The current
+  layer and Keys/Steps mode do not change; the display shows the
+  1-based track number and the status shows `F1: Selected track — <name>`.
+  If the selected track has a playing MIDI clip (Drum or Melodic), that
+  clip slot becomes the highlighted/selected clip, so after releasing
+  `SHIFT` the current Keys or Steps mode is immediately targeting the
+  played clip on that track. If no clip is playing, normal track selection
+  applies (the corresponding scene slot on the track). A missing lane shows
+  `F1: no track in this lane`; a failed selection reports
+  `F1HidMain: failed to select track`. Pressing `S1`-`S4` while `SHIFT` is
+  held never triggers their normal layer actions (lane stops, page/loop
+  controls, presets, or chord modifiers).
 - **SHIFT priority:** pressing `SHIFT` while a step or note is held cancels
   the uncommitted draft/audition, opens the overlay, and ignores the held
   step until release; no partial clip writes occur.

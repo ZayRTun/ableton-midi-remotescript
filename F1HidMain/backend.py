@@ -374,6 +374,12 @@ class LiveBackend(Protocol):
 
     def select_regular_track(self, track_index: int) -> bool: ...
 
+    def select_regular_track_with_playing_clip(
+        self, track_index: int
+    ) -> bool: ...
+
+    def regular_track_name(self, track_index: int) -> str | None: ...
+
     def track_volume_normalized(self, track_index: int) -> float | None: ...
 
     def set_track_volume_normalized(
@@ -2752,7 +2758,45 @@ class LomLiveBackend:
     def set_track_mute(self, track_index: int, muted: bool) -> bool:
         return self._set_track_flag(track_index, "mute", muted)
 
-    def select_regular_track(self, track_index: int) -> bool:
+    def _playing_midi_clip_slot_for_track(self, track):
+        """Return the track's currently playing MIDI clip slot, if any."""
+        if track is None:
+            return None
+        raw_index = _safe_attribute(track, "playing_slot_index", None)
+        if not isinstance(raw_index, bool):
+            try:
+                playing_index = int(raw_index)
+            except (TypeError, ValueError):
+                playing_index = None
+            if playing_index is not None and playing_index >= 0:
+                slot = self._clip_slot_for(track, playing_index)
+                if slot is not None and _bool_attribute(
+                    slot, "has_clip", False
+                ):
+                    clip = _safe_attribute(slot, "clip", None)
+                    if clip is not None and _clip_is_midi(clip):
+                        return slot
+        # Defensive fallback for environments without playing_slot_index
+        # or where the index attribute is stale.
+        try:
+            slots = list(getattr(track, "clip_slots", ()) or ())
+        except Exception:
+            return None
+        for slot in slots:
+            if slot is None:
+                continue
+            if not _bool_attribute(slot, "has_clip", False):
+                continue
+            clip = _safe_attribute(slot, "clip", None)
+            if clip is None or not _clip_is_midi(clip):
+                continue
+            if _source_bool(slot, clip, "is_playing"):
+                return slot
+        return None
+
+    def _select_regular_track(
+        self, track_index: int, prefer_playing_clip: bool
+    ) -> bool:
         track = self._regular_track(track_index)
         if track is None:
             return False
@@ -2764,7 +2808,11 @@ class LomLiveBackend:
         except Exception:
             return False
         self.prefer_selected_track()
-        resolved = self._selected_clip_slot()
+        resolved = None
+        if prefer_playing_clip:
+            resolved = self._playing_midi_clip_slot_for_track(track)
+        if resolved is None:
+            resolved = self._selected_clip_slot()
         if resolved is not None and not _same_live_object(
             _safe_attribute(view, "highlighted_clip_slot", None), resolved
         ):
@@ -2778,6 +2826,22 @@ class LomLiveBackend:
             ),
             track,
         )
+
+    def select_regular_track(self, track_index: int) -> bool:
+        return self._select_regular_track(track_index, False)
+
+    def select_regular_track_with_playing_clip(
+        self, track_index: int
+    ) -> bool:
+        """Select a track and focus its playing MIDI clip when one exists."""
+        return self._select_regular_track(track_index, True)
+
+    def regular_track_name(self, track_index: int) -> str | None:
+        track = self._regular_track(track_index)
+        if track is None:
+            return None
+        name = _safe_attribute(track, "name", "")
+        return "" if name is None else str(name)
 
     def _track_mixer_parameter(self, track_index, name):
         track = self._regular_track(track_index)

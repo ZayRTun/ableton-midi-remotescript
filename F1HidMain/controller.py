@@ -81,6 +81,7 @@ from .layers import (
     LAYERS,
     RESERVED,
     SHARED_ACTIONS,
+    S_BUTTON_CONTROLS,
     LayerContext,
     declarations_from_modules,
     fader_control,
@@ -407,8 +408,10 @@ class HidController:
             self._open_layer_menu()
             return
         if self._shift_held:
-            # The layer menu is exclusive: only SHIFT and the layer pads
-            # are live while it is open.
+            # The layer menu is exclusive: SHIFT plus its pads and the
+            # S1-S4 lane track selectors are live while it is open.
+            if name in S_BUTTON_CONTROLS:
+                self._select_shift_track(S_BUTTON_CONTROLS.index(name))
             return
         declaration = self._active_declaration()
         action = declaration.binding(name)
@@ -823,6 +826,68 @@ class HidController:
         self._device_controls.refresh_context(
             TrackMode.NONE, None, selected_device_only=True
         )
+
+    def _shift_track_offset(self):
+        handler = self._active_handler()
+        offset = getattr(handler, "track_offset", None)
+        if isinstance(offset, int) and not isinstance(offset, bool):
+            if offset >= 0:
+                return offset
+        session = self._handlers.get("SESSION")
+        offset = getattr(session, "track_offset", None)
+        if isinstance(offset, int) and not isinstance(offset, bool):
+            if offset >= 0:
+                return offset
+        return 0
+
+    def _select_shift_track(self, lane_index):
+        """Select a track for the current window lane while SHIFT is held.
+
+        The active layer's four-track window maps S1-S4 to lanes 1-4; in
+        layers without a window, the Session window offset applies. The
+        current Sequencer mode (Keys or Steps) stays unchanged. When the
+        chosen track has a playing MIDI clip, that clip slot becomes the
+        highlighted/selected clip so Steps and Keys follow it after SHIFT
+        is released.
+        """
+        backend = self._backend
+        track_index = self._shift_track_offset() + int(lane_index)
+        selector = getattr(
+            backend, "select_regular_track_with_playing_clip", None
+        )
+        if not callable(selector):
+            selector = getattr(backend, "select_regular_track", None)
+        selected = False
+        if callable(selector):
+            selected = safe_bool(selector, track_index, default=False)
+        if not selected:
+            name_getter = getattr(backend, "regular_track_name", None)
+            exists = True
+            if callable(name_getter):
+                exists = (
+                    safe_call(name_getter, track_index, default=None)
+                    is not None
+                )
+            if not exists:
+                self._show_info(mixer_layer.NO_LANE_TRACK_MESSAGE)
+            else:
+                self._report_status(
+                    mixer_layer.SELECT_TRACK_FAILED_MESSAGE
+                )
+            return
+        handler = self._active_handler()
+        safe_call(handler.refresh)
+        self._refresh_overlay_device_context()
+        track = safe_call(
+            getattr(backend, "selected_track", None), default=None
+        )
+        track_name = self._live_name(
+            track, "Track %d" % (track_index + 1)
+        )
+        self._display.show(track_index + 1)
+        self._show_info("F1: Selected track — %s" % track_name)
+        self._render_feedback()
+        self._refresh_display()
 
     def _refresh_device_mode_context(self, force=False):
         self._sync_device_target_override()

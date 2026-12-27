@@ -296,7 +296,7 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
 - [ ] Reserved controls do nothing and keep normal LED state: Session
   BROWSE tap, Mixer BROWSE/SIZE taps, Device BROWSE tap and S1-S4.
 
-### B2b. Global SHIFT overlay: device targets and parameter banks
+### B2b. Global SHIFT overlay: device targets, parameter banks, and track select
 
 - [ ] Holding SHIFT from any layer shows all three groups: top row layers,
   second row four device targets, bottom two rows eight bank pads. Empty
@@ -330,6 +330,16 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   Device target N cleared`); holding the active target clears it and control
   returns to the current Live context device; releasing after the clear does
   not re-select it. Short release selects instead of clearing.
+- [ ] With `SHIFT` held from any layer, press `S1`-`S4`: each selects the
+  corresponding lane track (1-4) of the active layer's Session/Mixer track
+  window (Session window when the active layer has no window). Display shows
+  the track number; status `F1: Selected track — <name>`; layer and
+  Keys/Steps mode stay unchanged. With tracks 1-2 both playing MIDI clips,
+  selecting track 2 from Steps mode highlights track 2's playing clip slot
+  (even when it is in a different scene) and releasing `SHIFT` leaves Steps
+  mode targeting that clip's mode/notes. No lane clip is stopped and no
+  S-button layer action (page/loop/preset/chord modifier) fires; missing lane
+  shows `F1: no track in this lane`.
 - [ ] In Session and Mixer/Track, K/F default track controls remain sends+
   volumes (Session) and pans+volumes (Mixer). Selecting a target or bank pad
   from SHIFT overlay automatically enters device-control mode for that
