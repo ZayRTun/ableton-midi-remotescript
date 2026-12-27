@@ -190,16 +190,27 @@ placement:
 - The whole spread is scaled down if needed to at most 75% of one 16th step,
   so every note remains inside the step's grid cell. Changing tempo later
   scales the baked beat offsets with the clip tempo, as with any clip note.
+- Default placement uses a one-step Gate: each delayed note's duration is
+  shortened to end exactly at the step-cell boundary (for example a triad at
+  120 BPM and 12 ms gets starts 0 / 0.024 / 0.048 and durations
+  0.25 / 0.226 / 0.202). This keeps the following step empty instead of
+  lighting it as an inferred long-note continuation (or looping past the
+  clip end on the last step).
 - `STRM 0` writes all chord notes exactly on the step start. Existing placed
   steps are not re-strummed when `STRM` changes; only new placements use the
   current setting.
 - The Step cell is a hard invariant: no note of a strummed chord may start in
-  the next step cell. Nudge preserves the strum spread but its maximum is
-  reduced for a strummed step so the last delayed note stays inside the cell.
-  Ratchet detection works per pitch and preserves each pitch's strum offset;
-  if repeats would overflow the cell, the offsets are scaled down. Gate,
-  Pitch, Velocity presets, manual velocity edits, long-note gestures, page
-  copies, and undo/redo all preserve the baked start times.
+  the next step cell. One-step Gates and sub-step Gates (`<= 1` step) clamp
+  each delayed note's duration to the cell boundary, so Gate edits do not
+  reintroduce bleed into the next step; Gates above one step (2-16 steps,
+  Slide, and long-note gestures) still extend past the boundary on purpose and
+  light the continuation cells. Nudge preserves the strum spread but its
+  maximum is reduced for a strummed step so the last delayed note stays inside
+  the cell. Ratchet detection works per pitch and preserves each pitch's strum
+  offset; if repeats would overflow the cell, the offsets are scaled down and
+  each hit's end is clamped inside the cell. Gate, Pitch, Velocity presets,
+  manual velocity edits, long-note gestures, page copies, and undo/redo all
+  preserve the baked start times.
 - Step-pad occupancy, matching, clearing, and copy keep using the step's grid
   cell window, so strummed chord notes still belong to their original step.
 - Drum and single-note Melodic steps never receive strum offsets.

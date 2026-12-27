@@ -897,11 +897,15 @@ Variation, Strum, Voicing Tilt, Settings Menu).
   staggered notes. In Steps mode, Strum is baked into new Melodic chord step
   placements as low-to-high note start offsets: lowest note on the step start,
   higher notes delayed by pitch rank × `STRM` converted to beats at the current
-  tempo and capped at 75% of one step so all notes stay inside the step cell;
-  `STRM 0` writes exact grid starts. Gate/Pitch/Velocity edits, long notes,
-  page copy, and undo preserve the offsets; Nudge reduces its maximum to keep
-  the last note inside the cell; Ratchet preserves per-pitch offsets and scales
-  them when repeats would overflow. Drum and single-note steps never strum.
+  tempo and capped at 75% of one step so all notes start inside the step cell;
+  `STRM 0` writes exact grid starts. Default placement trims delayed note
+  durations to end at the step boundary so the next step stays off; Gate `<= 1`
+  step keeps the same clamp, while Gate `2`+ steps and long-note gestures still
+  continue into later cells. Gate/Pitch/Velocity edits, long notes, page copy,
+  and undo preserve the offsets; Nudge reduces its maximum to keep the last
+  note inside the cell; Ratchet preserves per-pitch offsets, scales them when
+  repeats would overflow, and clamps hit ends inside the cell. Drum and
+  single-note steps never strum.
 - **Settings Menu (ADR 0002):** hold `BROWSE` 0.5 s from Keys or Steps to open
   a flat one-level encoder menu; releasing the hold keeps it open; `BROWSE`
   tap exits from browse or edit (discarding an unconfirmed edit); a quick

@@ -111,6 +111,7 @@ from .step_editing import (
     StepParameter,
     apply_held_step_preset,
     edit_held_step,
+    fit_step_note_duration,
     gate_display_label,
 )
 
@@ -1914,7 +1915,9 @@ class StepsSubMode(LayerHandler):
             ClipNote(
                 pitch=pitch,
                 start_time=start,
-                duration=STEP_BEATS,
+                duration=fit_step_note_duration(
+                    start, STEP_BEATS, step_start
+                ),
                 velocity=velocity,
             )
             for pitch, start, velocity in zip(
@@ -2005,7 +2008,9 @@ class StepsSubMode(LayerHandler):
             ClipNote(
                 pitch=pitch,
                 start_time=start,
-                duration=STEP_BEATS,
+                duration=fit_step_note_duration(
+                    start, STEP_BEATS, step_start
+                ),
                 velocity=velocity,
             )
             for pitch, start, velocity in zip(

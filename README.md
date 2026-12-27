@@ -34,7 +34,9 @@ macOS.
   Tilt, adjustable in the hold-BROWSE Settings Menu and persisted to
   `settings.json` next to the script. In Steps mode, Velocity Variation,
   Voicing Tilt, and chord Strum are baked into placed clip notes (Strum as
-  low-to-high start offsets inside the step cell). Keys clip-playback flashes
+  low-to-high start offsets inside the step cell, with one-step-gate note ends
+  trimmed to the boundary so the next step does not light). Keys clip-playback
+  flashes
   use a monotonic playback tracker and one-shot helper-queued pulses with
   immediate start/end frame writes. See [F1HidMain setup](docs/f1hidmain-setup.md),
   [Humanization and Settings Menu](docs/f1hidmain-humanization.md) and the

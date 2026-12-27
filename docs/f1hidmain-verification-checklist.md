@@ -849,15 +849,18 @@ rationale. All items below require the installed `F1HidMain` package.
   start offsets: lowest note is on the step start, later notes are delayed by
   `rank × STRM ms` converted at the current Song tempo (e.g. 12 ms at 120 BPM
   gives 0.024-beat steps: 0 / 0.024 / 0.048 for a triad), capped at 75% of one
-  16th step; STRM 0 writes all notes on the step start. Step pad shows matched
-  (all notes stay in the step cell); changing tempo after placement scales the
-  baked beat offsets.
+  16th step; STRM 0 writes all notes on the step start. Step 1 shows matched
+  and step 2 stays off (default one-step Gate trims delayed note durations to
+  end at the step boundary, so no continuation cell lights); changing tempo
+  after placement scales the baked beat offsets.
 - [ ] On a strummed chord step, Gate/Pitch/Velocity edits, long-note gestures,
-  page copy, and undo/redo preserve the relative start offsets; Nudge preserves
-  the spread and clamps its maximum so the last note stays inside the step;
-  Ratchet preserves per-pitch offsets (scaling them if needed) and Ratchet
-  readback still reports the count. Drum and single-note melodic steps never
-  strum.
+  page copy, and undo/redo preserve the relative start offsets; Gate `<= 1`
+  step clamps delayed note ends to the cell and keeps step 2 off, while Gate
+  `2`+ steps and long-note gestures still light continuation step 2 on purpose;
+  Nudge preserves the spread and clamps its maximum so the last note stays
+  inside the step; Ratchet preserves per-pitch offsets (scaling them if needed),
+  clamps hit ends inside the cell, and Ratchet readback still reports the count.
+  Drum and single-note melodic steps never strum.
 - [ ] By-ear A/B (tick-quantized): on typical chords/patches/tempos, set
   `STRM 5` and compare against `STRM 12–18`. Because due notes fire on the
   next ~16 ms fast tick (50 ms poll fallback), 5 and 12 ms can quantize to the

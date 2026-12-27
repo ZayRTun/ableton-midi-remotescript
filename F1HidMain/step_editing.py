@@ -274,6 +274,29 @@ def ratchet_count_from_notes(notes, step_index: int) -> int:
     return count
 
 
+def fit_step_note_duration(start_time, duration, step_start) -> float:
+    """Clamp a note duration so it ends inside its step cell.
+
+    Delayed Strum and Ratchet starts keep the cell boundary as their note-end
+    limit for one-step gates; long gates above one step are not clamped so
+    intentional continuation cells still light on the next steps.
+    """
+    try:
+        start = float(start_time)
+        value = float(duration)
+        cell_start = float(step_start)
+    except (TypeError, ValueError):
+        return 0.0
+    if start != start or value != value or cell_start != cell_start:
+        return 0.0
+    if value <= 0.0:
+        return 0.0
+    remaining = STEP_BEATS - max(0.0, start - cell_start)
+    if remaining <= 0.0:
+        return 0.0
+    return min(value, remaining)
+
+
 def nudge_from_start(start_time: float, step_start: float) -> int:
     offset = (float(start_time) - float(step_start)) / STEP_BEATS
     return clamp_nudge(int(round(offset * 100.0)))
@@ -434,11 +457,13 @@ def _write_ratchet(
         int(round(((old_first - step_start) / old_interval) * 100.0))
     )
     base_gate = _read_gate(target)
+    base_gate_duration = gate_duration(base_gate)
     new_interval = STEP_BEATS / new_count
     first_start = step_start + new_interval * (nudge / 100.0)
-    duration = gate_duration(base_gate)
+    duration = base_gate_duration
     if new_count > 1:
         duration = min(duration / new_count, new_interval)
+    clamp_to_cell = new_count > 1 or base_gate_duration <= STEP_BEATS + 1e-9
     bases = _base_notes_by_pitch(notes)
     offsets = [
         max(0.0, float(base.start_time) - old_first) for base in bases
@@ -457,13 +482,18 @@ def _write_ratchet(
     repeated = []
     for base, offset in zip(bases, offsets):
         for index in range(new_count):
+            start_time = first_start + offset + index * new_interval
+            if clamp_to_cell:
+                hit_duration = fit_step_note_duration(
+                    start_time, duration, step_start
+                )
+            else:
+                hit_duration = duration
             repeated.append(
                 replace(
                     base,
-                    start_time=(
-                        first_start + offset + index * new_interval
-                    ),
-                    duration=duration,
+                    start_time=start_time,
+                    duration=hit_duration,
                     velocity=ratchet_hit_velocity(
                         base.velocity, index, new_count
                     ),
@@ -481,11 +511,31 @@ def _read_gate(target: HeldStepTarget) -> int:
 
 def _write_gate(target: HeldStepTarget, steps: int) -> tuple[ClipNote, ...]:
     count = ratchet_count_from_notes(target.notes, target.step_index)
-    duration = gate_duration(steps)
+    gate_value = gate_duration(steps)
+    duration = gate_value
     if count > 1:
         interval = STEP_BEATS / count
         duration = min(duration / count, interval)
-    return tuple(replace(note, duration=duration) for note in target.notes)
+    distinct_starts = len(
+        {round(float(note.start_time), 9) for note in target.notes}
+    ) > 1
+    clamp_to_cell = count > 1 or (
+        gate_value <= STEP_BEATS + 1e-9 and distinct_starts
+    )
+    if not clamp_to_cell:
+        return tuple(
+            replace(note, duration=duration) for note in target.notes
+        )
+    step_start = target.step_index * STEP_BEATS
+    return tuple(
+        replace(
+            note,
+            duration=fit_step_note_duration(
+                note.start_time, duration, step_start
+            ),
+        )
+        for note in target.notes
+    )
 
 
 def _max_nudge_for_target(target: HeldStepTarget) -> int:

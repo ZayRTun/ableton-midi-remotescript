@@ -164,6 +164,80 @@ class StepsStrumTests(HumanizationStepsTestCase):
         )
         self.assertEqual(self.surface.pad_colours[0], PadColour.STEP_MATCHED)
 
+    def test_strum_placement_durations_fit_step_cell_and_step_two_stays_off(self):
+        _song, track = self._place_chord_step(tempo=120.0, strum_ms=12)
+        notes = sorted(self.clip_notes(track), key=lambda item: item.pitch)
+        self.assertEqual(
+            [
+                (
+                    n.pitch,
+                    round(n.start_time, 6),
+                    round(n.duration, 6),
+                    round(n.start_time + n.duration, 6),
+                )
+                for n in notes
+            ],
+            [
+                (60, 0.0, 0.25, 0.25),
+                (64, 0.024, 0.226, 0.25),
+                (67, 0.048, 0.202, 0.25),
+            ],
+        )
+        self.assertEqual(self.surface.pad_colours[0], PadColour.STEP_MATCHED)
+        self.assertEqual(self.surface.pad_colours[1], PadColour.OFF)
+
+    def test_gate_one_step_trims_delayed_notes_and_long_gate_continues(self):
+        _song, track = self._place_chord_step(tempo=120.0, strum_ms=12)
+        self.pad_press(0)
+        self.arm_preset_parameter("S2")  # Gate
+        self.press("S2")  # Gate 2 steps: intentional continuation
+        self.release("S2")
+        self.assertEqual(self.controller.display_value, 2)
+        self.assertEqual(
+            sorted(
+                (round(n.duration, 6) for n in self.steps.held_step_notes)
+            ),
+            [0.5, 0.5, 0.5],
+        )
+        self.press("S1")  # Gate 1 step: fit all notes to the cell
+        self.release("S1")
+        self.assertEqual(self.controller.display_value, 1)
+        held = sorted(
+            self.steps.held_step_notes, key=lambda item: item.pitch
+        )
+        self.assertEqual(
+            [
+                round(n.start_time + n.duration, 6)
+                for n in held
+            ],
+            [0.25, 0.25, 0.25],
+        )
+        self.pad_release(0)
+        committed = sorted(
+            self.clip_notes(track), key=lambda item: item.pitch
+        )
+        self.assertEqual(
+            [round(n.duration, 6) for n in committed],
+            [0.25, 0.226, 0.202],
+        )
+        self.assertEqual(self.surface.pad_colours[1], PadColour.OFF)
+
+    def test_long_gate_keeps_intentional_continuation_cell(self):
+        _song, track = self._place_chord_step(tempo=120.0, strum_ms=12)
+        self.pad_press(0)
+        self.arm_preset_parameter("S2")  # Gate
+        self.press("S2")  # Gate 2 steps
+        self.release("S2")
+        self.pad_release(0)
+        self.assertEqual(
+            sorted(round(n.duration, 6) for n in self.clip_notes(track)),
+            [0.5, 0.5, 0.5],
+        )
+        self.assertEqual(
+            self.surface.pad_colours[1],
+            PadColour.STEP_CONT_MATCHED_LOW,
+        )
+
     def test_strum_conversion_uses_placement_tempo(self):
         _song, track = self._place_chord_step(tempo=90.0, strum_ms=12)
         notes = sorted(self.clip_notes(track), key=lambda item: item.pitch)
@@ -264,6 +338,11 @@ class StepsStrumTests(HumanizationStepsTestCase):
             [round(n.start_time, 6) for n in committed],
             [0.0, 0.125, 0.024, 0.149, 0.048, 0.173],
         )
+        for note in committed:
+            self.assertLessEqual(
+                note.start_time + note.duration, STEP_BEATS + 1e-6
+            )
+        self.assertEqual(self.surface.pad_colours[1], PadColour.OFF)
 
     def test_ratchet_scales_strum_offsets_when_repeats_would_spill(self):
         _song, track = self._place_chord_step(tempo=360.0, strum_ms=25)
@@ -283,6 +362,11 @@ class StepsStrumTests(HumanizationStepsTestCase):
         )
         self.assertEqual(ratchet_count_from_notes(held, 0), 2)
         self.pad_release(0)
+        for note in self.clip_notes(track):
+            self.assertLessEqual(
+                note.start_time + note.duration, STEP_BEATS + 1e-6
+            )
+        self.assertEqual(self.surface.pad_colours[1], PadColour.OFF)
 
     def test_gate_and_pitch_edits_preserve_strum_offsets(self):
         _song, track = self._place_chord_step(tempo=120.0, strum_ms=12)
