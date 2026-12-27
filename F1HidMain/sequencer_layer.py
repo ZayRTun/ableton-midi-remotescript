@@ -178,7 +178,7 @@ class SequencerLayerHandler(LayerHandler):
     # -- shared recording seams --------------------------------------------
 
     def recording_available(self):
-        # CAPTURE record is only available outside Steps (V2 Select mode).
+        # CAPTURE record is only available outside Steps (V2 Keys mode).
         return self._mode == KEYS_MODE
 
     def pending_record_length(self):

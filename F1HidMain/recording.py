@@ -37,7 +37,7 @@ RECORD_UNAVAILABLE_MESSAGE = (
     "F1HidMain: record requires a selected MIDI track clip slot"
 )
 RECORD_FAILED_MESSAGE = "F1HidMain: failed to update Live recording state"
-RECORD_STEPS_MODE_MESSAGE = "F1HidMain: record is only available in Select mode"
+RECORD_STEPS_MODE_MESSAGE = "F1HidMain: record is only available in Keys mode"
 
 
 class RecordingSession:
