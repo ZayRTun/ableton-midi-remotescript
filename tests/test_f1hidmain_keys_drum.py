@@ -1024,6 +1024,63 @@ class DrumControlsAndColourTests(DrumKeysTestCase):
         self.assertEqual(self.last_status(), EMPTY_DRUM_PAD_MESSAGE)
 
 
+class DrumNoteActivityTests(DrumKeysTestCase):
+    def test_clip_playback_pulses_populated_drum_pads_only(self):
+        song, track, rack = make_drum_song(
+            populated=(36, 38, 40),
+            clip_notes=[
+                {"pitch": 36, "start_time": 0.0, "duration": 0.5, "velocity": 100},
+                {"pitch": 38, "start_time": 0.25, "duration": 0.5, "velocity": 100},
+            ],
+        )
+        self.make_controller(song=song)
+        clip = track.clip_slots[0].clip
+        snare_pad = hardware(2)
+        hat_pad = hardware(4)
+        self.assertNotEqual(self.surface.pad_colours[snare_pad], PadColour.NOTE_FLASH)
+        song.start_playing()
+        track.clip_slots[0].is_playing = True
+        clip.playing_position = 0.0
+        self.controller.tick()
+        # Kick (pad 0) is the active selection (white), so it gets no pulse.
+        # Snare onset 0.25 beat later at 120 BPM = 125 ms.
+        self.assertEqual(self.surface.pad_colours[hardware(0)], PadColour.WHITE)
+        by_pad = {pulse[0]: pulse for pulse in self.surface.flash_pulses}
+        self.assertNotIn(hardware(0), by_pad)
+        self.assertIn(snare_pad, by_pad)
+        self.assertAlmostEqual(by_pad[snare_pad][1], 125, delta=2)
+        self.assertEqual(by_pad[snare_pad][2], 50)
+        self.assertEqual(tuple(by_pad[snare_pad][3:6]), PadColour.NOTE_FLASH.rgb)
+        self.assertNotIn(hat_pad, by_pad)
+        self.assertNotEqual(self.surface.pad_colours[snare_pad], PadColour.NOTE_FLASH)
+        # Stopping playback clears scheduled pulses immediately; no tail.
+        song.stop_playing()
+        track.clip_slots[0].is_playing = False
+        self.controller.tick()
+        self.assertEqual(self.surface.flash_pulses, [])
+        self.assertGreaterEqual(self.surface.flash_pulse_clears, 1)
+
+    def test_clip_playback_does_not_flash_empty_drum_pads(self):
+        song, track, rack = make_drum_song(
+            populated=(36, 38),
+            empty_notes=(37,),
+            clip_notes=[
+                {"pitch": 37, "start_time": 0.0, "duration": 0.5, "velocity": 100},
+            ],
+        )
+        self.make_controller(song=song)
+        clip = track.clip_slots[0].clip
+        empty_pad = hardware(1)
+        song.start_playing()
+        track.clip_slots[0].is_playing = True
+        clip.playing_position = 0.0
+        self.controller.tick()
+        self.assertEqual(self.surface.pad_colours[empty_pad], PadColour.OFF)
+        self.assertNotIn(
+            empty_pad, {pulse[0] for pulse in self.surface.flash_pulses}
+        )
+
+
 class DrumDeviceControlTests(DrumKeysTestCase):
     def send_control(self, position, value14):
         if 1 <= position <= 4:

@@ -70,6 +70,9 @@ const KEEPALIVE_INTERVAL: Duration = Duration::from_millis(1000);
 // commands wake the loop directly so frame writes land on their deadline
 // instead of quantizing to a fixed polling slice.
 const MAX_LOOP_WAIT: Duration = Duration::from_millis(10);
+// Coalesce high-rate HID knob/fader changes before sending MIDI so Live's
+// main thread is not flooded by 12-bit report-rate CC pairs.
+const ANALOG_MIDI_INTERVAL: Duration = Duration::from_millis(16);
 
 const DEFAULT_MIDI_DESTINATION: &str = "IAC Driver Bus 1";
 const DEFAULT_CHANNEL: u8 = 12;
@@ -436,10 +439,21 @@ impl Analog14 {
 
 const FRAME_DIGIT_BASE: [usize; 2] = [9, 1]; // [left, right] first byte (dot)
 
+#[derive(Clone, Copy, Debug)]
+struct FlashPulse {
+    pad: usize,
+    start: Instant,
+    end: Instant,
+    r: u8,
+    g: u8,
+    b: u8,
+}
+
 #[derive(Clone)]
 struct FrameState {
     bytes: [u8; OUTPUT_REPORT_LEN],
     dirty: bool,
+    pulses: Vec<FlashPulse>,
 }
 
 impl FrameState {
@@ -449,11 +463,13 @@ impl FrameState {
         Self {
             bytes,
             dirty: false,
+            pulses: Vec::new(),
         }
     }
 
     fn clear(&mut self) {
         self.bytes[1..].fill(0);
+        self.pulses.clear();
         self.dirty = true;
     }
 
@@ -520,6 +536,94 @@ impl FrameState {
         self.dirty = true;
     }
 
+    fn add_pulse_at(
+        &mut self,
+        start: Instant,
+        duration: Duration,
+        index: usize,
+        r: u8,
+        g: u8,
+        b: u8,
+    ) {
+        if index >= 16 {
+            return;
+        }
+        let end = start + duration.max(Duration::from_millis(1));
+        self.pulses.push(FlashPulse {
+            pad: index,
+            start,
+            end,
+            r: r & 0x7F,
+            g: g & 0x7F,
+            b: b & 0x7F,
+        });
+        self.dirty = true;
+    }
+
+    fn add_pulse(
+        &mut self,
+        delay: Duration,
+        duration: Duration,
+        index: usize,
+        r: u8,
+        g: u8,
+        b: u8,
+    ) {
+        self.add_pulse_at(Instant::now() + delay, duration, index, r, g, b);
+    }
+
+    fn clear_pulses(&mut self, now: Instant, include_active: bool) {
+        if include_active {
+            self.pulses.clear();
+        } else {
+            self.pulses.retain(|pulse| pulse.start <= now && now < pulse.end);
+        }
+        self.dirty = true;
+    }
+
+    fn refresh_pulses(&mut self, now: Instant) -> bool {
+        self.pulses.retain(|pulse| now < pulse.end);
+        self.pulses
+            .iter()
+            .any(|pulse| pulse.start <= now && now < pulse.end)
+    }
+
+    fn output_bytes(&self, now: Instant) -> [u8; OUTPUT_REPORT_LEN] {
+        let mut bytes = self.bytes;
+        for pulse in &self.pulses {
+            if pulse.start <= now && now < pulse.end {
+                let offset = 25 + 3 * pulse.pad;
+                let base = (bytes[offset + 1], bytes[offset + 2], bytes[offset]);
+                // White is the active-selection colour; do not mask it with
+                // a playback pulse.
+                if base != (127, 127, 127) {
+                    bytes[offset] = pulse.b & 0x7F;
+                    bytes[offset + 1] = pulse.r & 0x7F;
+                    bytes[offset + 2] = pulse.g & 0x7F;
+                }
+            }
+        }
+        bytes
+    }
+
+    fn next_pulse_wait(&self, now: Instant) -> Option<Duration> {
+        let mut next: Option<Instant> = None;
+        for pulse in &self.pulses {
+            let candidate = if pulse.start > now {
+                pulse.start
+            } else if now < pulse.end {
+                pulse.end
+            } else {
+                continue;
+            };
+            next = Some(match next {
+                Some(existing) if existing <= candidate => existing,
+                _ => candidate,
+            });
+        }
+        next.map(|deadline| deadline.saturating_duration_since(now))
+    }
+
     /// Map a 7-bit segment mask to one digit (mask bit order:
     /// g=1<<0, c=1<<1, b=1<<2, a=1<<3, f=1<<4, e=1<<5, d=1<<6).
     fn set_digit_mask(&mut self, digit: usize, mask: u8, dot: bool, value: u8) {
@@ -576,6 +680,16 @@ enum Command {
         offset: usize,
         value: u8,
     },
+    Pulse {
+        index: usize,
+        delay_ms: u64,
+        duration_ms: u64,
+        r: u8,
+        g: u8,
+        b: u8,
+    },
+    PulseReplace,
+    PulseClear,
     Clear,
     Resend,
     Ping,
@@ -617,6 +731,30 @@ fn parse_command(line: &str) -> Result<Command, String> {
         ["quit"] => Ok(Command::Quit),
         ["resend"] => Ok(Command::Resend),
         ["clear"] => Ok(Command::Clear),
+        ["pulsereplace"] => Ok(Command::PulseReplace),
+        ["pulseclear"] => Ok(Command::PulseClear),
+        ["pulse", index, delay, duration, r, g, b] => {
+            let delay_ms: u64 = delay
+                .parse()
+                .map_err(|_| format!("invalid pulse delay: {}", delay))?;
+            let duration_ms: u64 = duration
+                .parse()
+                .map_err(|_| format!("invalid pulse duration: {}", duration))?;
+            if delay_ms > 10_000 {
+                return Err(format!("pulse delay out of range: {}", delay));
+            }
+            if !(1..=2_000).contains(&duration_ms) {
+                return Err(format!("pulse duration out of range: {}", duration));
+            }
+            Ok(Command::Pulse {
+                index: parse_usize_range(index, 0, 15, "pad index")?,
+                delay_ms,
+                duration_ms,
+                r: parse_u8_127(r, "red")?,
+                g: parse_u8_127(g, "green")?,
+                b: parse_u8_127(b, "blue")?,
+            })
+        }
         ["pad", i, r, g, b] => Ok(Command::Pad {
             index: parse_usize_range(i, 0, 15, "pad index")?,
             r: parse_u8_127(r, "red")?,
@@ -671,6 +809,23 @@ fn apply_command(frame: &mut FrameState, cmd: &Command) -> Result<(), String> {
             *brightness,
         ),
         Command::Raw { offset, value } => frame.set_led(*offset, *value),
+        Command::Pulse {
+            index,
+            delay_ms,
+            duration_ms,
+            r,
+            g,
+            b,
+        } => frame.add_pulse(
+            Duration::from_millis(*delay_ms),
+            Duration::from_millis(*duration_ms),
+            *index,
+            *r,
+            *g,
+            *b,
+        ),
+        Command::PulseReplace => frame.clear_pulses(Instant::now(), false),
+        Command::PulseClear => frame.clear_pulses(Instant::now(), true),
         Command::Clear => frame.clear(),
         Command::Resend | Command::Ping | Command::Quit => {}
     }
@@ -803,6 +958,9 @@ struct HidRuntime {
     open_options: IOOptionBits,
     knob_values: Analog14,
     fader_values: Analog14,
+    pending_knobs: [Option<u16>; 4],
+    pending_faders: [Option<u16>; 4],
+    last_analog_flush: Instant,
 }
 
 impl HidRuntime {
@@ -829,8 +987,14 @@ impl HidRuntime {
             Some(state) => state,
             None => return,
         };
+        if self.initialized && state == self.prev {
+            // Some devices repeat input reports while idle; only schedule an
+            // output resend when actual control state changed.
+            return;
+        }
+        let was_initialized = self.initialized;
         self.mark_dirty();
-        if !self.initialized {
+        if !was_initialized {
             // First report after attach: adopt current analog/encoder
             // positions without emitting events.
             for index in 0..4 {
@@ -887,8 +1051,8 @@ impl HidRuntime {
                     index, state.knobs[index], value14, msb, cc14_pair(value14).0, lsb,
                     cc14_pair(value14).1
                 ));
-                if let Some(midi) = &self.midi {
-                    midi.cc14(self.channel, msb, lsb, value14);
+                if self.midi.is_some() {
+                    self.pending_knobs[index] = Some(value14);
                 }
             }
             if let Some(value14) = self.fader_values.update(index, state.faders[index]) {
@@ -898,12 +1062,12 @@ impl HidRuntime {
                     index, state.faders[index], value14, msb, cc14_pair(value14).0, lsb,
                     cc14_pair(value14).1
                 ));
-                if let Some(midi) = &self.midi {
-                    midi.cc14(self.channel, msb, lsb, value14);
+                if self.midi.is_some() {
+                    self.pending_faders[index] = Some(value14);
                 }
             }
         }
-        if self.prev.encoder != state.encoder {
+        if was_initialized && self.prev.encoder != state.encoder {
             let delta = encoder_delta(self.prev.encoder, state.encoder);
             if delta != 0 {
                 let relative = encoder_relative_cc(delta);
@@ -926,6 +1090,54 @@ impl HidRuntime {
                 midi.cc(self.channel, cc, 0);
             }
         }
+    }
+
+    fn has_pending_analog(&self) -> bool {
+        self.pending_knobs.iter().any(|value| value.is_some())
+            || self.pending_faders.iter().any(|value| value.is_some())
+    }
+
+    fn analog_wait(&self, now: Instant) -> Duration {
+        if !self.has_pending_analog() {
+            return MAX_LOOP_WAIT;
+        }
+        ANALOG_MIDI_INTERVAL
+            .saturating_sub(now.duration_since(self.last_analog_flush))
+    }
+
+    fn flush_pending_analog(&mut self, now: Instant, force: bool) {
+        if !self.has_pending_analog() {
+            return;
+        }
+        if !force
+            && now.duration_since(self.last_analog_flush) < ANALOG_MIDI_INTERVAL
+        {
+            return;
+        }
+        if let Some(midi) = &self.midi {
+            for index in 0..4 {
+                if let Some(value14) = self.pending_knobs[index].take() {
+                    midi.cc14(
+                        self.channel,
+                        knob_msb_cc(index),
+                        knob_lsb_cc(index),
+                        value14,
+                    );
+                }
+                if let Some(value14) = self.pending_faders[index].take() {
+                    midi.cc14(
+                        self.channel,
+                        fader_msb_cc(index),
+                        fader_lsb_cc(index),
+                        value14,
+                    );
+                }
+            }
+        } else {
+            self.pending_knobs = [None; 4];
+            self.pending_faders = [None; 4];
+        }
+        self.last_analog_flush = now;
     }
 
     fn attach(&mut self, device: IOHIDDeviceRef) {
@@ -955,6 +1167,9 @@ impl HidRuntime {
         self.initialized = false;
         self.knob_values = Analog14::new();
         self.fader_values = Analog14::new();
+        self.pending_knobs = [None; 4];
+        self.pending_faders = [None; 4];
+        self.last_analog_flush = Instant::now() - ANALOG_MIDI_INTERVAL;
         self.down_cc.clear();
         self.mark_dirty();
         if self.verbose {
@@ -1443,10 +1658,16 @@ unsafe fn setup_manager(runtime_ptr: *mut HidRuntime) -> Result<(), String> {
     Ok(())
 }
 
-fn current_frame_bytes(shared: &Shared) -> [u8; OUTPUT_REPORT_LEN] {
+fn pulse_status(shared: &Shared, now: Instant) -> (bool, Option<Duration>) {
     match shared.frame.lock() {
-        Ok(frame) => frame.bytes,
-        Err(_) => FrameState::new().bytes,
+        Ok(frame) => (
+            frame
+                .pulses
+                .iter()
+                .any(|pulse| pulse.start <= now && now < pulse.end),
+            frame.next_pulse_wait(now),
+        ),
+        Err(_) => (false, None),
     }
 }
 
@@ -1543,6 +1764,9 @@ fn run_hid(options: Options) -> Result<(), String> {
         open_options: if options.seize { IO_HID_OPTIONS_SEIZE } else { 0 },
         knob_values: Analog14::new(),
         fader_values: Analog14::new(),
+        pending_knobs: [None; 4],
+        pending_faders: [None; 4],
+        last_analog_flush: Instant::now() - ANALOG_MIDI_INTERVAL,
     };
     let runtime_ptr = &mut runtime as *mut HidRuntime;
     unsafe {
@@ -1563,35 +1787,55 @@ fn run_hid(options: Options) -> Result<(), String> {
     }
     let frame_interval = frame_interval(options.fps);
     let mut last_write = Instant::now() - Duration::from_secs(2);
+    let mut last_pulse_active = false;
     while !should_stop(shared) {
+        let now = Instant::now();
         let dirty = shared.dirty.load(Ordering::SeqCst);
-        let since_last = Instant::now().duration_since(last_write);
-        let wait = if mode_writes_frames(options.mode) {
-            loop_wait(dirty, since_last, frame_interval)
+        let (active_pulse, pulse_wait) = pulse_status(shared, now);
+        let effective_dirty = dirty || active_pulse || last_pulse_active;
+        let frame_wait = if mode_writes_frames(options.mode) {
+            loop_wait(
+                effective_dirty,
+                now.duration_since(last_write),
+                frame_interval,
+            )
         } else {
             // Watch mode never writes frames, so there is no frame
             // deadline to wait for; keep the loop responsive to signals.
             MAX_LOOP_WAIT
         };
+        let mut wait = std::cmp::min(frame_wait, runtime.analog_wait(now));
+        if let Some(pulse_delay) = pulse_wait {
+            wait = std::cmp::min(wait, pulse_delay);
+        }
         unsafe {
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, wait.as_secs_f64(), 0);
         }
         let now = Instant::now();
-        let dirty = shared.dirty.load(Ordering::SeqCst);
-        if should_write_frame(
-            watch,
-            dirty,
-            now.duration_since(last_write),
-            frame_interval,
-        ) {
+        runtime.flush_pending_analog(now, false);
+        let mut frame_to_write = None;
+        if let Ok(mut frame) = shared.frame.lock() {
+            let active_pulse = frame.refresh_pulses(now);
+            let dirty_now = shared.dirty.load(Ordering::SeqCst);
+            let effective_dirty = dirty_now || active_pulse || last_pulse_active;
+            if should_write_frame(
+                watch,
+                effective_dirty,
+                now.duration_since(last_write),
+                frame_interval,
+            ) {
+                frame_to_write = Some(frame.output_bytes(now));
+                shared.dirty.store(false, Ordering::SeqCst);
+            }
+            last_pulse_active = active_pulse;
+        }
+        if let Some(bytes) = frame_to_write {
             if let Some(device) = runtime.device {
-                let bytes = current_frame_bytes(shared);
                 if let Err(error) = write_report(device, &bytes) {
                     if options.verbose {
                         eprintln!("write error: {}", error);
                     }
                 }
-                shared.dirty.store(false, Ordering::SeqCst);
                 last_write = now;
             }
         }
@@ -2025,6 +2269,9 @@ mod tests {
             open_options: 0,
             knob_values: Analog14::new(),
             fader_values: Analog14::new(),
+            pending_knobs: [None; 4],
+            pending_faders: [None; 4],
+            last_analog_flush: Instant::now() - ANALOG_MIDI_INTERVAL,
         }
     }
 
@@ -2052,4 +2299,66 @@ mod tests {
             frame_interval(60)
         ));
     }
+    #[test]
+    fn parses_pulse_commands() {
+        assert!(matches!(
+            parse_command("pulse 3 120 50 0 127 0"),
+            Ok(Command::Pulse {
+                index: 3,
+                delay_ms: 120,
+                duration_ms: 50,
+                r: 0,
+                g: 127,
+                b: 0
+            })
+        ));
+        assert!(matches!(parse_command("pulsereplace"), Ok(Command::PulseReplace)));
+        assert!(matches!(parse_command("pulseclear"), Ok(Command::PulseClear)));
+        assert!(parse_command("pulse 16 0 50 0 127 0").is_err());
+        assert!(parse_command("pulse 1 20000 50 0 127 0").is_err());
+        assert!(parse_command("pulse 1 0 0 0 127 0").is_err());
+        assert!(parse_command("pulse 1 0 50 0 128 0").is_err());
+    }
+
+    #[test]
+    fn pulse_overrides_pad_until_deadline_without_masking_white() {
+        let mut frame = FrameState::new();
+        frame.set_pad(1, 0, 0, 127);
+        frame.set_pad(2, 127, 127, 127);
+        let base = Instant::now();
+        frame.add_pulse_at(base, Duration::from_millis(50), 1, 0, 127, 0);
+        frame.add_pulse_at(base, Duration::from_millis(50), 2, 0, 127, 0);
+        let active = frame.output_bytes(base + Duration::from_millis(10));
+        let offset1 = 25 + 3;
+        assert_eq!((active[offset1 + 1], active[offset1 + 2], active[offset1]), (0, 127, 0));
+        let offset2 = 25 + 6;
+        assert_eq!((active[offset2 + 1], active[offset2 + 2], active[offset2]), (127, 127, 127));
+        let after = frame.output_bytes(base + Duration::from_millis(60));
+        assert_eq!((after[offset1 + 1], after[offset1 + 2], after[offset1]), (0, 0, 127));
+    }
+
+    #[test]
+    fn pulse_replace_keeps_active_and_drops_pending() {
+        let mut frame = FrameState::new();
+        let base = Instant::now();
+        frame.add_pulse_at(base, Duration::from_millis(50), 0, 0, 127, 0);
+        frame.add_pulse_at(base + Duration::from_millis(200), Duration::from_millis(50), 1, 0, 127, 0);
+        let now = base + Duration::from_millis(10);
+        frame.clear_pulses(now, false);
+        assert_eq!(frame.pulses.len(), 1);
+        assert_eq!(frame.pulses[0].pad, 0);
+        frame.clear_pulses(now, true);
+        assert!(frame.pulses.is_empty());
+    }
+
+    #[test]
+    fn pulse_clear_and_refresh_prune_expired() {
+        let mut frame = FrameState::new();
+        let base = Instant::now();
+        frame.add_pulse_at(base, Duration::from_millis(50), 4, 0, 127, 0);
+        assert!(frame.refresh_pulses(base + Duration::from_millis(10)));
+        assert!(!frame.refresh_pulses(base + Duration::from_millis(60)));
+        assert!(frame.pulses.is_empty());
+    }
+
 }

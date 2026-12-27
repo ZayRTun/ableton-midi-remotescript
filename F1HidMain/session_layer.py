@@ -538,6 +538,7 @@ class SessionLayerHandler(LayerHandler):
     # -- mixer: volumes and sends --------------------------------------------
 
     def _handle_volume_fader(self, index, cc):
+        self._refresh_window_if_tracks_changed()
         track_state = self._lane_track_state(index)
         if track_state is None:
             return
@@ -573,12 +574,13 @@ class SessionLayerHandler(LayerHandler):
             return
         code = track_volume_display_code(target_norm)
         self._context.display.show(code)
-        self._context.show_info(
+        self._context.show_control_info(
             "F1: %s Volume — %d"
             % (self._track_label(track_state, track_index), code)
         )
 
     def _handle_send_knob(self, index, cc):
+        self._refresh_window_if_tracks_changed()
         if self._send_count() <= 0:
             self._context.show_info(NO_SENDS_MESSAGE)
             return
@@ -629,7 +631,7 @@ class SessionLayerHandler(LayerHandler):
         # Sends are uncapped: the full 0-127 range is writable.
         code = int(round(target_norm * MIDI_CC_MAX))
         self._context.display.show(code)
-        self._context.show_info(
+        self._context.show_control_info(
             "F1: %s %s — %d"
             % (self._track_label(track_state, track_index), send_name, code)
         )
@@ -703,6 +705,18 @@ class SessionLayerHandler(LayerHandler):
             self._send_index = clamped
             self._reset_mixer_scaling(faders=False, knobs=True)
 
+    def _refresh_window_if_tracks_changed(self):
+        backend = self._context.backend
+        getter = getattr(backend, "session_track_identities", None)
+        if callable(getter) and self._window_state is not None:
+            try:
+                identities = getter(self._track_offset, WINDOW_WIDTH)
+            except Exception:
+                identities = None
+            if identities == self._lane_identities:
+                return
+        self._refresh_window()
+
     def _lane_track_state(self, lane):
         state = self._window_state
         if state is None or lane >= len(state.tracks):
@@ -758,9 +772,10 @@ class SessionLayerHandler(LayerHandler):
 
     def render_pads(self, surface):
         state = self._window_state
+        blink_on = self._context.blink_on()
         for index in range(WINDOW_WIDTH * WINDOW_HEIGHT):
             surface.set_pad_colour(
-                index, self._clip_pad_colour(index, state)
+                index, self._clip_pad_colour(index, state, blink_on)
             )
 
     def render_bottom_leds(self, surface):
@@ -782,14 +797,15 @@ class SessionLayerHandler(LayerHandler):
                 led = LedState.OFF
             surface.set_bottom_leds(lane + 1, led, led)
 
-    def _clip_pad_colour(self, index, state):
+    def _clip_pad_colour(self, index, state, blink_on=None):
         row, column = divmod(index, WINDOW_WIDTH)
         if state is None:
             return PadColour.OFF
         slot = self._slot_at(state, row, column)
         if slot is None or not slot.has_slot or not slot.has_clip:
             return PadColour.OFF
-        blink_on = self._context.blink_on()
+        if blink_on is None:
+            blink_on = self._context.blink_on()
         if slot.is_recording or (
             slot.is_triggered and slot.will_record_on_start
         ):

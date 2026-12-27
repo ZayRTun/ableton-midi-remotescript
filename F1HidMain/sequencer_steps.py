@@ -1325,10 +1325,12 @@ class StepsSubMode(LayerHandler):
         event_notes = self._raw_event_notes(global_index)
         selection = self._model.active_selection
         selected = () if selection is None else selection.notes
+        if self._model.track_mode is TrackMode.DRUM:
+            # Drum voice pick works on any unedited occupied step, including a
+            # lit/matched step, and cycles starting from the active voice.
+            return bool(drum_pick_candidates(event_notes, selected))
         if not is_dim_occupied_event(event_notes, selected):
             return False
-        if self._model.track_mode is TrackMode.DRUM:
-            return bool(drum_pick_candidates(event_notes, selected))
         return self._model.track_mode is TrackMode.MELODIC
 
     def _dim_pick_can_cycle(self):
@@ -1400,13 +1402,8 @@ class StepsSubMode(LayerHandler):
             self._held_step_clear_on_release = False
         self._dim_pick_index = index
         self._announce_dim_pick(selection)
-        audition_pitches = tuple(
-            sorted({int(item.pitch) for item in event_notes})
-        )
-        if audition_pitches:
-            self._model.audition_selection(
-                ActiveSelection(notes=audition_pitches, pad_index=0)
-            )
+        # Audition only the chosen voice, not the whole layered stack.
+        self._model.audition_selection(selection)
         return True
 
     def _announce_dim_pick(self, selection):

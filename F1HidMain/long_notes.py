@@ -156,10 +156,24 @@ def is_dim_occupied_event(event_notes, selection_notes):
 
 
 def drum_pick_candidates(event_notes, active_notes=()):
-    """Sorted other drum voices present at a step for dim-pad picking."""
-    active = {int(pitch) for pitch in (active_notes or ())}
-    pitches = {int(note.pitch) for note in (event_notes or ())}
-    return tuple(sorted(pitches - active))
+    """Drum voices at a step in pick-cycle order.
+
+    The cycle starts at the currently active voice when that voice is present
+    at the step, then continues in ascending MIDI pitch order with wrap-around.
+    When the active voice is absent, the cycle starts at the lowest pitch.
+    All voices present at the step are included so a lit matched step can
+    cycle away from its current active voice too.
+    """
+    pitches = sorted({int(note.pitch) for note in (event_notes or ())})
+    if not pitches:
+        return ()
+    start = 0
+    for pitch in active_notes or ():
+        pitch = int(pitch)
+        if pitch in pitches:
+            start = pitches.index(pitch)
+            break
+    return tuple(pitches[start:] + pitches[:start])
 
 
 @dataclass(frozen=True)

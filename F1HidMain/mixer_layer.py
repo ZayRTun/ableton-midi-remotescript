@@ -301,7 +301,7 @@ class MixerLayerHandler(LayerHandler):
     # -- lane mixing ----------------------------------------------------------
 
     def _handle_volume_fader(self, index, cc):
-        self._refresh_window()
+        self._refresh_window_if_tracks_changed()
         track_state = self._lane_track_state(index)
         if track_state is None:
             return
@@ -335,12 +335,12 @@ class MixerLayerHandler(LayerHandler):
             return
         code = track_volume_display_code(target_norm)
         self._context.display.show(code)
-        self._context.show_info(
+        self._context.show_control_info(
             "F1: %s Volume — %d" % (self._track_label(track_state), code)
         )
 
     def _handle_pan_knob(self, index, cc):
-        self._refresh_window()
+        self._refresh_window_if_tracks_changed()
         track_state = self._lane_track_state(index)
         if track_state is None:
             return
@@ -373,7 +373,7 @@ class MixerLayerHandler(LayerHandler):
             return
         code = max(0, min(MIDI_CC_MAX, int(round(target_norm * MIDI_CC_MAX))))
         self._context.display.show(code)
-        self._context.show_info(
+        self._context.show_control_info(
             "F1: %s Pan — %d" % (self._track_label(track_state), code)
         )
 
@@ -516,6 +516,18 @@ class MixerLayerHandler(LayerHandler):
             if track_offset_changed or identities != self._lane_identities:
                 self._lane_identities = identities
                 self._reset_mixer_scaling(faders=True, knobs=True)
+
+    def _refresh_window_if_tracks_changed(self):
+        backend = self._context.backend
+        getter = getattr(backend, "session_track_identities", None)
+        if callable(getter) and self._window_state is not None:
+            try:
+                identities = getter(self._track_offset, WINDOW_WIDTH)
+            except Exception:
+                identities = None
+            if identities == self._lane_identities:
+                return
+        self._refresh_window()
 
     def _lane_track_state(self, lane):
         return self._track_at(self._window_state, lane)

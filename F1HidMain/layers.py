@@ -264,6 +264,10 @@ class LayerContext:
         self.display = display
         self.clock = clock
         self.show_info: Callable[[str], None] = lambda message: None
+        # High-rate knob/fader value feedback; surfaces may throttle it.
+        self.show_control_info: Callable[[str], None] = (
+            lambda message: self.show_info(message)
+        )
         self.report_error: Callable[[str], None] = lambda message: None
         self.refresh_feedback: Callable[[], None] = lambda: None
         self.session_highlight: Optional[
@@ -276,6 +280,10 @@ class LayerContext:
         # available F1Bridge or None. Log callback for diagnostics.
         self.bridge: Callable[[], object] = lambda: None
         self.log_message: Callable[[str], None] = lambda message: None
+        # Optional shared DeviceControls instance and target-clearing hook
+        # installed by the controller; direct handler tests create their own.
+        self.device_controls = None
+        self.clear_device_target: Callable[[], None] = lambda: None
         # Layers may consume the active modifier themselves for combo
         # gestures that controller dispatch does not infer (e.g. Steps
         # TYPE + S preset-parameter assignment). Suppresses only the

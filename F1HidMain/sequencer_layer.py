@@ -132,6 +132,11 @@ class SequencerLayerHandler(LayerHandler):
         else:
             self._steps.tick()
 
+    def tick_note_activity(self):
+        if self._mode == KEYS_MODE:
+            return self._keys.tick_note_activity()
+        return False
+
     # -- shared recording seams --------------------------------------------
 
     def recording_available(self):

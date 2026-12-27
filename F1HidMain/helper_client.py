@@ -27,6 +27,7 @@ HELPER_FILENAME = "f1-hid-helper"
 HELPER_STARTUP_TIMEOUT_SECONDS = 5.0
 HELPER_RESTART_INTERVAL_SECONDS = 2.0
 HELPER_PING_TIMEOUT_SECONDS = 1.0
+CONTROL_STATUS_MIN_INTERVAL_SECONDS = 0.04
 
 # Button LED names accepted by the helper's ``btn`` command.
 BUTTON_LED_NAMES = frozenset(
@@ -347,6 +348,18 @@ class F1HidSurface:
         self._last_restart_attempt = -restart_interval
         self._last_failure_log_at = -restart_interval
         self._down = False
+        self._last_control_status_at = -CONTROL_STATUS_MIN_INTERVAL_SECONDS
+        self._pending_control_status = None
+        self._pad_cache = {}
+        self._button_cache = {}
+        self._bottom_cache = {}
+        self._display_cache = None
+
+    def _reset_frame_cache(self):
+        self._pad_cache.clear()
+        self._button_cache.clear()
+        self._bottom_cache.clear()
+        self._display_cache = None
 
     def note_initial_start_failure(self):
         """Record a failed startup attempt so the first restart is rate-limited."""
@@ -364,6 +377,7 @@ class F1HidSurface:
 
     def _mark_down(self):
         self._down = True
+        self._reset_frame_cache()
         try:
             self._helper.close()
         except Exception:
@@ -404,9 +418,13 @@ class F1HidSurface:
         if len(rgb) != 3:
             return False
         red, green, blue = (_clamp7(channel) for channel in rgb)
-        return self._send(
-            "pad %d %d %d %d" % (index, red, green, blue)
-        )
+        line = "pad %d %d %d %d" % (index, red, green, blue)
+        if self._pad_cache.get(index) == line:
+            return True
+        sent = self._send(line)
+        if sent:
+            self._pad_cache[index] = line
+        return sent
 
     def set_button_led(self, name, state):
         token = str(name).lower()
@@ -415,7 +433,13 @@ class F1HidSurface:
         value = BUTTON_LED_BRIGHTNESS.get(state)
         if value is None:
             return False
-        return self._send("btn %s %d" % (token, value))
+        line = "btn %s %d" % (token, value)
+        if self._button_cache.get(token) == line:
+            return True
+        sent = self._send(line)
+        if sent:
+            self._button_cache[token] = line
+        return sent
 
     def set_bottom_leds(self, index, a, b):
         if not 1 <= index <= 4:
@@ -424,7 +448,13 @@ class F1HidSurface:
         second = BUTTON_LED_BRIGHTNESS.get(b)
         if first is None or second is None:
             return False
-        return self._send("bottom %d %d %d" % (index, first, second))
+        line = "bottom %d %d %d" % (index, first, second)
+        if self._bottom_cache.get(index) == line:
+            return True
+        sent = self._send(line)
+        if sent:
+            self._bottom_cache[index] = line
+        return sent
 
     def show_display(
         self,
@@ -439,22 +469,96 @@ class F1HidSurface:
             right_mask = _display_token_mask(right)
         except (KeyError, ValueError):
             return False
-        return self._send(
-            "disp %d %d %d %d %d"
-            % (
-                left_mask,
-                right_mask,
-                1 if left_dot else 0,
-                1 if right_dot else 0,
-                _clamp7(brightness),
-            )
+        line = "disp %d %d %d %d %d" % (
+            left_mask,
+            right_mask,
+            1 if left_dot else 0,
+            1 if right_dot else 0,
+            _clamp7(brightness),
         )
+        if self._display_cache == line:
+            return True
+        sent = self._send(line)
+        if sent:
+            self._display_cache = line
+        return sent
 
     def show_status(self, message):
+        self._pending_control_status = None
         self._show_status(message)
 
+    def show_control_status(self, message):
+        """Throttle high-rate knob/fader value updates to the Live status bar."""
+        now = time.monotonic()
+        if (
+            now - self._last_control_status_at
+            >= CONTROL_STATUS_MIN_INTERVAL_SECONDS
+        ):
+            self._last_control_status_at = now
+            self._pending_control_status = None
+            self._show_status(message)
+        else:
+            self._pending_control_status = message
+
+    def _flush_control_status(self):
+        pending = self._pending_control_status
+        if pending is None:
+            return
+        now = time.monotonic()
+        if (
+            now - self._last_control_status_at
+            < CONTROL_STATUS_MIN_INTERVAL_SECONDS
+        ):
+            return
+        self._pending_control_status = None
+        self._last_control_status_at = now
+        self._show_status(pending)
+
+    def schedule_flash_pulses(self, pulses):
+        """Replace pending helper-scheduled pad flashes.
+
+        ``pulses`` is an iterable of ``(pad_index, delay_ms, duration_ms,
+        r, g, b)``. Pending future pulses are replaced; already-active pulses
+        keep running until their own deadline, so high-rate note schedules
+        do not cut off a flash that just started.
+        """
+        if not self._send("pulsereplace"):
+            return False
+        sent = True
+        for pulse in pulses or ():
+            try:
+                index, delay_ms, duration_ms, red, green, blue = pulse
+                index = int(index)
+                delay_ms = max(0, min(10000, int(delay_ms)))
+                duration_ms = max(1, min(2000, int(duration_ms)))
+                red = _clamp7(red)
+                green = _clamp7(green)
+                blue = _clamp7(blue)
+            except (TypeError, ValueError):
+                continue
+            if not 0 <= index < PAD_COUNT:
+                continue
+            line = "pulse %d %d %d %d %d %d" % (
+                index,
+                delay_ms,
+                duration_ms,
+                red,
+                green,
+                blue,
+            )
+            sent = self._send(line) and sent
+            if not sent:
+                break
+        return sent
+
+    def clear_flash_pulses(self):
+        return self._send("pulseclear")
+
     def clear(self):
-        return self._send("clear")
+        sent = self._send("clear")
+        if sent:
+            self._reset_frame_cache()
+        return sent
 
     def resend(self):
         return self._send("resend")
@@ -496,6 +600,7 @@ class F1HidSurface:
         Returns True after a successful restart so the caller can resend
         the full feedback state.
         """
+        self._flush_control_status()
         if self._helper is None:
             return False
         try:
@@ -520,6 +625,7 @@ class F1HidSurface:
             return False
         if restarted:
             self._down = False
+            self._reset_frame_cache()
             self._log_message("F1HidMain: HID helper restarted")
             return True
         self._log_failure("F1HidMain: HID helper restart failed")

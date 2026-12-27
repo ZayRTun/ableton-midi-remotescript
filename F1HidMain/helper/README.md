@@ -4,7 +4,9 @@
 the `F1HidMain` script. The helper is deliberately dumb: it owns device
 enumeration, input decoding, hotplug, frame writing and debug CLI modes.
 All layers, SHIFT state, mappings, display glyphs and feedback semantics
-live in the Python script.
+live in the Python script, except that short Keys playback note pulses are
+scheduled ahead with the helper's 60 Hz loop so they stay beat-synced while
+Live's Python timer updates slower.
 
 - **Input:** HID reports are decoded and sent as MIDI CCs on the fixed
   single map below (default channel 12 zero-based) to a CoreMIDI
@@ -101,7 +103,10 @@ pair whenever the combined value changes.
 | `bottom <1-4> <led_a> <led_b>` | the two LED halves of bottom button S1-S4 |
 | `disp <left_mask> <right_mask> <left_dot> <right_dot> <brightness>` | 7-segment display |
 | `raw <1-80> <0-127>` | poke one output report byte for calibration |
-| `clear` | clear all pads, buttons and the display |
+| `pulse <pad> <delay_ms> <duration_ms> <r> <g> <b>` | schedule a temporary pad RGB pulse at 60 Hz; white base pads are not overridden |
+| `pulsereplace` | drop pending future pulses while keeping active pulses |
+| `pulseclear` | clear all pending and active pulses |
+| `clear` | clear all pads, buttons, pulses and the display |
 | `resend` | mark the frame dirty / write it now |
 | `ping` | print `PONG` on stdout |
 | `quit` | clear lights and exit |

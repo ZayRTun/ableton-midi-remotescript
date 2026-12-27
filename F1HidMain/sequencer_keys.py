@@ -15,9 +15,14 @@ modifiers, S3/S4 octave jumps, pad selection/audition with held-note
 tracking, and encoder push audition.
 """
 
-from .backend import ClipKind, TrackMode
-from .feedback import LedState
-from .safety import finite_float, safe_bool, safe_call
+from .backend import STEP_BEATS, ClipKind, TrackMode
+from .feedback import LedState, PadColour
+from .safety import (
+    finite_float,
+    safe_bool,
+    safe_call,
+    safe_float,
+)
 from .sequencer_state import (
     EMPTY_DRUM_PAD_MESSAGE,
     MISSING_BRIDGE_MESSAGE,
@@ -34,6 +39,9 @@ from .sequencer_state import (
 )
 
 KEYS_DISPLAY = "KE"
+NOTE_FLASH_SECONDS = 0.05
+FLASH_LOOKAHEAD_SECONDS = 0.75
+FLASH_MAX_PULSES = 64
 
 
 def keys_pad_index(local_index):
@@ -62,6 +70,10 @@ class KeysSubMode:
         self._type_pressed_at = None
         self._type_hold_triggered = False
         self._held_pads = {}
+        self._audition_flash_until = {}
+        self._clip_pulses_scheduled = False
+        self._last_highlighted = frozenset()
+        self._last_track_mode = None
 
     # -- observable state --------------------------------------------------
 
@@ -83,6 +95,7 @@ class KeysSubMode:
         previous = self._model.active_selection
         self._model.refresh()
         self._after_model_refresh(previous)
+        self._update_note_activity()
 
     def tick(self):
         changed = False
@@ -93,6 +106,8 @@ class KeysSubMode:
             changed = True
         if self._update_type_hold():
             changed = True
+        if self._update_note_activity():
+            changed = True
         if changed:
             self._context.refresh_feedback()
 
@@ -101,6 +116,8 @@ class KeysSubMode:
         self.cancel_type_gesture()
         self._overlay_active = False
         self._overlay_bank_index = None
+        self._clear_note_activity()
+        self._clear_clip_flash_pulses()
         self._model.clear_drum_page_display_override()
 
     def has_held_state(self):
@@ -150,9 +167,11 @@ class KeysSubMode:
             return
         local_index = keys_pad_index(hardware_index)
         notes = self._held_pads.pop(local_index, None)
-        if notes and self._model.bridge_available():
-            for note in notes:
-                self._model.send_note_off(note)
+        if notes:
+            if self._model.bridge_available():
+                for note in notes:
+                    self._model.send_note_off(note)
+            self._context.refresh_feedback()
 
     def _press_selection_pad(self, local_index):
         if local_index in self._held_pads:
@@ -195,6 +214,7 @@ class KeysSubMode:
             sent.append(note)
         if len(sent) == len(selection.notes):
             self._held_pads[local_index] = selection.notes
+            self._context.refresh_feedback()
             return
         for note in sent:
             self._model.send_note_off(note)
@@ -404,6 +424,7 @@ class KeysSubMode:
             return
         self._release_held_pads()
         self._overlay_active = True
+        self._clear_clip_flash_pulses()
         self._sync_overlay_bank()
         self._context.refresh_feedback()
         code = self._model.current_scale_code()
@@ -512,12 +533,236 @@ class KeysSubMode:
         if selection is None:
             self._context.report_error(NO_ACTIVE_SELECTION_MESSAGE)
             return
-        self._model.audition_selection(selection)
+        if not self._model.audition_selection(selection):
+            return
+        expiry = self._now() + NOTE_FLASH_SECONDS
+        for note in selection.notes:
+            self._audition_flash_until[int(note)] = expiry
+        self._context.refresh_feedback()
+
+    # -- playing / recent note activity -----------------------------------
+
+    def _in_keys_views(self):
+        return self._model.track_mode in (
+            TrackMode.MELODIC,
+            TrackMode.DRUM,
+        )
+
+    def _highlighted_pitches(self, now=None):
+        if not self._in_keys_views():
+            return frozenset()
+        now = self._now() if now is None else float(now)
+        pitches = set()
+        for note, expiry in self._audition_flash_until.items():
+            if expiry > now:
+                pitches.add(int(note))
+        # Pad-held notes stay lit for the whole hold (chord root holds all
+        # chord-tone pads). Release clears them immediately.
+        for notes in self._held_pads.values():
+            for note in notes or ():
+                pitches.add(int(note))
+        return frozenset(pitches)
+
+    def _clip_playback_state(self):
+        if not self._in_keys_views():
+            return None
+        backend = self._context.backend
+        if not safe_bool(getattr(backend, "song_is_playing", None)):
+            return None
+        if not safe_bool(
+            getattr(backend, "selected_clip_is_playing", None)
+        ):
+            return None
+        if self._model.clip_kind is not ClipKind.MIDI:
+            return None
+        notes = self._model.clip_notes
+        if not notes:
+            return None
+        position = safe_float(
+            getattr(
+                backend,
+                "selected_clip_playing_position",
+                lambda: 0.0,
+            ),
+            default=0.0,
+        )
+        loop_state = safe_call(
+            getattr(backend, "selected_clip_loop_state", None),
+            default=None,
+        )
+        looping = True
+        origin = 0.0
+        loop_length = None
+        if loop_state is not None:
+            looping = bool(getattr(loop_state, "looping", True))
+            if looping:
+                origin = finite_float(
+                    getattr(loop_state, "loop_start", 0.0), 0.0
+                )
+                end = finite_float(
+                    getattr(loop_state, "loop_end", 0.0), 0.0
+                )
+                if end > origin:
+                    loop_length = end - origin
+            else:
+                origin = finite_float(
+                    getattr(loop_state, "start_marker", 0.0), 0.0
+                )
+                end = finite_float(
+                    getattr(loop_state, "end_marker", 0.0), 0.0
+                )
+                if end > origin:
+                    loop_length = end - origin
+        if loop_length is None or loop_length <= 0.0:
+            loop_length = max(
+                STEP_BEATS, self._model.sequence_steps * STEP_BEATS
+            )
+        relative = position - origin
+        if looping:
+            relative = relative % loop_length
+        elif relative < 0.0 or relative > loop_length:
+            return None
+        return looping, loop_length, origin, relative, notes
+
+    def _visible_pitch_pads(self):
+        pads = {}
+        if self._overlay_active:
+            return pads
+        if self._in_melodic_keys():
+            for local_index in range(16):
+                note = self._model.melodic_note_at(local_index)
+                if note is None:
+                    continue
+                if self._model.pad_colour(local_index) == PadColour.WHITE:
+                    continue
+                pads[int(note)] = keys_pad_index(local_index)
+        elif self._in_drum_keys():
+            for local_index in range(16):
+                note = self._model.drum_note_for_pad(local_index)
+                if not self._model.drum_note_populated(note):
+                    continue
+                if self._model.pad_colour(local_index) == PadColour.WHITE:
+                    continue
+                pads[int(note)] = keys_pad_index(local_index)
+        return pads
+
+    def _upcoming_clip_flashes(self):
+        state = self._clip_playback_state()
+        if state is None:
+            return None
+        looping, loop_length, origin, relative, notes = state
+        pad_by_pitch = self._visible_pitch_pads()
+        if not pad_by_pitch:
+            return []
+        backend = self._context.backend
+        tempo = safe_call(
+            getattr(backend, "song_tempo", None), default=120.0
+        )
+        tempo = finite_float(tempo, 120.0)
+        if tempo <= 0.0:
+            tempo = 120.0
+        seconds_per_beat = 60.0 / tempo
+        lookahead_beats = FLASH_LOOKAHEAD_SECONDS / seconds_per_beat
+        duration_ms = max(1, int(round(NOTE_FLASH_SECONDS * 1000.0)))
+        red, green, blue = PadColour.NOTE_FLASH.rgb
+        pulses = []
+        for note in notes:
+            raw_pitch = getattr(note, "pitch", None)
+            if raw_pitch is None:
+                continue
+            pad = pad_by_pitch.get(int(raw_pitch))
+            if pad is None:
+                continue
+            duration = finite_float(
+                getattr(note, "duration", 0.0), 0.0
+            )
+            if duration <= 0.0:
+                continue
+            start_time = finite_float(
+                getattr(note, "start_time", 0.0), 0.0
+            ) - origin
+            if looping:
+                if not (0.0 <= start_time < loop_length):
+                    continue
+                if start_time >= relative:
+                    delta = start_time - relative
+                else:
+                    delta = loop_length - relative + start_time
+            else:
+                if start_time < 0.0 or start_time < relative:
+                    continue
+                delta = start_time - relative
+            if delta > lookahead_beats:
+                continue
+            delay_ms = int(
+                round(max(0.0, delta) * seconds_per_beat * 1000.0)
+            )
+            pulses.append(
+                (pad, delay_ms, duration_ms, red, green, blue)
+            )
+        pulses.sort(key=lambda item: (item[1], item[0]))
+        return pulses[:FLASH_MAX_PULSES]
+
+    def _clear_clip_flash_pulses(self, force=False):
+        if not self._clip_pulses_scheduled and not force:
+            return
+        surface = getattr(self._context, "surface", None)
+        clearer = getattr(surface, "clear_flash_pulses", None)
+        if callable(clearer):
+            clearer()
+        self._clip_pulses_scheduled = False
+
+    def _update_clip_flash_schedule(self):
+        surface = getattr(self._context, "surface", None)
+        scheduler = getattr(surface, "schedule_flash_pulses", None)
+        if not callable(scheduler):
+            return
+        pulses = self._upcoming_clip_flashes()
+        if pulses is None:
+            self._clear_clip_flash_pulses()
+            return
+        scheduler(pulses)
+        self._clip_pulses_scheduled = True
+
+    def _clear_note_activity(self):
+        self._audition_flash_until.clear()
+        self._last_highlighted = frozenset()
+
+    def _update_note_activity(self):
+        now = self._now()
+        mode = self._model.track_mode
+        if mode != self._last_track_mode:
+            self._last_track_mode = mode
+            self._clear_note_activity()
+            self._clear_clip_flash_pulses()
+        if not self._in_keys_views():
+            had_state = bool(
+                self._audition_flash_until
+                or self._clip_pulses_scheduled
+                or self._last_highlighted
+            )
+            self._clear_note_activity()
+            self._clear_clip_flash_pulses()
+            return had_state
+        for pitch, expiry in list(self._audition_flash_until.items()):
+            if expiry <= now:
+                del self._audition_flash_until[pitch]
+        self._update_clip_flash_schedule()
+        highlighted = self._highlighted_pitches(now)
+        if highlighted != self._last_highlighted:
+            self._last_highlighted = highlighted
+            return True
+        return False
+
+    def tick_note_activity(self):
+        return self._update_note_activity()
 
     # -- feedback ----------------------------------------------------------
 
     def render_pads(self, surface):
         active_root = self._model.current_root_pitch_class()
+        highlighted = self._highlighted_pitches()
+        self._last_highlighted = highlighted
         for local_index in range(16):
             hardware_index = keys_pad_index(local_index)
             if self._overlay_active:
@@ -526,6 +771,19 @@ class KeysSubMode:
                 )
             else:
                 colour = self._model.pad_colour(local_index)
+                note = None
+                if self._in_melodic_keys():
+                    note = self._model.melodic_note_at(local_index)
+                elif self._in_drum_keys():
+                    drum_note = self._model.drum_note_for_pad(local_index)
+                    if self._model.drum_note_populated(drum_note):
+                        note = drum_note
+                if (
+                    colour != PadColour.WHITE
+                    and note is not None
+                    and int(note) in highlighted
+                ):
+                    colour = PadColour.NOTE_FLASH
             surface.set_pad_colour(hardware_index, colour)
 
     def render_bottom_leds(self, surface):

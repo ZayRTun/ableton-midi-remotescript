@@ -122,11 +122,15 @@ class DeviceLayerHandler(LayerHandler):
 
     def __init__(self, context):
         super(DeviceLayerHandler, self).__init__(context)
-        self._device_controls = DeviceControls(context.backend)
+        self._device_controls = (
+            getattr(context, "device_controls", None)
+            or DeviceControls(context.backend)
+        )
         self._device_offset = 0
         self._bank_offset = 0
         self._devices = ()
         self._bank_count = 0
+        self._tick_count = 0
 
     # -- windows ----------------------------------------------------------
 
@@ -145,12 +149,18 @@ class DeviceLayerHandler(LayerHandler):
 
     def refresh(self):
         """Reload device context and clamp the window offsets."""
-        self._refresh_state()
+        self._refresh_state(force=True)
+
+    def refresh_device_context(self):
+        """Refresh the shared device/bank context for the SHIFT overlay."""
+        self._refresh_state(force=True)
 
     def tick(self):
         # The selected device can change externally (blue-hand moves,
-        # track selection), so the context and pads follow on every poll.
-        self._refresh_state()
+        # track selection), so context identity is checked on every poll;
+        # the full parameter/structure scan runs once per second.
+        self._tick_count += 1
+        self._refresh_state(force=self._tick_count % 20 == 0)
         self.render_pads(self._context.surface)
 
     def release_holds(self):
@@ -158,7 +168,7 @@ class DeviceLayerHandler(LayerHandler):
         # control positions persist so value scaling resumes cleanly.
         pass
 
-    def _refresh_state(self):
+    def _refresh_state(self, force=True):
         backend = self._context.backend
         self._devices = self._safe_call(
             backend.selected_track_devices, default=()
@@ -167,7 +177,7 @@ class DeviceLayerHandler(LayerHandler):
         # restores the remembered bank; the selected device follows
         # backend.selected_device()/selected track.
         self._device_controls.refresh_context(
-            TrackMode.NONE, None, selected_device_only=True
+            TrackMode.NONE, None, selected_device_only=True, force=force
         )
         self._bank_count = self._device_controls.bank_count
         self._clamp_offsets()
@@ -250,6 +260,15 @@ class DeviceLayerHandler(LayerHandler):
             return
         # Selecting a device updates Live's selection (and the shared
         # context every layer reads through backend.selected_device()).
+        # An active SHIFT target lock yields to an explicit device pick.
+        clear_target = getattr(
+            self._context, "clear_device_target", None
+        )
+        if callable(clear_target):
+            try:
+                clear_target()
+            except Exception:
+                pass
         self._refresh_state()
         self._context.refresh_feedback()
         self._context.display.show(slot + 1)
@@ -344,7 +363,9 @@ class DeviceLayerHandler(LayerHandler):
     def _toggle_selected_device(self):
         self._refresh_state()
         backend = self._context.backend
-        device = self._safe_call(backend.selected_device, default=None)
+        device = self._device_controls.context_device
+        if device is None:
+            device = self._safe_call(backend.selected_device, default=None)
         if device is None:
             self._context.show_info(NO_TRACK_DEVICES_MESSAGE)
             return
@@ -406,7 +427,7 @@ class DeviceLayerHandler(LayerHandler):
         if feedback is None:
             return
         self._context.display.show(feedback.display_value)
-        self._context.show_info(
+        self._context.show_control_info(
             "F1: %s — %s"
             % (feedback.parameter_name, feedback.value_label)
         )

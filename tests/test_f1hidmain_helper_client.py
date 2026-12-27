@@ -83,6 +83,30 @@ class FrameCommandTests(unittest.TestCase):
         self.surface.set_pad_colour(3, (10, 20, 30))
         self.assertEqual(self.helper.lines, ["pad 3 10 20 30"])
 
+    def test_flash_pulse_schedule_sends_replace_and_pulse_commands(self):
+        sent = self.surface.schedule_flash_pulses(
+            [
+                (3, 125, 50, 0, 127, 0),
+                (15, 0, 50, 0, 127, 0),
+                (99, 10, 50, 0, 127, 0),
+            ]
+        )
+        self.assertTrue(sent)
+        self.assertEqual(
+            self.helper.lines,
+            [
+                "pulsereplace",
+                "pulse 3 125 50 0 127 0",
+                "pulse 15 0 50 0 127 0",
+            ],
+        )
+        self.assertTrue(self.surface.schedule_flash_pulses([]))
+        self.assertTrue(self.surface.clear_flash_pulses())
+        self.assertEqual(
+            self.helper.lines[-2:],
+            ["pulsereplace", "pulseclear"],
+        )
+
     def test_pad_colour_ignores_out_of_range_index(self):
         self.surface.set_pad_colour(-1, PadColour.WHITE)
         self.surface.set_pad_colour(16, PadColour.WHITE)
@@ -154,6 +178,52 @@ class FrameCommandTests(unittest.TestCase):
         self.surface.show_status("F1: hello")
         self.assertEqual(self.statuses, ["F1: hello"])
 
+    def test_repeated_frame_commands_are_deduplicated_until_changed(self):
+        self.surface.set_pad_colour(0, PadColour.WHITE)
+        self.surface.set_pad_colour(0, PadColour.WHITE)
+        self.surface.set_pad_colour(0, PadColour.OFF)
+        self.surface.set_button_led("SYNC", LedState.BRIGHT)
+        self.surface.set_button_led("SYNC", LedState.BRIGHT)
+        self.surface.set_button_led("SYNC", LedState.DIM)
+        self.surface.set_bottom_leds(1, LedState.DIM, LedState.OFF)
+        self.surface.set_bottom_leds(1, LedState.DIM, LedState.OFF)
+        self.surface.set_bottom_leds(2, LedState.BRIGHT, LedState.DIM)
+        self.surface.show_display("K", "E")
+        self.surface.show_display("K", "E")
+        self.surface.show_display("S", "t")
+        self.assertEqual(
+            self.helper.lines,
+            [
+                "pad 0 127 127 127",
+                "pad 0 0 0 0",
+                "btn sync 127",
+                "btn sync 20",
+                "bottom 1 20 0",
+                "bottom 2 127 20",
+                "disp 55 121 0 0 127",
+                "disp 91 113 0 0 127",
+            ],
+        )
+        self.surface.clear()
+        # Clear resets the cache so the next state command is sent again.
+        self.surface.set_pad_colour(0, PadColour.OFF)
+        self.assertEqual(
+            self.helper.lines[-2:], ["clear", "pad 0 0 0 0"]
+        )
+
+    def test_control_status_is_throttled_and_poll_flushes_latest(self):
+        with mock.patch(
+            "F1HidMain.helper_client.time.monotonic",
+            side_effect=[10.0, 10.01, 10.05],
+        ):
+            self.surface.show_control_status("F1: P0 — 10")
+            self.surface.show_control_status("F1: P0 — 20")
+            self.assertEqual(self.statuses, ["F1: P0 — 10"])
+            self.surface.poll()
+        self.assertEqual(
+            self.statuses, ["F1: P0 — 10", "F1: P0 — 20"]
+        )
+
 
 class SurfaceRestartTests(unittest.TestCase):
     def setUp(self):
@@ -176,6 +246,22 @@ class SurfaceRestartTests(unittest.TestCase):
         self.surface.set_pad_colour(0, PadColour.WHITE)
         self.assertEqual(self.helper.lines, ["pad 0 127 127 127"])
         self.assertFalse(self.surface.poll())
+
+    def test_restart_clears_frame_cache_and_resends_same_state(self):
+        surface = F1HidSurface(
+            self.helper,
+            log_message=self.logs.append,
+            restart_interval=0.0,
+        )
+        surface.set_pad_colour(0, PadColour.WHITE)
+        self.assertEqual(self.helper.lines, ["pad 0 127 127 127"])
+        self.helper.running = False
+        self.assertTrue(surface.poll())
+        surface.set_pad_colour(0, PadColour.WHITE)
+        self.assertEqual(
+            self.helper.lines,
+            ["pad 0 127 127 127", "pad 0 127 127 127"],
+        )
 
     def test_poll_restart_is_rate_limited(self):
         surface = F1HidSurface(

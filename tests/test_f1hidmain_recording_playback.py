@@ -7,8 +7,11 @@ clip note-field preservation, F1Bridge discovery/audition/recording notes with
 missing-bridge error code 90, and shell rediscovery/record-context hooks.
 """
 
+import sys
+import types
 import unittest
 from enum import Enum
+from unittest import mock
 
 from F1HidMain.backend import (
     BAR_BEATS,
@@ -257,7 +260,156 @@ class RecordingPlaybackTestCase(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
+def _live12_recording_quantization_enum():
+    """Build a Boost.Python-like enum with Live 12's real rec_q_* names."""
+
+    class RecordingQuantizationEnum:
+        def __init__(self, name, value):
+            self.name = name
+            self.value = value
+
+        def __repr__(self):
+            return "RecordingQuantization.%s" % self.name
+
+    members = [
+        ("rec_q_no_q", 0),
+        ("rec_q_quarter", 1),
+        ("rec_q_eight", 2),
+        ("rec_q_eight_triplet", 3),
+        ("rec_q_eight_eight_triplet", 4),
+        ("rec_q_sixtenth", 5),
+        ("rec_q_sixtenth_triplet", 6),
+        ("rec_q_sixtenth_sixtenth_triplet", 7),
+        ("rec_q_thirtysecond", 8),
+    ]
+    for name, value in members:
+        setattr(
+            RecordingQuantizationEnum,
+            name,
+            RecordingQuantizationEnum(name, value),
+        )
+    RecordingQuantizationEnum.names = {
+        name: getattr(RecordingQuantizationEnum, name)
+        for name, _ in members
+    }
+    RecordingQuantizationEnum.values = {
+        value: getattr(RecordingQuantizationEnum, name)
+        for name, value in members
+    }
+    return RecordingQuantizationEnum
+
+
 class QuantizationCycleParityTests(RecordingPlaybackTestCase):
+    def test_live12_rec_q_enum_names_resolve_and_round_trip(self):
+        namespace = _live12_recording_quantization_enum()
+        live_module = types.SimpleNamespace(
+            Song=types.SimpleNamespace(
+                RecordingQuantization=namespace
+            )
+        )
+        mapping = (
+            (RecordQuantization.OFF, namespace.rec_q_no_q),
+            (RecordQuantization.QUARTER, namespace.rec_q_quarter),
+            (RecordQuantization.EIGHTH, namespace.rec_q_eight),
+            (
+                RecordQuantization.EIGHTH_TRIPLET,
+                namespace.rec_q_eight_triplet,
+            ),
+            (
+                RecordQuantization.EIGHTH_PLUS_EIGHTH_TRIPLET,
+                namespace.rec_q_eight_eight_triplet,
+            ),
+            (RecordQuantization.SIXTEENTH, namespace.rec_q_sixtenth),
+            (
+                RecordQuantization.SIXTEENTH_TRIPLET,
+                namespace.rec_q_sixtenth_triplet,
+            ),
+            (
+                RecordQuantization.SIXTEENTH_PLUS_SIXTEENTH_TRIPLET,
+                namespace.rec_q_sixtenth_sixtenth_triplet,
+            ),
+            (
+                RecordQuantization.THIRTY_SECOND,
+                namespace.rec_q_thirtysecond,
+            ),
+        )
+        song = types.SimpleNamespace(
+            midi_recording_quantization=namespace.rec_q_sixtenth
+        )
+        backend = LomLiveBackend(song)
+        with mock.patch.dict(sys.modules, {"Live": live_module}):
+            self.assertEqual(
+                backend.song_recording_quantization(),
+                RecordQuantization.SIXTEENTH,
+            )
+            for neutral, member in mapping:
+                self.assertTrue(
+                    backend.set_song_recording_quantization(neutral)
+                )
+                self.assertIs(song.midi_recording_quantization, member)
+                self.assertEqual(
+                    backend.song_recording_quantization(), neutral
+                )
+
+    def test_live12_enum_falls_back_to_current_value_type(self):
+        namespace = _live12_recording_quantization_enum()
+        song = types.SimpleNamespace(
+            midi_recording_quantization=namespace.rec_q_no_q
+        )
+        backend = LomLiveBackend(song)
+        # Without an importable Live module, the runtime value type still
+        # supplies the enum class.
+        with mock.patch.dict(sys.modules, {"Live": None}):
+            self.assertEqual(
+                backend.song_recording_quantization(),
+                RecordQuantization.OFF,
+            )
+            self.assertTrue(
+                backend.set_song_recording_quantization(
+                    RecordQuantization.THIRTY_SECOND
+                )
+            )
+        self.assertIs(
+            song.midi_recording_quantization,
+            namespace.rec_q_thirtysecond,
+        )
+
+    def test_quant_while_recording_with_live12_rec_q_enum(self):
+        namespace = _live12_recording_quantization_enum()
+        live_module = types.SimpleNamespace(
+            Song=types.SimpleNamespace(
+                RecordingQuantization=namespace
+            )
+        )
+        song, track, _, _ = make_drum_song()
+        original = namespace.rec_q_eight_eight_triplet
+        song.midi_recording_quantization = original
+        self.make_controller(song=song)
+        with mock.patch.dict(sys.modules, {"Live": live_module}):
+            self.tap("CAPTURE")
+            self.assertTrue(self.controller.recording)
+            self.assertIs(
+                song.midi_recording_quantization,
+                namespace.rec_q_sixtenth,
+            )
+            self.assertNotIn(
+                "failed to apply quantization",
+                "\n".join(self.logs),
+            )
+            self.surface.statuses.clear()
+            self.press("QUANT")
+            self.assertIs(
+                song.midi_recording_quantization,
+                namespace.rec_q_sixtenth_triplet,
+            )
+            self.assertEqual(
+                self.surface.statuses[-1],
+                "F1: Record quantization — 1/16T",
+            )
+            self.assertNotIn(RECORD_FAILED_MESSAGE, self.surface.statuses)
+            self.tap("CAPTURE")
+            self.assertIs(song.midi_recording_quantization, original)
+
     def test_quant_cycle_wraps_all_seven_codes_with_status(self):
         song, track, _, _ = make_drum_song()
         self.make_controller(song=song)

@@ -38,6 +38,9 @@ class FakeSurfaceOutput:
         self.clears = 0
         self.resends = 0
         self.ping_results = []
+        self.flash_pulses = []
+        self.flash_pulse_schedules = []
+        self.flash_pulse_clears = 0
 
     # -- SurfaceOutput protocol -------------------------------------------
 
@@ -70,6 +73,16 @@ class FakeSurfaceOutput:
 
     def ping(self):
         self.ping_results.append("ping")
+        return True
+
+    def schedule_flash_pulses(self, pulses):
+        self.flash_pulses = list(pulses)
+        self.flash_pulse_schedules.append(list(pulses))
+        return True
+
+    def clear_flash_pulses(self):
+        self.flash_pulses = []
+        self.flash_pulse_clears += 1
         return True
 
     # -- test helpers -----------------------------------------------------

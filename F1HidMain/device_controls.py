@@ -1,9 +1,13 @@
 """Context device parameters, curated banks, value scaling, and feedback."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .backend import DeviceParameter, TrackMode
-from .device_banks import PARAMETER_BANK_SIZE, resolve_device_banks
+from .device_banks import (
+    PARAMETER_BANK_SIZE,
+    ResolvedBank,
+    resolve_device_banks,
+)
 from .layer_helpers import (
     MIDI_CC_MAX,
     VALUE_SCALING_LATCH_TOLERANCE,
@@ -146,10 +150,34 @@ class DeviceControls:
         self._bank_index = 0
         self._positions = [None] * CONTROL_COUNT
         self._engaged = [False] * CONTROL_COUNT
+        self._target_override = None
 
     @property
     def bank_number(self) -> int:
         return self._bank_index + 1 if self._banks else 0
+
+    @property
+    def context_track(self):
+        return self._track
+
+    @property
+    def context_device(self):
+        return self._device
+
+    @property
+    def has_target_override(self) -> bool:
+        return self._target_override is not None
+
+    def set_target(self, track, device) -> None:
+        """Pin device controls to a locked track/device pair."""
+        if track is None or device is None:
+            self._target_override = None
+        else:
+            self._target_override = (track, device)
+
+    def clear_target(self) -> None:
+        """Return device controls to the current Live context device."""
+        self._target_override = None
 
     @property
     def bank_count(self) -> int:
@@ -164,12 +192,13 @@ class DeviceControls:
     def reset_value_scaling(self) -> None:
         self._engaged = [False] * CONTROL_COUNT
 
-    def refresh_context(
+    def resolve_context(
         self,
         track_mode: TrackMode,
         active_selection,
         selected_device_only: bool = False,
-    ) -> None:
+    ):
+        """Resolve the live context track/device, ignoring a target lock."""
         track = safe_call(self._backend.selected_track)
         if selected_device_only:
             device = safe_call(self._backend.selected_device)
@@ -188,6 +217,43 @@ class DeviceControls:
             device = safe_call(self._backend.selected_device)
         else:
             device = None
+        return track, device
+
+    def ensure_context(
+        self,
+        track_mode: TrackMode,
+        active_selection,
+        selected_device_only: bool = False,
+    ) -> None:
+        """Refresh context only when the track/device identity changed.
+
+        High-rate knob/fader events call this instead of re-reading every
+        LOM parameter on each 12-bit HID update. Cached parameter values are
+        updated after each write; explicit refreshes rebuild the structure.
+        """
+        self.refresh_context(
+            track_mode,
+            active_selection,
+            selected_device_only,
+            force=False,
+        )
+
+    def refresh_context(
+        self,
+        track_mode: TrackMode,
+        active_selection,
+        selected_device_only: bool = False,
+        force: bool = True,
+    ) -> None:
+        if self._target_override is not None:
+            track, device = self._target_override
+        else:
+            track, device = self.resolve_context(
+                track_mode, active_selection, selected_device_only
+            )
+        key = self._context_key_for(track, device)
+        if not force and key == self._context_key:
+            return
         parameters = (
             safe_call(
                 lambda: tuple(self._backend.device_parameters(device)),
@@ -208,7 +274,6 @@ class DeviceControls:
             )
             for parameter in parameters
         )
-        key = self._context_key_for(track, device)
         context_changed = key != self._context_key
         structure_changed = (
             not context_changed
@@ -354,7 +419,7 @@ class DeviceControls:
         cc = max(0, min(MIDI_CC_MAX, cc))
         previous_cc = self._positions[control_index]
         self._positions[control_index] = cc
-        self.refresh_context(
+        self.ensure_context(
             track_mode, active_selection, selected_device_only
         )
         parameter = self._parameter_for_control(control_index)
@@ -543,7 +608,31 @@ class DeviceControls:
         )
         if not written:
             report_status(PARAMETER_WRITE_FAILED_MESSAGE)
-        return written
+            return False
+        self._cache_parameter_value(parameter, value)
+        return True
+
+    def _cache_parameter_value(
+        self, parameter: DeviceParameter, value: float
+    ) -> None:
+        updated = replace(parameter, value=float(value))
+        self._parameters = tuple(
+            updated if item.index == parameter.index else item
+            for item in self._parameters
+        )
+        self._banks = tuple(
+            ResolvedBank(
+                bank.name,
+                tuple(
+                    updated
+                    if item is not None
+                    and item.index == parameter.index
+                    else item
+                    for item in bank.parameters
+                ),
+            )
+            for bank in self._banks
+        )
 
 
 def _parameter_range(parameter: DeviceParameter) -> tuple[float, float]:

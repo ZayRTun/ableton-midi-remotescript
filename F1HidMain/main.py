@@ -25,7 +25,7 @@ from _Framework.InputControlElement import MIDI_CC_TYPE
 from .backend import LomLiveBackend
 from .control_map import REGISTERED_CCS, MIDI_CHANNEL, ControlTranslator
 from .controller import HidController
-from .events import Refresh
+from .events import FaderValue, KnobValue, Refresh
 from .helper_client import (
     F1HidHelper,
     F1HidSurface,
@@ -33,6 +33,9 @@ from .helper_client import (
 )
 
 POLL_INTERVAL_SECONDS = 0.05
+ANALOG_FLUSH_INTERVAL_SECONDS = 0.016
+ANALOG_MIN_INTERVAL_SECONDS = 0.016
+SONG_TIME_TICK_MIN_INTERVAL_SECONDS = 0.08
 
 
 class F1HidMain(ControlSurface):
@@ -48,6 +51,10 @@ class F1HidMain(ControlSurface):
         with self.component_guard():
             self._register_controls()
         self._translator = ControlTranslator()
+        self._pending_analog = {}
+        self._last_analog_dispatch = -ANALOG_MIN_INTERVAL_SECONDS
+        self._analog_task = None
+        self._last_controller_tick_at = -1.0
         self._helper = self._create_helper()
         self._output = F1HidSurface(
             self._helper,
@@ -131,10 +138,38 @@ class F1HidMain(ControlSurface):
             )
             if event is None:
                 return
+            if isinstance(event, (KnobValue, FaderValue)):
+                self._queue_analog_event(event)
+                return
             self._ensure_bridge()
             self._controller.handle(event)
         except Exception as error:
             self._log_callback_error("control", error)
+
+    def _queue_analog_event(self, event):
+        """Coalesce high-rate 12-bit knob/fader events to ~60 Hz."""
+        key = (type(event).__name__, event.index)
+        self._pending_analog[key] = event
+        now = time.monotonic()
+        if now - self._last_analog_dispatch >= ANALOG_MIN_INTERVAL_SECONDS:
+            self._flush_pending_analog(now)
+
+    def _flush_pending_analog(self, now=None):
+        if not self._pending_analog:
+            return
+        pending = list(self._pending_analog.values())
+        self._pending_analog.clear()
+        self._last_analog_dispatch = (
+            time.monotonic() if now is None else now
+        )
+        for event in pending:
+            try:
+                if self._disconnected or self._controller is None:
+                    return
+                self._ensure_bridge()
+                self._controller.handle(event)
+            except Exception as error:
+                self._log_callback_error("analog", error)
 
     # -- native session highlight ------------------------------------------
 
@@ -227,6 +262,21 @@ class F1HidMain(ControlSurface):
                 Task.run(self._poll_playback),
             )
         )
+        self._analog_task = self._tasks.add(
+            Task.loop(
+                Task.wait(ANALOG_FLUSH_INTERVAL_SECONDS),
+                Task.run(self._fast_tick),
+            )
+        )
+
+    def _fast_tick(self):
+        self._flush_pending_analog()
+        if self._disconnected or self._controller is None:
+            return
+        try:
+            self._controller.tick_keys_notes()
+        except Exception as error:
+            self._log_callback_error("keys_notes", error)
 
     def _poll_playback(self):
         try:
@@ -237,19 +287,21 @@ class F1HidMain(ControlSurface):
                     self._controller.resend_all_feedback()
             except Exception as error:
                 self._log_callback_error("hid_poll", error)
+            self._last_controller_tick_at = time.monotonic()
             self._controller.tick()
         except Exception as error:
             self._log_callback_error("poll", error)
 
     def _stop_poll(self):
-        task = self._poll_task
-        self._poll_task = None
-        if task is None:
-            return
-        try:
-            task.kill()
-        except Exception:
-            pass
+        for name in ("_poll_task", "_analog_task"):
+            task = getattr(self, name)
+            setattr(self, name, None)
+            if task is not None:
+                try:
+                    task.kill()
+                except Exception:
+                    pass
+        self._pending_analog.clear()
 
     # -- transport listeners ------------------------------------------------------------
 
@@ -451,6 +503,13 @@ class F1HidMain(ControlSurface):
             if self._disconnected:
                 return
             if self._controller is not None:
+                now = time.monotonic()
+                if (
+                    now - self._last_controller_tick_at
+                    < SONG_TIME_TICK_MIN_INTERVAL_SECONDS
+                ):
+                    return
+                self._last_controller_tick_at = now
                 self._controller.tick()
         except Exception as error:
             self._log_callback_error("song_time", error)
@@ -481,6 +540,11 @@ class F1HidMain(ControlSurface):
                 return
             if self._controller is not None:
                 self._controller.refresh_transport_led()
+                # Schedule/clear upcoming Keys playback flashes immediately
+                # on start/stop edges; then let the next song-time event
+                # update playhead/transport.
+                self._controller.tick_keys_notes()
+                self._last_controller_tick_at = -1.0
         except Exception as error:
             self._log_callback_error("transport", error)
 

@@ -135,6 +135,63 @@ Interpretation:
 - These numbers leave ample headroom under the 16 ms 60 Hz frame budget, but
   real Live LOM write and CoreMIDI costs are not measured by this benchmark.
 
+## 3b. UI responsiveness hardening (2026-12-25)
+
+Real-F1/Live testing showed Live UI lag while turning Drift knobs. The
+high-rate HID report stream was being forwarded one-for-one to 14-bit MIDI,
+and each Python event re-read every device parameter, wrote the Live
+parameter, updated the display, and updated Live's status bar.
+
+The hardening changes are:
+
+- The Rust helper coalesces knob/fader MIDI updates to ~60 Hz (latest value
+  wins) and skips output resends when an input report repeats unchanged
+  state. Pads, buttons and the encoder stay immediate.
+- The Live shell coalesces analog events to ~60 Hz, throttles the song-time
+  listener so it does not duplicate the poll tick, and relies on one
+  controller tick per poll interval. Live's `_Framework.Defaults.TIMER_DELAY`
+  is 0.1 s, so these `Task` loops effectively run on Live's ~10 Hz
+  `update_display` cadence, not a 20 Hz/60 Hz Python cadence.
+- `DeviceControls` caches parameter context and only does a full Live
+  parameter/bank scan on device/track changes, explicit refresh, or a 1 s
+  safety refresh; knob writes update the cached value locally.
+- `F1HidSurface` deduplicates unchanged pad, button, bottom-LED and display
+  commands and resets its cache on clear/helper restart. This removes most
+  repeated per-tick helper pipe writes.
+- Session/Mixer analog faders/knobs use a cheap track-identity check instead
+  of re-reading the full 4x4 Session Window on every event; their feedback
+  status updates use the throttled `show_control_status` path.
+
+Python suite: 1412 tests OK; Rust helper: 17 tests OK.
+
+## 3c. Beat-synced Keys clip flashes (2026-12-25)
+
+Manual F1/Live testing showed that fast hi-hat note flashes in Drum Keys
+looked random while slower kick/snare flashes looked synced. The cause was
+the Python timer cadence: Live's `_Framework` calls `update_display()` with
+`Defaults.TIMER_DELAY = 0.1` s, so both the main poll task and the added
+fast task effectively ran at ~10 Hz. Even with playback-position crossing,
+an onset could be painted up to ~100 ms late, which is very visible on
+16th-note hi-hats.
+
+Fix:
+
+- Keep Keys clip flash timing out of the slow Python paint loop. Upcoming
+  clip note onsets (within a ~0.75 s lookahead, converted from beats using
+  `Song.tempo`) are sent to the Rust helper on each tick.
+- The helper stores pulse deadlines (`pulse`, `pulsereplace`,
+  `pulseclear`), wakes its loop at the next pulse transition, and renders
+  the 50 ms green pulse directly on its 60 Hz output frames. Active pulses
+  continue while pending future pulses are replaced by fresh lookahead
+  data, so re-anchoring does not cut off a flash.
+- The helper never overrides a white pad, preserving the active-selection
+  indicator.
+- Pad-held chord notes remain lit by the Python render while the root pad
+  is held and clear immediately on release; only clip playback pulses use
+  the helper scheduler.
+
+Python suite: 1420 tests OK; Rust helper: 21 tests OK.
+
 ## 4. What is not measured automatically
 
 - Physical input -> IAC MIDI -> Live -> feedback latency. The worktree helper

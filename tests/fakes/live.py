@@ -778,6 +778,7 @@ class FakeSong:
         return_tracks=None,
         application_view=None,
     ):
+        self.tempo = 120.0
         self._root_note = int(root_note)
         self._scale_name = str(scale_name)
         self.scale_catalog = scale_catalog

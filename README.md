@@ -17,6 +17,11 @@ macOS.
   V2 domain feature set (clip grid/mixer, device banks/takeover, scale/
   chords/Melodic and Drum Keys, 64-step editing, long notes, dim-pad pick,
   TYPE+S presets, page copy, recording/playback, live-show safeguards).
+  The global SHIFT overlay adds four device-target lock pads and direct
+  parameter-bank pads 1–8; selecting a target or bank in Session/Mixer
+  switches K/F into device-control mode until the active layer pad is
+  pressed again. Drum voice pick cycles all voices at a held unedited step
+  starting from the active voice and auditions only the selected voice.
   Install it as a separate Control Surface row with Input
   `IAC Driver (Bus 1)` and Output `None`. The old `F1Main` package,
   template and tests remain untouched and should be disabled while

@@ -85,6 +85,9 @@ KEY_FIFTH_DIM_RGB = (32, 0, 32)
 KEY_SEVENTH_RGB = (96, 0, 127)
 KEY_SEVENTH_DIM_RGB = (24, 0, 32)
 KEY_DIM_BLUE_RGB = (0, 0, 48)
+# Keys note-on flash: bright green is reserved for playing-note feedback and
+# stays distinct from the white active-selection pad and all role colours.
+NOTE_FLASH_RGB = (0, 127, 0)
 
 # Drum Keys view: populated pads that are not in the selected clip
 # stay dim blue; populated pads present in the clip show a dim green presence

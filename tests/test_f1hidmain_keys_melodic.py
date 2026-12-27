@@ -1967,6 +1967,184 @@ class LayerDeclarationTests(KeysTestCase):
         self.assertEqual(len(set(pad_actions)), 16)
 
 
+class NoteActivityTests(KeysTestCase):
+    def test_chord_root_hold_lights_chord_tones_until_release(self):
+        song, track, device, params = make_song(
+            scale_catalog=CATALOG_BASIC
+        )
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_chords()
+        root_pad = keys_pad_index(0)
+        third_pad = keys_pad_index(2)
+        fifth_pad = keys_pad_index(4)
+        other_pad = keys_pad_index(1)
+        self.assertNotEqual(self.surface.pad_colours[third_pad], PadColour.NOTE_FLASH)
+        self.assertNotEqual(self.surface.pad_colours[fifth_pad], PadColour.NOTE_FLASH)
+        self.pad_press(root_pad)
+        # C chord = C3 (60) + E3 (64) + G3 (67): active root stays white
+        # and the other chord-tone pads light green while root is held.
+        self.assertEqual(self.surface.pad_colours[root_pad], PadColour.WHITE)
+        self.assertEqual(self.surface.pad_colours[third_pad], PadColour.NOTE_FLASH)
+        self.assertEqual(self.surface.pad_colours[fifth_pad], PadColour.NOTE_FLASH)
+        self.assertNotEqual(self.surface.pad_colours[other_pad], PadColour.NOTE_FLASH)
+        # Chord-tone pads stay lit for the whole root hold.
+        self.clock.advance(0.5)
+        self.controller.tick()
+        self.assertEqual(self.surface.pad_colours[root_pad], PadColour.WHITE)
+        self.assertEqual(self.surface.pad_colours[third_pad], PadColour.NOTE_FLASH)
+        self.assertEqual(self.surface.pad_colours[fifth_pad], PadColour.NOTE_FLASH)
+        self.pad_release(root_pad)
+        self.assertEqual(self.surface.pad_colours[root_pad], PadColour.WHITE)
+        self.assertNotEqual(self.surface.pad_colours[third_pad], PadColour.NOTE_FLASH)
+        self.assertNotEqual(self.surface.pad_colours[fifth_pad], PadColour.NOTE_FLASH)
+        # Quick release still clears immediately; no tail.
+        self.pad_press(root_pad)
+        self.assertEqual(self.surface.pad_colours[third_pad], PadColour.NOTE_FLASH)
+        self.pad_release(root_pad)
+        self.assertNotEqual(self.surface.pad_colours[third_pad], PadColour.NOTE_FLASH)
+        self.assertNotEqual(self.surface.pad_colours[fifth_pad], PadColour.NOTE_FLASH)
+
+    def test_encoder_audition_flashes_chord_tones_briefly(self):
+        song, track, device, params = make_song(
+            scale_catalog=CATALOG_BASIC
+        )
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_chords()
+        self.pad_tap(keys_pad_index(2))
+        self.clock.advance(0.2)
+        self.controller.tick()
+        root_pad = keys_pad_index(2)
+        fifth_pad = keys_pad_index(4)
+        seventh_pad = keys_pad_index(6)
+        self.assertEqual(self.surface.pad_colours[root_pad], PadColour.WHITE)
+        self.assertNotEqual(self.surface.pad_colours[fifth_pad], PadColour.NOTE_FLASH)
+        self.assertNotEqual(self.surface.pad_colours[seventh_pad], PadColour.NOTE_FLASH)
+        self.tap("ENCODER_PUSH")
+        self.assertEqual(self.surface.pad_colours[root_pad], PadColour.WHITE)
+        self.assertEqual(self.surface.pad_colours[fifth_pad], PadColour.NOTE_FLASH)
+        self.assertEqual(self.surface.pad_colours[seventh_pad], PadColour.NOTE_FLASH)
+        self.clock.advance(0.2)
+        self.controller.tick()
+        self.assertEqual(self.surface.pad_colours[root_pad], PadColour.WHITE)
+        self.assertNotEqual(self.surface.pad_colours[fifth_pad], PadColour.NOTE_FLASH)
+        self.assertNotEqual(self.surface.pad_colours[seventh_pad], PadColour.NOTE_FLASH)
+
+    def test_clip_playback_schedules_short_note_pulses_without_active_white(self):
+        song, track, device, params = make_song(
+            scale_catalog=CATALOG_BASIC
+        )
+        clip = add_clip(
+            track,
+            notes=[
+                {"pitch": 60, "start_time": 0.0, "duration": 0.5, "velocity": 100},
+                {"pitch": 64, "start_time": 1.0, "duration": 0.5, "velocity": 100},
+                {"pitch": 67, "start_time": 2.0, "duration": 0.5, "velocity": 100},
+            ],
+        )
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        slot = track.clip_slots[0]
+        e_pad = keys_pad_index(2)
+        g_pad = keys_pad_index(4)
+        c_pad = keys_pad_index(0)
+        song.start_playing()
+        slot.is_playing = True
+        clip.playing_position = 0.9
+        self.controller.tick()
+        pulses = self.surface.flash_pulses
+        by_pad = {pulse[0]: pulse for pulse in pulses}
+        # E onset is 0.1 beat away at 120 BPM = 50 ms; G is 1.1 beats = 550 ms.
+        self.assertIn(e_pad, by_pad)
+        self.assertIn(g_pad, by_pad)
+        self.assertAlmostEqual(by_pad[e_pad][1], 50, delta=2)
+        self.assertAlmostEqual(by_pad[g_pad][1], 550, delta=2)
+        self.assertEqual(by_pad[e_pad][2], 50)
+        self.assertEqual(pad_rgb(by_pad[e_pad]), PadColour.NOTE_FLASH.rgb)
+        # Active selection pad is white, so it gets no pulse.
+        self.assertNotIn(c_pad, by_pad)
+        # Pulses are helper-rendered, not painted into the cached base frame.
+        self.assertNotEqual(self.surface.pad_colours[e_pad], PadColour.NOTE_FLASH)
+        # Stopping playback clears scheduled and active pulses immediately.
+        song.stop_playing()
+        slot.is_playing = False
+        self.controller.tick()
+        self.assertEqual(self.surface.flash_pulses, [])
+        self.assertGreaterEqual(self.surface.flash_pulse_clears, 1)
+
+    def test_fast_hihat_notes_schedule_multiple_synced_pulses(self):
+        song, track, device, params = make_song(
+            scale_catalog=CATALOG_BASIC
+        )
+        clip = add_clip(
+            track,
+            notes=[
+                {"pitch": 67, "start_time": 0.0, "duration": 0.01, "velocity": 100},
+                {"pitch": 67, "start_time": 0.25, "duration": 0.01, "velocity": 100},
+                {"pitch": 67, "start_time": 0.5, "duration": 0.01, "velocity": 100},
+            ],
+        )
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        slot = track.clip_slots[0]
+        g_pad = keys_pad_index(4)
+        song.start_playing()
+        slot.is_playing = True
+        clip.playing_position = 0.0
+        self.controller.tick()
+        delays = sorted(
+            pulse[1]
+            for pulse in self.surface.flash_pulses
+            if pulse[0] == g_pad
+        )
+        # 16th notes at 120 BPM = 125 ms apart; each gets a 50 ms pulse.
+        self.assertEqual(len(delays), 3)
+        self.assertAlmostEqual(delays[0], 0, delta=2)
+        self.assertAlmostEqual(delays[1], 125, delta=2)
+        self.assertAlmostEqual(delays[2], 250, delta=2)
+        for pulse in self.surface.flash_pulses:
+            if pulse[0] == g_pad:
+                self.assertEqual(pulse[2], 50)
+                self.assertEqual(pad_rgb(pulse), PadColour.NOTE_FLASH.rgb)
+
+    def test_clip_playback_in_chords_mode_pulses_chord_tone_pads(self):
+        song, track, device, params = make_song(
+            scale_catalog=CATALOG_BASIC
+        )
+        clip = add_clip(
+            track,
+            notes=[
+                {"pitch": 60, "start_time": 0.0, "duration": 1.0, "velocity": 100},
+                {"pitch": 64, "start_time": 0.0, "duration": 1.0, "velocity": 100},
+                {"pitch": 67, "start_time": 0.0, "duration": 1.0, "velocity": 100},
+            ],
+        )
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_chords()
+        c_pad = keys_pad_index(0)
+        e_pad = keys_pad_index(2)
+        g_pad = keys_pad_index(4)
+        song.start_playing()
+        track.clip_slots[0].is_playing = True
+        clip.playing_position = 0.0
+        self.controller.tick()
+        self.assertEqual(self.surface.pad_colours[c_pad], PadColour.WHITE)
+        flashed = {pulse[0] for pulse in self.surface.flash_pulses}
+        self.assertIn(e_pad, flashed)
+        self.assertIn(g_pad, flashed)
+        self.assertNotIn(c_pad, flashed)
+        song.stop_playing()
+        track.clip_slots[0].is_playing = False
+        self.controller.tick()
+        self.assertEqual(self.surface.flash_pulses, [])
+
+
+def pad_rgb(pulse):
+    return tuple(pulse[3:6])
+
+
 class StatusConventionTests(KeysTestCase):
     def test_info_and_error_status_prefixes(self):
         song, track, device, params = make_song(

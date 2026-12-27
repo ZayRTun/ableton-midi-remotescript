@@ -1,0 +1,651 @@
+"""Global SHIFT overlay tests: device targets and parameter banks.
+
+Covers the SHIFT overlay layout across all layers, device-target assignment,
+selection, two-second hold clearing, bank selection (up to eight banks),
+Miss key/fader device-control mode in Session/Mixer, SHIFT priority over a
+held step, and stale target cleanup.
+"""
+
+import unittest
+
+from F1HidMain.backend import LomLiveBackend
+from F1HidMain.controller import (
+    NO_BANK_SLOT_MESSAGE,
+    NO_DEVICE_TO_LOCK_MESSAGE,
+    TARGET_CLEAR_HOLD_SECONDS,
+    TARGET_STALE_MESSAGE_TEMPLATE,
+    HidController,
+)
+from F1HidMain.device_controls import NO_CONTEXT_DEVICE_MESSAGE
+from F1HidMain.events import (
+    ButtonPress,
+    ButtonRelease,
+    FaderValue,
+    KnobValue,
+    PadPress,
+    PadRelease,
+    Refresh,
+)
+from F1HidMain.feedback import PadColour
+from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
+from tests.fakes.live import (
+    FakeDevice,
+    FakeDeviceParameter,
+    FakeSong,
+    FakeTrack,
+)
+
+
+def make_track(name, device_name, parameter_count=8):
+    parameters = [
+        FakeDeviceParameter(
+            name="%s P%d" % (device_name, index),
+            value=0.5,
+            min=0.0,
+            max=1.0,
+        )
+        for index in range(parameter_count)
+    ]
+    device = FakeDevice(name=device_name, parameters=parameters)
+    track = FakeTrack(
+        name=name,
+        devices=[device],
+        clip_slots_count=1,
+    )
+    track.view.selected_device = device
+    return track, device, parameters
+
+
+class ShiftOverlayTestCase(unittest.TestCase):
+    def make_controller(self, tracks, selected_track=None):
+        self.tracks = list(tracks)
+        for track in self.tracks:
+            if track.view.selected_device is None and track.devices:
+                track.view.selected_device = track.devices[0]
+        self.song = FakeSong(tracks=self.tracks)
+        if selected_track is not None:
+            self.song.select_track(selected_track)
+        elif self.tracks:
+            self.song.select_track(self.tracks[0])
+        self.surface = FakeSurfaceOutput()
+        self.clock = FakeClock()
+        self.logs = []
+        self.backend = LomLiveBackend(self.song)
+        self.controller = HidController(
+            backend=self.backend,
+            surface=self.surface,
+            log_message=self.logs.append,
+            clock=self.clock,
+        )
+        return self.controller
+
+    def press(self, name):
+        self.controller.handle(ButtonPress(name=name))
+
+    def release(self, name):
+        self.controller.handle(ButtonRelease(name=name))
+
+    def tap(self, name):
+        self.press(name)
+        self.release(name)
+
+    def pad_press(self, index):
+        self.controller.handle(PadPress(index=index))
+
+    def pad_release(self, index):
+        self.controller.handle(PadRelease(index=index))
+
+    def pad_tap(self, index):
+        self.pad_press(index)
+        self.pad_release(index)
+
+    def knob(self, index, value):
+        self.controller.handle(KnobValue(index=index, value=value))
+
+    def fader(self, index, value):
+        self.controller.handle(FaderValue(index=index, value=value))
+
+    def tick(self, seconds=0.0):
+        if seconds:
+            self.clock.advance(seconds)
+        self.controller.tick()
+
+    def last_status(self):
+        return self.surface.statuses[-1] if self.surface.statuses else None
+
+    def select_layer(self, layer_index):
+        self.press("SHIFT")
+        self.pad_press(layer_index)
+        self.pad_release(layer_index)
+        self.release("SHIFT")
+
+    def enter_sequencer_keys(self):
+        self.select_layer(3)
+        self.assertEqual(self.controller.active_layer, "SEQUENCER")
+
+    def enter_sequencer_steps(self):
+        self.enter_sequencer_keys()
+        self.tap("BROWSE")
+
+
+class ShiftOverlayLayoutTests(ShiftOverlayTestCase):
+    def test_overlay_shows_layers_targets_and_banks_in_every_layer(self):
+        track, _device, _params = make_track(
+            "Track 1", "Device A", parameter_count=16
+        )
+        self.make_controller([track])
+        for layer_index, layer in enumerate(
+            ("SESSION", "MIXER", "DEVICE", "SEQUENCER")
+        ):
+            if self.controller.active_layer != layer:
+                self.select_layer(layer_index)
+            self.press("SHIFT")
+            # Top row layer pads.
+            for index in range(4):
+                if index == layer_index:
+                    expected = {
+                        "SESSION": PadColour.LAYER_SESSION,
+                        "MIXER": PadColour.LAYER_MIXER,
+                        "DEVICE": PadColour.LAYER_DEVICE,
+                        "SEQUENCER": PadColour.LAYER_SEQUENCER,
+                    }[layer]
+                else:
+                    expected = {
+                        "SESSION": PadColour.LAYER_SESSION_DIM,
+                        "MIXER": PadColour.LAYER_MIXER_DIM,
+                        "DEVICE": PadColour.LAYER_DEVICE_DIM,
+                        "SEQUENCER": PadColour.LAYER_SEQUENCER_DIM,
+                    }[("SESSION", "MIXER", "DEVICE", "SEQUENCER")[index]]
+                self.assertEqual(
+                    self.surface.pad_colours[index],
+                    expected,
+                    "%s layer pad %d" % (layer, index),
+                )
+            # Second row: four empty target slots.
+            for index in range(4, 8):
+                self.assertEqual(
+                    self.surface.pad_colours[index],
+                    PadColour.OFF,
+                    "%s target pad %d" % (layer, index),
+                )
+            # Bottom two rows: bank 1 selected, bank 2 populated, rest off.
+            self.assertEqual(
+                self.surface.pad_colours[8], PadColour.WHITE
+            )
+            self.assertEqual(
+                self.surface.pad_colours[9], PadColour.DEVICE_BANK_DIM
+            )
+            for index in range(10, 16):
+                self.assertEqual(
+                    self.surface.pad_colours[index],
+                    PadColour.OFF,
+                    "%s bank pad %d" % (layer, index),
+                )
+            self.release("SHIFT")
+
+    def test_overlay_bank_rows_are_off_without_a_context_device(self):
+        track = FakeTrack(name="Empty", devices=[], clip_slots_count=1)
+        self.make_controller([track])
+        self.press("SHIFT")
+        for index in range(4, 16):
+            self.assertEqual(
+                self.surface.pad_colours[index], PadColour.OFF
+            )
+
+    def test_bank_overlay_exposes_first_eight_banks_only(self):
+        track, _device, _params = make_track(
+            "Track 1", "Big Device", parameter_count=80
+        )
+        self.make_controller([track])
+        self.press("SHIFT")
+        for index in range(8, 16):
+            self.assertEqual(
+                self.surface.pad_colours[index],
+                PadColour.WHITE if index == 8 else PadColour.DEVICE_BANK_DIM,
+            )
+        # Pad 15 selects bank 8.
+        self.pad_press(15)
+        self.pad_release(15)
+        self.assertEqual(self.controller._device_controls.bank_number, 8)
+        self.assertEqual(self.surface.pad_colours[15], PadColour.WHITE)
+        self.assertIn(
+            "Parameter bank 8/10", self.last_status()
+        )
+        self.release("SHIFT")
+
+
+class DeviceTargetTests(ShiftOverlayTestCase):
+    def test_empty_slot_locks_live_device_and_bank_rows_follow_target(self):
+        track_a, device_a, _params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, device_b, _params_b = make_track(
+            "Track B", "Device B", parameter_count=16
+        )
+        self.make_controller([track_a, track_b], selected_track=track_a)
+        self.enter_sequencer_keys()
+
+        self.press("SHIFT")
+        self.pad_press(4)  # target slot 1
+        self.pad_release(4)
+        self.assertEqual(self.surface.pad_colours[4], PadColour.WHITE)
+        targets = self.controller.device_targets
+        self.assertEqual(targets.active_index, 0)
+        self.assertIs(targets.slot(0).track, track_a)
+        self.assertIs(targets.slot(0).device, device_a)
+        self.assertIn("Device target 1 locked", self.last_status())
+        # Target A has one bank.
+        self.assertEqual(self.surface.pad_colours[8], PadColour.WHITE)
+        for index in range(9, 16):
+            self.assertEqual(self.surface.pad_colours[index], PadColour.OFF)
+        self.release("SHIFT")
+
+        # Select Track B in Live while Target A remains active, then lock B
+        # into empty target slot 2: capture follows Live's current device.
+        self.song.select_track(track_b)
+        self.controller.handle(Refresh())
+        self.press("SHIFT")
+        self.pad_press(5)
+        self.pad_release(5)
+        self.assertEqual(targets.active_index, 1)
+        self.assertIs(targets.slot(1).device, device_b)
+        self.assertIs(targets.slot(0).device, device_a)
+        self.assertEqual(self.surface.pad_colours[5], PadColour.WHITE)
+        self.assertEqual(self.surface.pad_colours[4], PadColour.DEVICE_SLOT_DIM)
+        # Target B has two banks and is now selected.
+        self.assertEqual(self.surface.pad_colours[8], PadColour.WHITE)
+        self.assertEqual(self.surface.pad_colours[9], PadColour.DEVICE_BANK_DIM)
+        self.release("SHIFT")
+
+        # Select bank 2 for Target B, then jump back to Target A and check
+        # remembered banks.
+        self.press("SHIFT")
+        self.pad_press(9)
+        self.pad_release(9)
+        self.assertEqual(self.controller._device_controls.bank_number, 2)
+        self.pad_press(4)
+        self.pad_release(4)
+        self.assertEqual(targets.active_index, 0)
+        self.assertEqual(self.controller._device_controls.bank_number, 1)
+        self.assertEqual(self.surface.pad_colours[9], PadColour.OFF)
+        self.pad_press(5)
+        self.pad_release(5)
+        self.assertEqual(targets.active_index, 1)
+        self.assertEqual(self.controller._device_controls.bank_number, 2)
+        self.release("SHIFT")
+
+    def test_target_device_controls_kf_without_changing_live_selection(self):
+        track_a, _device_a, params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        self.make_controller([track_a, track_b], selected_track=track_a)
+        self.enter_sequencer_keys()
+        # Lock Target A then select Track B in Live.
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        self.song.select_track(track_b)
+        self.controller.handle(Refresh())
+
+        # K1 controls the locked Device A, not selected-track Device B.
+        self.knob(0, 8191)
+        self.knob(0, 16383)
+        self.assertGreater(params_a[0].value, 0.95)
+        self.assertAlmostEqual(params_b[0].value, 0.5)
+        self.assertIs(self.song.view.selected_track, track_b)
+
+        # F1 controls parameter 5 of the locked device.
+        self.fader(0, 8191)
+        self.fader(0, 16383)
+        self.assertGreater(params_a[4].value, 0.95)
+        self.assertAlmostEqual(params_b[4].value, 0.5)
+
+    def test_target_clear_hold_two_seconds_and_fallback(self):
+        track_a, device_a, _params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, device_b, _params_b = make_track(
+            "Track B", "Device B", parameter_count=16
+        )
+        self.make_controller([track_a, track_b], selected_track=track_a)
+        self.enter_sequencer_keys()
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.pad_press(5)
+        self.pad_release(5)
+        # Target B active; clear inactive Target A via two-second hold.
+        self.pad_press(4)
+        self.tick(TARGET_CLEAR_HOLD_SECONDS + 0.1)
+        targets = self.controller.device_targets
+        self.assertIsNone(targets.slot(0))
+        self.assertEqual(targets.active_index, 1)
+        self.assertIn("Device target 1 cleared", self.last_status())
+        self.pad_release(4)
+        self.assertEqual(targets.active_index, 1)
+
+        # Clear the active Target B: falls back to Live's current device.
+        self.pad_press(5)
+        self.tick(TARGET_CLEAR_HOLD_SECONDS + 0.1)
+        self.assertIsNone(targets.slot(1))
+        self.assertIsNone(targets.active_index)
+        self.assertFalse(self.controller._device_controls.has_target_override)
+        self.pad_release(5)
+        # Overlay now shows live selected Track A's one bank.
+        self.assertEqual(self.surface.pad_colours[8], PadColour.WHITE)
+        self.assertEqual(self.surface.pad_colours[9], PadColour.OFF)
+        self.release("SHIFT")
+
+    def test_target_display_shows_track_number_not_slot_number(self):
+        track_a, _device_a, _params_a = make_track(
+            "Track 1", "Device A", parameter_count=8
+        )
+        track_b, _device_b, _params_b = make_track(
+            "Track 2", "Device B", parameter_count=8
+        )
+        self.make_controller([track_a, track_b], selected_track=track_a)
+        self.enter_sequencer_keys()
+        self.press("SHIFT")
+        # Lock Track 1 into target slot 2: display shows track 1, not slot 2.
+        self.pad_press(5)
+        self.pad_release(5)
+        self.assertEqual(self.controller.display_value, 1)
+        self.release("SHIFT")
+        # Switch to Track 2 and lock it into target slot 1.
+        self.song.select_track(track_b)
+        self.controller.handle(Refresh())
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.assertEqual(self.controller.display_value, 2)
+        # Selecting Track 1's stored target shows track 1 again.
+        self.pad_press(5)
+        self.pad_release(5)
+        self.assertEqual(self.controller.display_value, 1)
+        # Unselecting returns to the current Live track (Track 2, display 2).
+        self.pad_press(5)
+        self.pad_release(5)
+        self.assertEqual(self.controller.display_value, 2)
+        self.release("SHIFT")
+
+    def test_short_press_active_target_unselects_and_keeps_slot(self):
+        track_a, device_a, params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, params_b = make_track(
+            "Track B", "Device B", parameter_count=16
+        )
+        self.make_controller([track_a, track_b], selected_track=track_a)
+        self.enter_sequencer_keys()
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.assertEqual(self.controller.device_targets.active_index, 0)
+        self.release("SHIFT")
+        # Move Live selection to Track B while Target A stays locked.
+        self.song.select_track(track_b)
+        self.controller.handle(Refresh())
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        targets = self.controller.device_targets
+        self.assertIsNone(targets.active_index)
+        self.assertIs(targets.slot(0).device, device_a)
+        self.assertIn("unselected", self.last_status())
+        self.assertEqual(self.surface.pad_colours[4], PadColour.DEVICE_SLOT_DIM)
+        self.assertFalse(self.controller._device_controls.has_target_override)
+        # Overlay bank rows now show current selected Track B's two banks.
+        self.assertEqual(self.surface.pad_colours[8], PadColour.WHITE)
+        self.assertEqual(self.surface.pad_colours[9], PadColour.DEVICE_BANK_DIM)
+        self.release("SHIFT")
+        # K/F now control current Track B device, not the stored target.
+        self.knob(0, 8191)
+        self.knob(0, 16383)
+        self.assertGreater(params_b[0].value, 0.95)
+        self.assertAlmostEqual(params_a[0].value, 0.5)
+        # Pressing the stored target pad again re-selects Target A.
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.assertEqual(targets.active_index, 0)
+        self.assertIs(self.controller._device_controls.context_device, device_a)
+        self.release("SHIFT")
+
+    def test_target_hold_short_release_selects_not_clears(self):
+        track_a, device_a, _params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, device_b, _params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        self.make_controller([track_a, track_b], selected_track=track_a)
+        self.enter_sequencer_keys()
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.pad_press(5)
+        self.pad_release(5)
+        self.assertEqual(self.controller.device_targets.active_index, 1)
+        self.pad_press(4)
+        self.tick(0.5)
+        self.pad_release(4)
+        self.assertEqual(self.controller.device_targets.active_index, 0)
+        self.assertIs(self.controller.device_targets.slot(0).device, device_a)
+        self.release("SHIFT")
+
+    def test_clearing_target_in_session_device_mode_uses_current_device(self):
+        track_a, device_a, _params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, device_b, _params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        self.make_controller([track_a, track_b], selected_track=track_a)
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.assertTrue(self.controller.device_control_mode)
+        self.release("SHIFT")
+        self.song.select_track(track_b)
+        # Clearing active target while in Session device mode keeps device
+        # control mode active and now follows Live's current device.
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.tick(TARGET_CLEAR_HOLD_SECONDS + 0.1)
+        self.pad_release(4)
+        self.assertIsNone(self.controller.device_targets.active_index)
+        self.assertTrue(self.controller.device_control_mode)
+        self.release("SHIFT")
+        self.assertIs(self.controller._device_controls.context_device, device_b)
+
+    def test_stale_target_clears_with_error_status(self):
+        track_a, _device_a, _params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        self.make_controller([track_a], selected_track=track_a)
+        self.enter_sequencer_keys()
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        # Device disappears from the track.
+        track_a.devices = []
+        track_a.view.selected_device = None
+        self.press("SHIFT")
+        self.assertIsNone(self.controller.device_targets.slot(0))
+        self.assertIsNone(self.controller.device_targets.active_index)
+        self.assertFalse(self.controller._device_controls.has_target_override)
+        self.assertEqual(
+            self.last_status(), TARGET_STALE_MESSAGE_TEMPLATE % 1
+        )
+        self.release("SHIFT")
+
+    def test_device_pad_selection_clears_active_target(self):
+        dev_a = FakeDevice(
+            name="Device A",
+            parameters=[
+                FakeDeviceParameter(name="A P%d" % i, value=0.5)
+                for i in range(8)
+            ],
+        )
+        dev_b = FakeDevice(
+            name="Device B",
+            parameters=[
+                FakeDeviceParameter(name="B P%d" % i, value=0.5)
+                for i in range(8)
+            ],
+        )
+        track = FakeTrack(
+            name="Track", devices=[dev_a, dev_b], clip_slots_count=1
+        )
+        track.view.selected_device = dev_a
+        self.make_controller([track], selected_track=track)
+        self.select_layer(2)  # Device layer
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.assertEqual(self.controller.device_targets.active_index, 0)
+        self.release("SHIFT")
+        self.pad_tap(1)  # select Device B on the selected track
+        self.assertIsNone(self.controller.device_targets.active_index)
+        self.assertIsNone(self.controller.device_targets.slot(0))
+        self.assertIs(track.view.selected_device, dev_b)
+
+    def test_bank_selection_without_device_and_beyond_bank_count(self):
+        track, _device, _params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track)
+        self.press("SHIFT")
+        self.pad_press(9)  # bank 2 does not exist
+        self.pad_release(9)
+        self.assertEqual(self.last_status(), NO_BANK_SLOT_MESSAGE)
+        self.assertEqual(self.controller._device_controls.bank_number, 1)
+        # Pressing a bank pad on a track with no device reports missing
+        # context without changing anything.
+        self.release("SHIFT")
+        empty = FakeTrack(name="Empty", devices=[], clip_slots_count=1)
+        self.song.tracks.append(empty)
+        self.song.select_track(empty)
+        self.tracks.append(empty)
+        self.press("SHIFT")
+        self.pad_press(8)
+        self.pad_release(8)
+        self.assertEqual(self.last_status(), NO_CONTEXT_DEVICE_MESSAGE)
+        self.release("SHIFT")
+
+
+class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
+    def test_session_target_selection_enters_and_layer_pad_exits_device_mode(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=16
+        )
+        self.make_controller([track], selected_track=track)
+        self.assertEqual(self.controller.active_layer, "SESSION")
+        self.assertFalse(self.controller.device_control_mode)
+        # Default Session K1 does not change device parameters.
+        self.knob(0, 8191)
+        self.knob(0, 16383)
+        self.assertAlmostEqual(params[0].value, 0.5)
+        # Selecting a target in SHIFT overlay enters device control mode.
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.assertTrue(self.controller.device_control_mode)
+        self.assertIn("F1: Device controls", self.last_status())
+        self.release("SHIFT")
+        self.knob(0, 8191)
+        self.knob(0, 16383)
+        self.assertGreater(params[0].value, 0.95)
+        # Pressing the active Session layer pad again returns track controls.
+        self.press("SHIFT")
+        self.pad_press(0)
+        self.pad_release(0)
+        self.assertFalse(self.controller.device_control_mode)
+        self.assertEqual(self.last_status(), "F1: Track controls — Session")
+        self.release("SHIFT")
+
+    def test_mixer_bank_selection_enters_device_mode_and_layer_leave_resets(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=16
+        )
+        self.make_controller([track], selected_track=track)
+        self.select_layer(1)  # Mixer/Track
+        self.assertFalse(self.controller.device_control_mode)
+        self.press("SHIFT")
+        self.pad_press(9)  # bank 2
+        self.pad_release(9)
+        self.assertTrue(self.controller.device_control_mode)
+        self.assertTrue(
+            self.last_status().startswith("F1: Device controls — ")
+        )
+        self.assertIn("Parameter bank 2/2", self.last_status())
+        self.release("SHIFT")
+        self.knob(0, 8191)
+        self.knob(0, 16383)
+        self.assertGreater(params[8].value, 0.95)
+        # Leaving Mixer resets device-control mode; returning starts default.
+        self.select_layer(2)
+        self.select_layer(1)
+        self.assertFalse(self.controller.device_control_mode)
+        self.knob(0, 8191)
+        self.knob(0, 16383)
+        self.assertAlmostEqual(params[8].value, 1.0)
+
+
+class ShiftPriorityTests(ShiftOverlayTestCase):
+    def test_shift_cancels_held_step_draft_without_writing_clip(self):
+        track, _device, _params = make_track(
+            "Synth", "Drift", parameter_count=8
+        )
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        slot.clip.add_new_notes(
+            {
+                "notes": [
+                    {
+                        "pitch": 60,
+                        "start_time": 0.0,
+                        "duration": 0.25,
+                        "velocity": 100,
+                    }
+                ]
+            }
+        )
+        self.make_controller([track], selected_track=track)
+        self.enter_sequencer_steps()
+        before = [
+            (note.pitch, note.start_time, note.duration, note.velocity)
+            for note in slot.clip.notes
+        ]
+        self.pad_press(0)
+        self.press("SHIFT")
+        self.assertTrue(self.controller.shift_menu_open)
+        self.pad_release(0)
+        self.release("SHIFT")
+        self.assertEqual(
+            [
+                (note.pitch, note.start_time, note.duration, note.velocity)
+                for note in slot.clip.notes
+            ],
+            before,
+        )
+        self.assertEqual(self.song.undo_groups, [])
+
+    def test_empty_target_press_without_device_reports_error(self):
+        track = FakeTrack(name="Empty", devices=[], clip_slots_count=1)
+        self.make_controller([track], selected_track=track)
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.assertEqual(self.last_status(), NO_DEVICE_TO_LOCK_MESSAGE)
+        self.assertIsNone(self.controller.device_targets.slot(0))
+        self.release("SHIFT")
+
+
+if __name__ == "__main__":
+    unittest.main()

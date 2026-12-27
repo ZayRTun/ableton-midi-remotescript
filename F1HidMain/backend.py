@@ -38,10 +38,9 @@ class TrackMode(Enum):
 class RecordQuantization(Enum):
     """Neutral identity for Live's ``Song.midi_recording_quantization`` values.
 
-    The nine members mirror the documented values of
-    ``Live.Song.RecordingQuantization``. ``LomLiveBackend`` maps them to the
-    Live enum at runtime; the exact Live member spellings are pending
-    verification in Live 12.1.11.
+    The nine members mirror Live's ``Song.RecordingQuantization`` enum.
+    ``LomLiveBackend`` maps them to the runtime enum member, including Live's
+    ``rec_q_*`` names and its ``sixtenth`` spelling.
     """
 
     OFF = "off"
@@ -69,33 +68,47 @@ RECORD_QUANTIZATION_ORDER = (
     RecordQuantization.THIRTY_SECOND,
 )
 
-# Compact candidate names for Live.Song.RecordingQuantization members; pending
-# verification in Live 12.1.11. Resolution tries aliases/normalized names/values,
-# then falls back to the documented order above.
+# Candidate names for Live.Song.RecordingQuantization members. Live 12 uses
+# rec_q_* names, including the historical ``sixtenth`` spelling. Resolution
+# also accepts defensive spellings, normalized names/values, then falls back to
+# the documented order above.
 LIVE_RECORDING_QUANTIZATION_ALIASES = {
     RecordQuantization.OFF: (
-        "q_no_quantization", "no_quantization", "none", "off",
+        "rec_q_no_q", "q_no_q", "q_no_quantization",
+        "no_quantization", "none", "off",
     ),
-    RecordQuantization.QUARTER: ("q_quarter", "quarter", "1/4"),
-    RecordQuantization.EIGHTH: ("q_eighth", "eighth", "1/8"),
+    RecordQuantization.QUARTER: (
+        "rec_q_quarter", "q_quarter", "quarter", "1/4",
+    ),
+    RecordQuantization.EIGHTH: (
+        "rec_q_eight", "q_eighth", "eighth", "1/8",
+    ),
     RecordQuantization.EIGHTH_TRIPLET: (
-        "q_eighth_triplet", "eighth_triplet", "1/8t",
+        "rec_q_eight_triplet", "q_eighth_triplet",
+        "eighth_triplet", "1/8t",
     ),
     RecordQuantization.EIGHTH_PLUS_EIGHTH_TRIPLET: (
-        "q_eighth_plus_eighth_triplet", "eighth_plus_eighth_triplet",
-        "1/8+1/8t",
+        "rec_q_eight_eight_triplet", "q_eighth_plus_eighth_triplet",
+        "eighth_plus_eighth_triplet", "1/8+1/8t",
     ),
-    RecordQuantization.SIXTEENTH: ("q_sixteenth", "sixteenth", "1/16"),
+    RecordQuantization.SIXTEENTH: (
+        "rec_q_sixtenth", "rec_q_sixteenth",
+        "q_sixtenth", "q_sixteenth", "sixteenth", "1/16",
+    ),
     RecordQuantization.SIXTEENTH_TRIPLET: (
+        "rec_q_sixtenth_triplet", "rec_q_sixteenth_triplet",
         "q_sixteenth_triplet", "sixteenth_triplet", "1/16t",
     ),
     RecordQuantization.SIXTEENTH_PLUS_SIXTEENTH_TRIPLET: (
+        "rec_q_sixtenth_sixtenth_triplet",
+        "rec_q_sixteenth_sixteenth_triplet",
         "q_sixteenth_plus_sixteenth_triplet",
         "sixteenth_plus_sixteenth_triplet",
         "1/16+1/16t",
     ),
     RecordQuantization.THIRTY_SECOND: (
-        "q_thirty_second", "thirty_second", "1/32",
+        "rec_q_thirtysecond", "rec_q_thirty_second",
+        "q_thirtysecond", "q_thirty_second", "thirty_second", "1/32",
     ),
 }
 
@@ -270,6 +283,10 @@ class LiveBackend(Protocol):
 
     def selected_device(self): ...
 
+    def track_number(self, track) -> int | None: ...
+
+    def device_target_available(self, track, device) -> bool: ...
+
     def device_parameters(self, device) -> tuple[DeviceParameter, ...]: ...
 
     def set_device_parameter(self, device, index: int, value: float) -> bool: ...
@@ -315,6 +332,10 @@ class LiveBackend(Protocol):
     def set_track_armed_for(self, track, armed: bool) -> bool: ...
 
     # Shift page session, mixer, view, and device navigation API.
+    def session_track_identities(
+        self, track_offset: int, width: int
+    ) -> tuple: ...
+
     def session_window_state(
         self, track_offset: int, scene_offset: int, width: int, height: int
     ) -> ShiftWindowState: ...
@@ -399,6 +420,8 @@ class LiveBackend(Protocol):
 
     def song_is_playing(self) -> bool: ...
 
+    def song_tempo(self) -> float: ...
+
     def song_current_time(self) -> float: ...
 
     def selected_clip_is_playing(self) -> bool: ...
@@ -478,7 +501,21 @@ def _recording_quantization_members(namespace) -> tuple:
         try:
             return tuple(members.values())
         except Exception:
-            return ()
+            pass
+    # Boost.Python enum classes (Live's runtime LOM enums) expose ``names``
+    # and ``values`` dictionaries rather than ``__members__`` or iteration.
+    names = getattr(namespace, "names", None)
+    if isinstance(names, dict) and names:
+        try:
+            return tuple(names.values())
+        except Exception:
+            pass
+    values = getattr(namespace, "values", None)
+    if isinstance(values, dict) and values:
+        try:
+            return tuple(values[key] for key in sorted(values))
+        except Exception:
+            pass
     try:
         return tuple(namespace)
     except TypeError:
@@ -684,6 +721,34 @@ def _iter_device_tree(devices, _seen=None, _depth=0):
                 nested = ()
             for child in _iter_device_tree(nested, _seen, _depth + 1):
                 yield child
+
+
+def _iter_track_devices(track):
+    """Yield every device on ``track``, including rack and drum-pad chains."""
+    if track is None:
+        return
+    try:
+        devices = list(getattr(track, "devices", None) or ())
+    except Exception:
+        devices = ()
+    for device in _iter_device_tree(devices):
+        yield device
+        try:
+            pads = list(getattr(device, "drum_pads", None) or ())
+        except Exception:
+            pads = ()
+        for pad in pads:
+            try:
+                chains = list(getattr(pad, "chains", None) or ())
+            except Exception:
+                chains = ()
+            for chain in chains:
+                try:
+                    nested = list(getattr(chain, "devices", None) or ())
+                except Exception:
+                    nested = ()
+                for child in _iter_device_tree(nested):
+                    yield child
 
 
 def _drum_pad_is_populated(pad) -> bool:
@@ -1422,15 +1487,34 @@ class LomLiveBackend:
         except Exception:
             Live = None
         if Live is not None:
-            song_module = getattr(Live, "Song", None)
-            namespace = getattr(song_module, "RecordingQuantization", None)
-            if namespace is None:
-                namespace = getattr(Live, "RecordingQuantization", None)
-            if namespace is not None:
-                return namespace
-        current = getattr(self._song, "midi_recording_quantization", None)
-        if isinstance(current, Enum):
-            return type(current)
+            try:
+                song_module = getattr(Live, "Song", None)
+                namespace = getattr(
+                    song_module, "RecordingQuantization", None
+                )
+                if namespace is None:
+                    namespace = getattr(
+                        Live, "RecordingQuantization", None
+                    )
+                if namespace is not None:
+                    return namespace
+            except Exception:
+                pass
+        try:
+            current = getattr(
+                self._song, "midi_recording_quantization", None
+            )
+        except Exception:
+            current = None
+        if current is not None:
+            current_type = type(current)
+            if (
+                isinstance(current, Enum)
+                or getattr(current_type, "__members__", None)
+                or getattr(current_type, "names", None)
+                or getattr(current_type, "values", None)
+            ):
+                return current_type
         return None
 
     def song_recording_quantization(self):
@@ -1501,6 +1585,12 @@ class LomLiveBackend:
             return bool(getattr(self._song, "is_playing", False))
         except Exception:
             return False
+
+    def song_tempo(self) -> float:
+        try:
+            return float(getattr(self._song, "tempo", 120.0))
+        except Exception:
+            return 120.0
 
     def start_playing(self) -> bool:
         try:
@@ -2091,6 +2181,32 @@ class LomLiveBackend:
                 return device
         return None
 
+    def track_number(self, track) -> int | None:
+        """Return the 1-based regular track position of ``track`` in Live."""
+        if track is None:
+            return None
+        for index, candidate in enumerate(self._regular_tracks()):
+            if _same_live_object(candidate, track):
+                return index + 1
+        return None
+
+    def device_target_available(self, track, device) -> bool:
+        """Whether a locked track/device pair still exists on the Song."""
+        if track is None or device is None:
+            return False
+        try:
+            tracks = list(getattr(self._song, "tracks", None) or ())
+        except Exception:
+            return False
+        if not any(_same_live_object(candidate, track) for candidate in tracks):
+            return False
+        if not any(
+            _same_live_object(candidate, device)
+            for candidate in _iter_track_devices(track)
+        ):
+            return False
+        return _device_has_control_parameters(device)
+
     # -- Shift page: session window, clips, tracks, mixer, devices, view ---
 
     def _regular_tracks(self):
@@ -2298,6 +2414,23 @@ class LomLiveBackend:
             color_rgb=color_rgb,
             color_index=color_index,
         )
+
+    def session_track_identities(self, track_offset, width):
+        """Cheap window-track identity token for analog control refresh."""
+        width = max(1, int(width))
+        try:
+            track_offset = int(track_offset)
+        except (TypeError, ValueError):
+            track_offset = 0
+        regular = self._regular_tracks()
+        identities = []
+        for column in range(width):
+            index = track_offset + column
+            track = regular[index] if 0 <= index < len(regular) else None
+            identities.append(
+                _object_identity(track) if track is not None else None
+            )
+        return tuple(identities)
 
     def session_window_state(
         self, track_offset: int, scene_offset: int, width: int, height: int

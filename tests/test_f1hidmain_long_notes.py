@@ -325,8 +325,11 @@ class LongNoteHelperTests(unittest.TestCase):
         event = (FakeNote(37, 0.0, 0.25), FakeNote(38, 0.0, 0.25))
         self.assertTrue(event_matches_selection(event, (37,)))
         self.assertFalse(event_matches_selection(event, (36,)))
+        # Starting at the active voice when present, otherwise the lowest;
+        # all voices present at the step are in the cycle.
         self.assertEqual(drum_pick_candidates(event, (36,)), (37, 38))
-        self.assertEqual(drum_pick_candidates(event, (37,)), (38,))
+        self.assertEqual(drum_pick_candidates(event, (37,)), (37, 38))
+        self.assertEqual(drum_pick_candidates(event, (38,)), (38, 37))
 
 
 # ---------------------------------------------------------------------------
@@ -1116,12 +1119,22 @@ class DimPadPickTests(LongNotesTestCase):
         self.assertIn("Picked Drum", self.last_status())
         self.assertEqual(
             [event[1] for event in self.bridge.events if event[0] == "short"],
-            [37, 38],
+            [37],
         )
+        self.bridge.events.clear()
         self.tap("ENCODER_PUSH")
         self.assertEqual(self.engine.active_selection.notes, (38,))
+        self.assertEqual(
+            [event[1] for event in self.bridge.events if event[0] == "short"],
+            [38],
+        )
+        self.bridge.events.clear()
         self.tap("ENCODER_PUSH")
         self.assertEqual(self.engine.active_selection.notes, (37,))
+        self.assertEqual(
+            [event[1] for event in self.bridge.events if event[0] == "short"],
+            [37],
+        )
         # Clip is unchanged at every push and on release.
         self.assertEqual(
             [(n.pitch, n.start_time, n.duration, n.id) for n in clip.notes],
@@ -1135,6 +1148,59 @@ class DimPadPickTests(LongNotesTestCase):
         self.assertEqual(song.undo_groups, [])
         self.assertEqual(
             self.surface.pad_colours[0], PadColour.STEP_MATCHED
+        )
+
+    def test_drum_voice_pick_cycles_from_active_on_lit_step(self):
+        song, track, _rack = self.add_drums(
+            populated=(36, 38, 42),
+            clip_length=4.0,
+            notes=[
+                note(36, 0.0),
+                note(38, 0.0),
+                note(42, 0.0),
+            ],
+        )
+        clip = track.clip_slots[0].clip
+        before = [(n.pitch, n.start_time, n.duration, n.id) for n in clip.notes]
+        self.engine.select_drum_note(38)
+        self.controller.handle(Refresh())
+        self.assertEqual(
+            self.surface.pad_colours[0], PadColour.STEP_MATCHED
+        )
+        self.bridge.events.clear()
+        self.pad_press(0)
+        self.tap("ENCODER_PUSH")
+        self.assertEqual(self.engine.active_selection.notes, (38,))
+        self.assertEqual(
+            [event[1] for event in self.bridge.events if event[0] == "short"],
+            [38],
+        )
+        self.bridge.events.clear()
+        self.tap("ENCODER_PUSH")
+        self.assertEqual(self.engine.active_selection.notes, (42,))
+        self.assertEqual(
+            [event[1] for event in self.bridge.events if event[0] == "short"],
+            [42],
+        )
+        self.bridge.events.clear()
+        self.tap("ENCODER_PUSH")
+        self.assertEqual(self.engine.active_selection.notes, (36,))
+        self.assertEqual(
+            [event[1] for event in self.bridge.events if event[0] == "short"],
+            [36],
+        )
+        self.pad_release(0)
+        self.assertEqual(self.engine.active_selection.notes, (36,))
+        self.assertEqual(
+            [(n.pitch, n.start_time, n.duration, n.id) for n in clip.notes],
+            before,
+        )
+        self.assertEqual(song.undo_groups, [])
+        # The last picked voice is now the active selection for new steps.
+        self.pad_tap(1)
+        self.assertEqual(
+            sorted((n.pitch, n.start_time) for n in clip.notes),
+            [(36, 0.0), (36, 0.25), (38, 0.0), (42, 0.0)],
         )
 
     def test_drum_dim_pick_safe_single_and_zero_voice_steps(self):

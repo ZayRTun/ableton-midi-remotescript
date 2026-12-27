@@ -122,7 +122,10 @@ class SequencerEngine:
     def __init__(self, context):
         self._context = context
         self._backend = context.backend
-        self._device_controls = DeviceControls(context.backend)
+        self._device_controls = (
+            getattr(context, "device_controls", None)
+            or DeviceControls(context.backend)
+        )
         self._track_mode = TrackMode.NONE
         self._picker_mode = PickerMode.NOTES
         self._chord_formula_indices = {
@@ -1683,7 +1686,7 @@ class SequencerEngine:
         if feedback is None:
             return
         self._context.display.show(feedback.display_value)
-        self._context.show_info(
+        self._context.show_control_info(
             "F1: %s — %s" % (feedback.parameter_name, feedback.value_label)
         )
 

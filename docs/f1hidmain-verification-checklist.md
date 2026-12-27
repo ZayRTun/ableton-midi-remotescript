@@ -268,8 +268,9 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   layer; layer/sub-mode/window state resets on Live reload.
 - [ ] Hold SHIFT: top row pads show Session **green**, Mixer/Track **blue**,
   Device **amber**, Sequencer **fuchsia**; active layer pad bright, other
-  three dim; remaining 12 pads off; SHIFT LED bright only while held; display
-  shows the layer number (1-4); status shows `F1: Layer — <name>`.
+  three dim; SHIFT LED bright only while held; display shows the layer number
+  (1-4); status shows `F1: Layer — <name>`. The second row shows four device
+  targets and the bottom two rows show parameter banks 1-8 (see B2b).
 - [ ] Press a layer pad while SHIFT held: that layer latches; display/status
   confirm; releasing SHIFT returns all pads to the new layer; pressing SHIFT
   alone and releasing does nothing else; only one modifier can be active and
@@ -283,6 +284,56 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   SIZE, Mixer/Device BROWSE); pads react on press immediately.
 - [ ] Reserved controls do nothing and keep normal LED state: Session
   BROWSE tap, Mixer BROWSE/SIZE taps, Device BROWSE tap and S1-S4.
+
+### B2b. Global SHIFT overlay: device targets and parameter banks
+
+- [ ] Holding SHIFT from any layer shows all three groups: top row layers,
+  second row four device targets, bottom two rows eight bank pads. Empty
+  target slots are off; populated banks dim amber, active bank bright white,
+  banks above 8 are not exposed.
+- [ ] On a track with a multi-bank device, press SHIFT and tap a bank pad:
+  K1-K4/F1-F4 switch to that bank; display shows bank number; status shows
+  `F1: Parameter bank N/M — <name> — K: ...; F: ...`. Banks >8 are not
+  reachable from the overlay.
+- [ ] With two tracks/devices (e.g. Track 2 Drift and Track 4 Drift), hold
+  SHIFT and press an empty target pad (second row 1-4) to lock the current
+  Live context device; status shows `F1: Device target N locked — <Track> /
+  <Device>`; the pad turns bright white when active.
+- [ ] Change Live selected track/device to another device while Target 1 is
+  active, then assign it to an empty target pad 2: slot 2 captures the newly
+  selected Live device, not the active target; both slots remain assigned.
+- [ ] Press an assigned target pad briefly: it becomes the active target
+  (bright white; other assigned targets dim blue); status shows
+  `F1: Device target N — <Track> / <Device>`; display shows the target
+  device's Live track number (1-based regular track position). Live's
+  selected track/clip/step page/Keys/Steps mode does not change.
+- [ ] Press the active target pad again briefly: it unselects while keeping
+  the slot stored (pad turns dim blue; status `F1: Device target N
+  unselected — current device`); display shows the current track number;
+  K/F and bank rows return to the current Live context device. Pressing it
+  again re-selects the stored target.
+- [ ] With an active target, K1-K4/F1-F4 in Device, Keys, and Steps control
+  that locked device even when Live's selected track is another track; bank
+  memory is remembered per target device; MIDI does not jump on switch.
+- [ ] Hold an assigned target pad for 2 seconds: it clears (status `F1:
+  Device target N cleared`); holding the active target clears it and control
+  returns to the current Live context device; releasing after the clear does
+  not re-select it. Short release selects instead of clearing.
+- [ ] In Session and Mixer/Track, K/F default track controls remain sends+
+  volumes (Session) and pans+volumes (Mixer). Selecting a target or bank pad
+  from SHIFT overlay automatically enters device-control mode for that
+  layer; status starts with `F1: Device controls — ...`; K/F now drive the
+  active target/current device with takeover.
+- [ ] In Session/Mixer device-control mode, pressing the **same active layer
+  pad** again while SHIFT is held exits device mode and restores default
+  track controls; status shows `F1: Track controls — <Layer>`. Leaving
+  Session/Mixer also resets device-control mode on return.
+- [ ] Pressing SHIFT while a step pad is held cancels/discards the uncommitted
+  step draft/audition and shows the overlay; releasing the held step while
+  SHIFT is held does not write to the clip; after release, the step is not
+  committed.
+- [ ] Delete a locked track/device or remove its parameters and open the
+  overlay: the stale target clears safely with an error status and no crash.
 
 ### B3. Session layer (clip grid and mixer)
 
@@ -410,6 +461,22 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
 - [ ] `K1-K4`/`F1-F4` stay live context device controls with value-scaling
   takeover while in Keys view.
 
+- [ ] Playing-note flash (Melodic Notes, Melodic Chords, and Drum):
+  pressed/auditioned notes and note onsets from the selected clip flash
+  their matching pad bright green for about 0.05 s, then return to the
+  normal role/content colour; pads do not stay lit for the note duration
+  and there is no tail after release/note end. Releasing an F1 pad clears
+  its flash immediately. The active-selection pad stays white (distinct
+  from the green note flash), including when it is one of the triggered
+  notes. Scale/Key overlay rendering is unchanged. In Chords mode, holding
+  a root/chord pad keeps all matching chord-tone pads green for the entire
+  hold and clears them on release; pressing a root/chord pad or playing a
+  chord from the clip flashes the pads for all matching chord tones in the
+  window (e.g. C chord flashes E/G plus active C remains white), not only
+  the root pad. Drum Keys flashes populated pads for drum note onsets and
+  keeps empty/unpopulated pads off. Fast hi-hat/1/32 notes flash in sync
+  with playback position (helper-scheduled 60 Hz pulses), not randomly.
+
 ### B7. Sequencer layer — Keys view (Drum)
 
 - [ ] On a Drum track, Keys shows a cyclic 16-note page anchored at C1/MIDI
@@ -501,11 +568,16 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   recognizable chord pick syncs chord formula/inversion so new steps reuse
   the voicing; subsequent Pitch edits transpose diatonically and update the
   Keys window/selection.
-- [ ] Dim-pad pick (Drum): hold a dim occupied step and encoder push cycles
-  through other voices present at that step across repeated pushes; step
-  content is not damaged; release keeps the step.
-- [ ] Encoder push on a bright, empty, or already-edited held step auditions
-  the held draft and marks it edited rather than picking/clobbering it.
+- [ ] Drum voice pick: hold any unedited occupied Drum step (dim or lit) and
+  press encoder push -> first audition the currently active voice if it is
+  present at the step, then subsequent pushes cycle all voices present at
+  that step in ascending MIDI pitch order with wrap-around (e.g. active snare
+  -> hi-hat -> kick); each push auditions only the chosen voice, the clip is
+  not modified, and release keeps the last auditioned voice as the active
+  selection for new steps.
+- [ ] Drum voice pick on a dim step whose active voice is absent starts at
+  the lowest voice present; empty and already-edited held steps keep the
+  original draft-audition behavior (encoder push auditions the held draft).
 
 ### B10. Page copy and extension
 

@@ -195,6 +195,63 @@ tracks; `F1Bridge` does.
    and the display latches error code `90` until the next display action.
    Selection and step editing still work; audition/recording need F1Bridge.
 
+### Global SHIFT overlay: device targets and parameter banks
+
+Holding `SHIFT` from any layer shows three pad groups:
+
+```text
+Top row:      Layer 1-4       (Session / Mixer / Device / Sequencer)
+Second row:   Target 1-4      (locked devices)
+Bottom rows:  Parameter bank 1-8
+```
+
+- **Parameter banks:** bottom two rows show the active device's banks 1-8
+  (populated dim amber, active bright white, empty off). Banks above 8 are
+  not exposed. Selecting a bank changes the active device's bank and shows
+  its number/status.
+- **Device targets:** the second row holds up to four locked track/device
+  pairs. Press an empty target pad to lock the device currently under Live's
+  selected-track/device context (even when another target is active). Press
+  an assigned target pad briefly to make it the active target; press the
+  active target pad again briefly to unselect it while keeping the slot
+  stored (control returns to the current Live context device); hold an
+  assigned target pad for 2 seconds to clear it. Clearing the active target
+  also returns control to the current Live context device. Pressing a target
+  pad shows the target device's Live track number on the display (and the
+  current track number after unselecting/clearing).
+- **Target lock behavior:** an active target changes only the F1's K1-K4 /
+  F1-F4 and bank context. It does not change Live's selected track, clip,
+  step page, or Keys/Steps mode. Assigned targets are dim blue; the active
+  target is bright white.
+- **Session/Mixer device-control mode:** in Session and Mixer/Track K/F
+  normally control track sends/pans and volumes. Selecting a target or bank
+  from the SHIFT overlay automatically switches that layer's K/F to device
+  controls for the active target/current device. Press the same active layer
+  pad again while holding `SHIFT` to return to track controls. Leaving
+  Session/Mixer also resets to track controls.
+- **SHIFT priority:** pressing `SHIFT` while a step or note is held cancels
+  the uncommitted draft/audition, opens the overlay, and ignores the held
+  step until release; no partial clip writes occur.
+- Stale targets whose track/device disappears clear safely with an error
+  status.
+
+### Keys view playing and recent-note highlight
+
+In Keys view (Melodic Notes, Melodic Chords, and Drum), pads give a very
+short (~0.05 s) bright-green flash on note onset; the active-selection pad
+stays white so selection and playing-note feedback remain distinct. Sources
+are F1 pad presses, encoder-push auditions, and note onsets from the selected
+clip during playback. Clip flashes are scheduled ahead to the 60 Hz Rust
+helper with a ~0.75 s lookahead (using song tempo and clip playback
+position), so fast hi-hat notes stay beat-synced instead of depending on the
+slower Live Python timer. Pads do not stay lit for the note duration and
+there is no after-release trail; releasing an F1 pad clears its flash
+immediately. In Chords mode, holding a root chord pad keeps the other
+matching chord-tone pads green for the whole hold (they clear on release),
+and clip chord onsets pulse the matching pads, not only the root pad. Empty
+or unpopulated Drum pads stay off even if the clip contains that MIDI note;
+the Scale/Key overlay keeps its existing rendering.
+
 ### What to do after a helper problem
 
 `F1HidMain` stays loaded even when the helper is missing or fails. It logs
