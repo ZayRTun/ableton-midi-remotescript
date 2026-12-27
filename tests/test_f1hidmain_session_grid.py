@@ -191,6 +191,7 @@ class ClipGridActionTests(SessionGridTestCase):
         self.assertTrue(slot.has_clip)
         self.assertEqual(slot.clip.length, 4.0)
         self.assertIs(song.view.highlighted_clip_slot, slot)
+        self.assertTrue(song.tracks[1].arm)
         self.assertIn(
             "F1: Created 1-bar clip — Track 2 / Scene 2",
             self.surface.statuses,
@@ -199,6 +200,22 @@ class ClipGridActionTests(SessionGridTestCase):
         # colour at the stopped ~25% brightness.
         self.assertEqual(
             self.surface.pad_rgb(5), dim_rgb(DIM_WHITE_RGB)
+        )
+
+    def test_empty_clip_create_arm_failure_reports_error(self):
+        class FailingArmBackend(LomLiveBackend):
+            def set_track_armed(self, track_index, armed):
+                return False
+
+        song = self.make_song()
+        self.make_controller(song, backend=FailingArmBackend(song))
+        self.pad_press(5)
+        slot = song.tracks[1].clip_slots[1]
+        self.assertTrue(slot.has_clip)
+        self.assertFalse(song.tracks[1].arm)
+        self.assertIn(
+            "F1HidMain: failed to change track state",
+            self.surface.statuses,
         )
 
     def test_create_failure_on_non_midi_track_latches_error_code(self):

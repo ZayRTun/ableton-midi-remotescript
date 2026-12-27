@@ -876,6 +876,12 @@ class HidController:
                     mixer_layer.SELECT_TRACK_FAILED_MESSAGE
                 )
             return
+        armed = safe_bool(
+            getattr(backend, "set_track_armed", None),
+            track_index,
+            True,
+            default=True,
+        )
         handler = self._active_handler()
         safe_call(handler.refresh)
         self._refresh_overlay_device_context()
@@ -887,6 +893,8 @@ class HidController:
         )
         self._display.show(track_index + 1)
         self._show_info("F1: Selected track — %s" % track_name)
+        if not armed:
+            self._report_status(mixer_layer.TRACK_CONTROL_FAILED_MESSAGE)
         self._render_feedback()
         self._refresh_display()
 

@@ -173,6 +173,7 @@ class ShiftTrackSelectControllerTests(ShiftTrackSelectTestCase):
         self.assertEqual(song.view.selected_track, tracks[1])
         self.assertIs(song.view.highlighted_clip_slot, track2_slot)
         self.assertIs(self.backend.selected_clip_slot(), track2_slot)
+        self.assertTrue(tracks[1].arm)
         self.assertEqual(self.last_status(), "F1: Selected track — Synth")
         self.assertEqual(self.controller.active_layer, "SEQUENCER")
         # The Sequencer model already reloaded while SHIFT is held.
@@ -281,6 +282,23 @@ class ShiftTrackSelectControllerTests(ShiftTrackSelectTestCase):
         self.release("S1")
         self.assertEqual(
             self.last_status(), "F1HidMain: failed to select track"
+        )
+        self.release("SHIFT")
+
+    def test_shift_track_select_arm_failure_reports_error(self):
+        class FailingArmBackend(LomLiveBackend):
+            def set_track_armed(self, track_index, armed):
+                return False
+
+        song, tracks = make_song()
+        self.make_controller(song, backend=FailingArmBackend(song))
+        self.press("SHIFT")
+        self.press("S2")
+        self.release("S2")
+        self.assertIs(song.view.selected_track, tracks[1])
+        self.assertFalse(tracks[1].arm)
+        self.assertEqual(
+            self.last_status(), "F1HidMain: failed to change track state"
         )
         self.release("SHIFT")
 

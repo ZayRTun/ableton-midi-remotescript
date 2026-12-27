@@ -337,7 +337,8 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   Keys/Steps mode stay unchanged. With tracks 1-2 both playing MIDI clips,
   selecting track 2 from Steps mode highlights track 2's playing clip slot
   (even when it is in a different scene) and releasing `SHIFT` leaves Steps
-  mode targeting that clip's mode/notes. No lane clip is stopped and no
+  mode targeting that clip's mode/notes. Selecting the track also arms it
+  (Track Arm ON). No lane clip is stopped and no
   S-button layer action (page/loop/preset/chord modifier) fires; missing lane
   shows `F1: no track in this lane`. While SHIFT is held, only the selected
   track's S1-S4 LED is bright and the other three are off; pressing another
@@ -368,8 +369,9 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   quantization; selected/highlighted clip follows; playing clip full
   brightness, stopped clip about 25% brightness, queued clip beat-synced
   brightness pulse, recording clip red beat-synced pulse.
-- [ ] Tap an empty MIDI clip slot pad: creates a 1-bar MIDI clip and targets
-  it; status `F1: Created 1-bar clip — <Track> / Scene <N>`; empty audio/
+- [ ] Tap an empty MIDI clip slot pad: creates a 1-bar MIDI clip, targets
+  it, and arms that track (Track Arm ON) so Keys/Steps recording works
+  immediately; status `F1: Created 1-bar clip — <Track> / Scene <N>`; empty audio/
   unsupported slot gives safe status and no crash.
 - [ ] `BROWSE`+pad launches the scene across all regular tracks (not just
   visible four lanes); `CAPTURE`+pad duplicates the clip to the first empty

@@ -84,6 +84,7 @@ NO_LANE_TRACK_MESSAGE = "F1: no track in this lane"
 NO_SENDS_MESSAGE = "F1: no sends available"
 MIXER_WRITE_FAILED_MESSAGE = "F1HidMain: failed to set mixer control"
 STOP_TRACK_FAILED_MESSAGE = "F1HidMain: failed to stop track clip"
+TRACK_CONTROL_FAILED_MESSAGE = "F1HidMain: failed to change track state"
 
 
 def _slot_recording_blocked(slot):
@@ -305,6 +306,12 @@ class SessionLayerHandler(LayerHandler):
         if not created:
             self._context.report_error(CLIP_CREATE_FAILED_MESSAGE)
             return
+        armed = safe_bool(
+            getattr(backend, "set_track_armed", None),
+            slot.track_index,
+            True,
+            default=True,
+        )
         if not self._focus_target(slot.track_index, slot.scene_index):
             return
         self.refresh()
@@ -314,6 +321,8 @@ class SessionLayerHandler(LayerHandler):
             "F1: Created 1-bar clip — %s / Scene %d"
             % (track_name, slot.scene_index + 1)
         )
+        if not armed:
+            self._context.report_error(TRACK_CONTROL_FAILED_MESSAGE)
 
     def _launch_clip_at(self, slot, track_name):
         backend = self._context.backend
