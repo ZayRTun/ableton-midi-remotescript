@@ -1,4 +1,4 @@
-"""Humanization engine seam tests for F1HidMain (ticket 37).
+"""Humanization engine seam tests for F1HidMain (tickets 37 and 39).
 
 The engine is pure: settings values and note data plus an injected random
 generator in; final velocities out. These tests assert the Velocity Variation
@@ -6,7 +6,11 @@ model at that seam: relative scaling of the offset range to the base velocity,
 the symmetric discrete triangular distribution, the minimum +/-1 range for low
 bases at any VEL above zero, MIDI velocity clamping to 1-127, exact
 base-velocity identity with no RNG draws when VEL is 0, seeded repeatability,
-and module purity (no Live/bridge/surface dependencies).
+and module purity (no Live/bridge/surface dependencies). Voicing Tilt tests
+assert deterministic target selection (top note for positive tilt, true root
+pitch through inversions and octave-doubled roots for negative tilt), unison
+and single-note bypass, lowering without raising, and tilt-before-variation
+composition.
 """
 
 import ast
@@ -15,7 +19,11 @@ import random
 import unittest
 
 from F1HidMain import humanization
-from F1HidMain.humanization import HumanizationEngine, max_velocity_offset
+from F1HidMain.humanization import (
+    HumanizationEngine,
+    max_velocity_offset,
+    tilt_base_velocities,
+)
 
 
 class ScriptedRng:
@@ -184,6 +192,190 @@ class FinalVelocityTests(unittest.TestCase):
         )
         self.assertEqual(first, second)
         self.assertNotEqual(first, bases)
+
+
+class VoicingTiltShapingTests(unittest.TestCase):
+    def test_positive_tilt_keeps_top_note_and_lowers_others(self):
+        self.assertEqual(
+            tilt_base_velocities((60, 64, 67), (100, 100, 100), 6),
+            (94, 94, 100),
+        )
+        # The highest pitch selects the target even when the voicing is
+        # inverted and the root is raised to the top.
+        self.assertEqual(
+            tilt_base_velocities((64, 67, 72), (100, 100, 100), 6),
+            (94, 94, 100),
+        )
+
+    def test_positive_tilt_lowers_and_clamps_at_one_without_raising(self):
+        self.assertEqual(
+            tilt_base_velocities((60, 64, 67), (5, 3, 100), 12),
+            (1, 1, 100),
+        )
+        # Tied highest notes all keep base; lowered notes never drop below 1
+        # and no note is ever raised above its base.
+        self.assertEqual(
+            tilt_base_velocities((60, 72, 72), (1, 2, 100), 12),
+            (1, 2, 100),
+        )
+
+    def test_negative_tilt_keeps_root_pitch_and_lowers_others(self):
+        self.assertEqual(
+            tilt_base_velocities(
+                (60, 64, 67), (100, 100, 100), -6, root_pitch=60
+            ),
+            (100, 94, 94),
+        )
+        # When no note carries the root pitch class, every note is lowered.
+        self.assertEqual(
+            tilt_base_velocities(
+                (64, 67), (100, 100), -6, root_pitch=60
+            ),
+            (94, 94),
+        )
+
+    def test_negative_tilt_tracks_true_root_through_inversions(self):
+        # First inversion C major: (64, 67, 72); root 60 is raised to 72.
+        self.assertEqual(
+            tilt_base_velocities(
+                (64, 67, 72), (100, 100, 100), -6, root_pitch=60
+            ),
+            (94, 94, 100),
+        )
+        # Second inversion: root 72 sits between 67 and 76.
+        self.assertEqual(
+            tilt_base_velocities(
+                (67, 72, 76), (100, 100, 100), -6, root_pitch=60
+            ),
+            (94, 100, 94),
+        )
+
+    def test_negative_tilt_emphasizes_octave_doubled_roots_together(self):
+        # Octave formula: root 60 plus root+octave 72 both carry root pitch.
+        self.assertEqual(
+            tilt_base_velocities(
+                (60, 72), (100, 100), -6, root_pitch=60
+            ),
+            (100, 100),
+        )
+        # With another chord tone, both root pitches stay while it lowers.
+        self.assertEqual(
+            tilt_base_velocities(
+                (60, 64, 72), (100, 100, 100), -6, root_pitch=60
+            ),
+            (100, 94, 100),
+        )
+
+    def test_negative_tilt_clamps_lowered_notes_at_one_without_raising(self):
+        self.assertEqual(
+            tilt_base_velocities(
+                (64, 67, 72), (1, 2, 3), -12, root_pitch=60
+            ),
+            (1, 1, 3),
+        )
+
+    def test_single_note_and_unison_selections_skip_tilt(self):
+        self.assertEqual(
+            tilt_base_velocities((60,), (100,), 6, root_pitch=60), (100,)
+        )
+        self.assertEqual(
+            tilt_base_velocities((60,), (100,), -6, root_pitch=60), (100,)
+        )
+        # Unison: every note has the same pitch, so tilt skips entirely.
+        self.assertEqual(
+            tilt_base_velocities((64, 64), (100, 80), 6), (100, 80)
+        )
+        self.assertEqual(
+            tilt_base_velocities(
+                (64, 64), (100, 80), -6, root_pitch=64
+            ),
+            (100, 80),
+        )
+
+    def test_zero_tilt_disables_shaping(self):
+        self.assertEqual(
+            tilt_base_velocities(
+                (60, 64, 67), (100, 80, 64), 0, root_pitch=60
+            ),
+            (100, 80, 64),
+        )
+        self.assertEqual(
+            tilt_base_velocities(
+                (64, 67, 72), (100, 80, 64), 0, root_pitch=60
+            ),
+            (100, 80, 64),
+        )
+
+    def test_negative_tilt_without_root_pitch_skips_shaping(self):
+        self.assertEqual(
+            tilt_base_velocities((60, 64, 67), (100, 100, 100), -6),
+            (100, 100, 100),
+        )
+
+    def test_tilt_never_raises_any_note_above_its_base_velocity(self):
+        cases = (
+            ((60, 64, 67), (1, 2, 100), 12, None),
+            ((67, 72, 76), (1, 2, 3), -12, 60),
+            ((60, 64, 67), (100, 80, 64), 6, None),
+            ((64, 67, 72), (100, 80, 64), -6, 60),
+        )
+        for notes, bases, tilt, root_pitch in cases:
+            shaped = tilt_base_velocities(
+                notes, bases, tilt, root_pitch=root_pitch
+            )
+            for base, velocity in zip(bases, shaped):
+                self.assertLessEqual(velocity, base)
+
+
+class VoicingTiltCompositionTests(unittest.TestCase):
+    def test_tilt_shapes_bases_before_velocity_variation_draws(self):
+        # Tilt +12 shapes bases (5, 100) to (1, 100) before the VEL 8 draws.
+        # Note 60 draws +1 around its shaped base 1 -> 2; variation first
+        # would draw +1 around base 5 -> 6 then tilt it down to 1.
+        engine = HumanizationEngine(ScriptedRng([1, 0, 3, 2]))
+        self.assertEqual(
+            engine.final_chord_velocities((60, 67), (5, 100), 8, 12),
+            (2, 101),
+        )
+
+    def test_tilt_before_variation_order_with_fixed_seed(self):
+        # Same boundary case with seeded RNG: shaped base 1 draws +1 -> 2;
+        # variation-first would clamp the lowered note to 1.
+        engine = HumanizationEngine(random.Random(2024))
+        self.assertEqual(
+            engine.final_chord_velocities((60, 67), (5, 100), 8, 12),
+            (2, 101),
+        )
+
+    def test_velocity_variation_zero_still_applies_tilt_without_draws(self):
+        rng = NoDrawRng()
+        engine = HumanizationEngine(rng)
+        self.assertEqual(
+            engine.final_chord_velocities(
+                (60, 64, 67), (100, 100, 100), 0, 6
+            ),
+            (94, 94, 100),
+        )
+        self.assertEqual(
+            engine.final_chord_velocities(
+                (64, 67, 72),
+                (100, 100, 100),
+                0,
+                -6,
+                root_pitch=60,
+            ),
+            (94, 94, 100),
+        )
+        self.assertEqual(rng.calls, 0)
+
+    def test_zero_tilt_matches_plain_velocity_variation_for_same_seed(self):
+        notes = (60, 64, 67)
+        bases = (100, 100, 100)
+        tilted = HumanizationEngine(random.Random(2024))
+        plain = HumanizationEngine(random.Random(2024))
+        result = tilted.final_chord_velocities(notes, bases, 8, 0)
+        self.assertEqual(result, (105, 101, 102))
+        self.assertEqual(result, plain.final_velocities(bases, 8))
 
 
 class EnginePurityTests(unittest.TestCase):

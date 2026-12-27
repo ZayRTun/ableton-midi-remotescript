@@ -12,10 +12,14 @@ Step pads use draft/commit semantics: a press captures the active selection
 (empty step) or the existing event/active drum hit (occupied step) in memory;
 release without any control interaction toggles the step (empty adds, occupied
 clears), while release after an interaction commits the final draft in one
-undo group. Empty clip creation happens once inside the same undo group.
+undo group. Newly placed steps and Drum voice retarget drafts get Velocity
+Variation values from the engine and VEL setting relative to PAD_VELOCITY;
+S1-S4 Velocity presets humanize relative to their preset level and re-apply
+with fresh draws. Empty clip creation happens once inside the same undo group.
 Knobs K1-K4 edit Velocity/Gate/Nudge/Ratchet of the held draft relatively
 (one 7-bit CC step equals one parameter increment/index; the first CC seeds
-the physical position without jumping), the encoder edits Pitch on Melodic
+the physical position without jumping; manual Velocity edits are exact with
+no humanization), the encoder edits Pitch on Melodic
 tracks or cycles the active drum voice within its page on Drum tracks, F1-F4
 stay live device controls, and S1-S4 apply presets for the armed parameter.
 TYPE is the preset-parameter modifier (TYPE+S1 Velocity, S2 Gate, S3 Nudge,
@@ -1252,6 +1256,7 @@ class StepsSubMode(LayerHandler):
             slot,
             self._model.scale,
             allow_slide=self._allow_gate_slide(),
+            humanize_velocity=self._model.humanized_velocity,
         )
         if edit is None:
             self._context.report_error(STEP_PARAMETER_NO_TARGET_MESSAGE)
@@ -1881,7 +1886,7 @@ class StepsSubMode(LayerHandler):
                 pitch=int(pitch),
                 start_time=step_start,
                 duration=STEP_BEATS,
-                velocity=PAD_VELOCITY,
+                velocity=self._model.humanized_velocity(PAD_VELOCITY),
             )
             for pitch in selection.notes
         )
@@ -1967,7 +1972,7 @@ class StepsSubMode(LayerHandler):
                 pitch=int(pitch),
                 start_time=step_start,
                 duration=STEP_BEATS,
-                velocity=PAD_VELOCITY,
+                velocity=self._model.humanized_velocity(PAD_VELOCITY),
             )
             for pitch in selection.notes
         )

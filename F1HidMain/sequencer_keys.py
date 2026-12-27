@@ -42,7 +42,6 @@ from .sequencer_state import (
     OVERLAY_ACTIVE_MESSAGE,
     OVERLAY_BLOCKED_BUTTONS,
     OVERLAY_ROOT_PAD_COUNT,
-    PAD_VELOCITY,
     ROOT_NAMES,
     ROOT_WRITE_FAILED_MESSAGE,
     STEP_AUDITION_DURATION,
@@ -62,12 +61,15 @@ FLASH_MAX_PULSES = 64
 class _PendingStrumNote:
     """One scheduled Chords-layer note-on.
 
+    ``velocity`` is the note's final velocity (Voicing Tilt shaped, then
+    Velocity Variation drawn) captured when the strum started.
     ``local_index`` is None for encoder-push auditions and the Keys local
     pad index for played chord note-ons.
     """
 
     due_at: float
     note: int
+    velocity: int
     local_index: object = None
 
 
@@ -248,9 +250,12 @@ class KeysSubMode:
         self._start_chord_strum(local_index, selection, schedule)
 
     def _send_selection_notes_immediately(self, local_index, selection):
+        velocities = self._model.selection_velocities(selection)
         sent = []
-        for note in selection.notes:
-            if not self._model.send_note_on(note):
+        for note, velocity in zip(selection.notes, velocities):
+            if not self._model.send_note_on(
+                note, final_velocity=velocity
+            ):
                 break
             sent.append(note)
         if len(sent) == len(selection.notes):
@@ -294,6 +299,11 @@ class KeysSubMode:
             return 0
 
     def _chord_strum_schedule(self, notes):
+        """Return ``((note, delay), ...)`` sorted low-to-high, or empty.
+
+        Empty when not on the Chords layer or STRM is 0, which bypasses
+        strum scheduling entirely.
+        """
         if not self._is_chords_layer():
             return ()
         strum_ms = self._strum_ms()
@@ -301,19 +311,37 @@ class KeysSubMode:
             return ()
         return strum_schedule(notes, strum_ms)
 
+    def _strum_steps_with_velocities(self, selection, schedule):
+        """Return ``((note, velocity, delay), ...)`` from a strum schedule.
+
+        Velocities apply Voicing Tilt then Velocity Variation once per note
+        when the strum actually starts.
+        """
+        notes = tuple(int(note) for note in selection.notes or ())
+        velocities = dict(
+            zip(notes, self._model.selection_velocities(selection))
+        )
+        return tuple(
+            (note, velocities[note], delay) for note, delay in schedule
+        )
+
     def _start_chord_strum(self, local_index, selection, schedule):
-        first_note = schedule[0][0]
-        if not self._model.send_note_on(first_note):
+        steps = self._strum_steps_with_velocities(selection, schedule)
+        first_note, first_velocity, _delay = steps[0]
+        if not self._model.send_note_on(
+            first_note, final_velocity=first_velocity
+        ):
             self._context.report_error(MISSING_BRIDGE_MESSAGE)
             return
         now = self._now()
         self._held_pads[local_index] = selection.notes
         self._strum_fired_pad_notes[local_index] = [first_note]
-        for note, delay in schedule[1:]:
+        for note, velocity, delay in steps[1:]:
             self._pending_strum.append(
                 _PendingStrumNote(
                     due_at=now + delay,
                     note=note,
+                    velocity=velocity,
                     local_index=local_index,
                 )
             )
@@ -351,12 +379,14 @@ class KeysSubMode:
 
     def _fire_strum_note(self, entry):
         if entry.local_index is None:
-            self._send_audition_note(entry.note)
+            self._send_audition_note(entry.note, entry.velocity)
             return True
         local_index = entry.local_index
         if local_index not in self._held_pads:
             return True
-        if not self._model.send_note_on(entry.note):
+        if not self._model.send_note_on(
+            entry.note, final_velocity=entry.velocity
+        ):
             self._abort_pad_strum(local_index)
             return True
         self._strum_fired_pad_notes.setdefault(local_index, []).append(
@@ -694,17 +724,20 @@ class KeysSubMode:
         if not callable(getattr(bridge, "send_note", None)):
             self._context.report_error(MISSING_BRIDGE_MESSAGE)
             return False
-        first_note = schedule[0][0]
-        if not self._send_audition_note(first_note):
+        steps = self._strum_steps_with_velocities(selection, schedule)
+        first_note, first_velocity, _delay = steps[0]
+        if not self._send_audition_note(first_note, first_velocity):
             return False
         now = self._now()
-        for note, delay in schedule[1:]:
+        for note, velocity, delay in steps[1:]:
             self._pending_strum.append(
-                _PendingStrumNote(due_at=now + delay, note=note)
+                _PendingStrumNote(
+                    due_at=now + delay, note=note, velocity=velocity
+                )
             )
         return True
 
-    def _send_audition_note(self, note):
+    def _send_audition_note(self, note, velocity):
         if not self._model.bridge_available():
             self._context.report_error(MISSING_BRIDGE_MESSAGE)
             return False
@@ -713,7 +746,6 @@ class KeysSubMode:
         if not callable(sender):
             self._context.report_error(MISSING_BRIDGE_MESSAGE)
             return False
-        velocity = self._model.humanized_velocity(PAD_VELOCITY)
         try:
             sender(
                 note,

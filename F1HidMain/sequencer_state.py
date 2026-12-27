@@ -98,6 +98,7 @@ class ActiveSelection:
     pad_index: int
     display_code: object = None
     drum_note: object = None
+    root_pitch: object = None
 
 
 def _scale_role_colour(role, present):
@@ -1113,6 +1114,7 @@ class SequencerEngine:
             notes=notes,
             pad_index=index,
             display_code=self._scale.degree_number(degree),
+            root_pitch=self._scale.degree_midi(degree),
         )
 
     def selection_at(self, index):
@@ -1597,14 +1599,51 @@ class SequencerEngine:
             base_velocity, velocity_variation
         )
 
-    def send_note_on(self, note, base_velocity=PAD_VELOCITY):
+    def selection_velocities(self, selection, base_velocity=PAD_VELOCITY):
+        """Return final velocities for a selection's notes, tilt then VEL.
+
+        Selections carrying a true root pitch (the Chords layer) get Voicing
+        Tilt shaping before Velocity Variation; single-note and other
+        selections skip tilt (the engine also skips single notes/unisons).
+        """
+        if selection is None:
+            return ()
+        notes = tuple(selection.notes or ())
+        if not notes:
+            return ()
+        settings = getattr(self._context, "settings", None)
+        velocity_variation = (
+            settings.velocity_variation if settings is not None else 0
+        )
+        root_pitch = getattr(selection, "root_pitch", None)
+        voicing_tilt = (
+            settings.voicing_tilt
+            if settings is not None and root_pitch is not None
+            else 0
+        )
+        bases = (base_velocity,) * len(notes)
+        return self._humanization.final_chord_velocities(
+            notes,
+            bases,
+            velocity_variation,
+            voicing_tilt,
+            root_pitch,
+        )
+
+    def send_note_on(
+        self, note, base_velocity=PAD_VELOCITY, final_velocity=None
+    ):
         bridge = self.bridge()
         if bridge is None:
             return False
         sender = getattr(bridge, "send_note_on", None)
         if not callable(sender):
             return False
-        velocity = self.humanized_velocity(base_velocity)
+        velocity = (
+            self.humanized_velocity(base_velocity)
+            if final_velocity is None
+            else final_velocity
+        )
         try:
             sender(note, velocity=velocity, channel=0)
             return True
@@ -1648,8 +1687,8 @@ class SequencerEngine:
         if not callable(sender):
             self._context.report_error(MISSING_BRIDGE_MESSAGE)
             return False
-        for note in selection.notes:
-            velocity = self.humanized_velocity(PAD_VELOCITY)
+        velocities = self.selection_velocities(selection)
+        for note, velocity in zip(selection.notes, velocities):
             try:
                 sender(
                     note,

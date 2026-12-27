@@ -12,6 +12,7 @@ and never sound late or stuck notes. With CAPTURE recording armed, bridge and
 recorded clip notes preserve the stagger.
 """
 
+import random
 import unittest
 
 from F1HidMain.backend import LomLiveBackend
@@ -106,6 +107,9 @@ class StrumTestCase(unittest.TestCase):
         song=None,
         track=None,
         strum_ms=None,
+        velocity_variation=0,
+        voicing_tilt=0,
+        rng=None,
         bridge=None,
     ):
         if song is None:
@@ -116,7 +120,8 @@ class StrumTestCase(unittest.TestCase):
         self.logs = []
         self.clock = FakeClock()
         self.settings = SettingsStore(path=None)
-        self.settings.set("VEL", 0)
+        self.settings.set("VEL", velocity_variation)
+        self.settings.set("TILT", voicing_tilt)
         if strum_ms is not None:
             self.settings.set("STRM", strum_ms)
         self.controller = HidController(
@@ -125,6 +130,7 @@ class StrumTestCase(unittest.TestCase):
             log_message=self.logs.append,
             clock=self.clock,
             settings=self.settings,
+            rng=rng,
         )
         self.bridge = bridge if bridge is not None else StrumBridge()
         self.controller.set_bridge(self.bridge)
@@ -528,6 +534,110 @@ class RecordedStrumTests(StrumTestCase):
         self.assertIn(("off", 60, 0), self.bridge.events)
         self.assertIn(("off", 64, 0), self.bridge.events)
         self.assertIn(("off", 67, 0), self.bridge.events)
+
+
+class StrumHumanizationCompositionTests(StrumTestCase):
+    """Event-seam integration: Voicing Tilt + VEL + STRM together."""
+
+    def make_humanized_controller(self):
+        return self.make_controller(
+            velocity_variation=8,
+            voicing_tilt=6,
+            rng=random.Random(2024),
+        )
+
+    def test_chord_pad_tilt_velocity_and_strum_apply_together(self):
+        self.make_humanized_controller()
+        self.enter_sequencer()
+        self.enter_chords()
+        self.bridge.events.clear()
+
+        # Positive tilt 6 keeps the top note at 100 and lowers 60 and 64
+        # to 94; VEL 8 then draws 99, 95, 102 with the fixed seed. Strum
+        # schedules those shaped+varied velocities low-to-high.
+        self.pad_press(self.chord_pad)
+        self.assertEqual(self.bridge.events, [("on", 60, 99, 0)])
+
+        self.tick(0.012)
+        self.assertEqual(
+            self.bridge.events,
+            [("on", 60, 99, 0), ("on", 64, 95, 0)],
+        )
+        self.tick(0.012)
+        self.assertEqual(
+            self.bridge.events,
+            [
+                ("on", 60, 99, 0),
+                ("on", 64, 95, 0),
+                ("on", 67, 102, 0),
+            ],
+        )
+
+        # Note-offs are immediate for every fired note.
+        self.pad_release(self.chord_pad)
+        self.assertEqual(
+            self.bridge.events[-3:],
+            [("off", 60, 0), ("off", 64, 0), ("off", 67, 0)],
+        )
+
+    def test_chord_audition_tilt_velocity_and_strum_apply_together(self):
+        self.make_humanized_controller()
+        self.enter_sequencer()
+        self.enter_chords()
+        self.bridge.events.clear()
+
+        self.tap("ENCODER_PUSH")
+        self.assertEqual(
+            self.bridge.events, [("short", 60, 99, 0, 0.25)]
+        )
+        self.tick(0.012)
+        self.assertEqual(
+            self.bridge.events,
+            [("short", 60, 99, 0, 0.25), ("short", 64, 95, 0, 0.25)],
+        )
+        self.tick(0.012)
+        self.assertEqual(
+            self.bridge.events,
+            [
+                ("short", 60, 99, 0, 0.25),
+                ("short", 64, 95, 0, 0.25),
+                ("short", 67, 102, 0, 0.25),
+            ],
+        )
+
+    def test_mixed_humanization_early_release_cancels_pending_strum(self):
+        self.make_humanized_controller()
+        self.enter_sequencer()
+        self.enter_chords()
+        self.bridge.events.clear()
+
+        self.pad_press(self.chord_pad)
+        self.tick(0.012)
+        self.assertEqual(
+            self.bridge.events,
+            [("on", 60, 99, 0), ("on", 64, 95, 0)],
+        )
+
+        # Release before the top note's 24 ms deadline cancels it and
+        # releases only the notes already fired.
+        self.pad_release(self.chord_pad)
+        self.assertEqual(
+            self.bridge.events,
+            [
+                ("on", 60, 99, 0),
+                ("on", 64, 95, 0),
+                ("off", 60, 0),
+                ("off", 64, 0),
+            ],
+        )
+        self.assertFalse(self.sequencer.has_held_state())
+
+        events_before = list(self.bridge.events)
+        self.tick(0.1)
+        self.fast_tick(0.1)
+        self.assertEqual(self.bridge.events, events_before)
+        self.assertNotIn(("on", 67, 102, 0), self.bridge.events)
+        self.assertNotIn(("off", 67, 0), self.bridge.events)
 
 
 if __name__ == "__main__":
