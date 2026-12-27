@@ -339,7 +339,10 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   (even when it is in a different scene) and releasing `SHIFT` leaves Steps
   mode targeting that clip's mode/notes. No lane clip is stopped and no
   S-button layer action (page/loop/preset/chord modifier) fires; missing lane
-  shows `F1: no track in this lane`.
+  shows `F1: no track in this lane`. While SHIFT is held, only the selected
+  track's S1-S4 LED is bright and the other three are off; pressing another
+  S button moves the lit LED to that lane; releasing SHIFT restores the
+  active layer's normal S LED states.
 - [ ] In Session and Mixer/Track, K/F default track controls remain sends+
   volumes (Session) and pans+volumes (Mixer). Selecting a target or bank pad
   from SHIFT overlay automatically enters device-control mode for that

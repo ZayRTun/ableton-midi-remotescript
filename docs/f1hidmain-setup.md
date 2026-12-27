@@ -249,11 +249,14 @@ Bottom rows:  Parameter bank 1-8
   clip slot becomes the highlighted/selected clip, so after releasing
   `SHIFT` the current Keys or Steps mode is immediately targeting the
   played clip on that track. If no clip is playing, normal track selection
-  applies (the corresponding scene slot on the track). A missing lane shows
-  `F1: no track in this lane`; a failed selection reports
-  `F1HidMain: failed to select track`. Pressing `S1`-`S4` while `SHIFT` is
-  held never triggers their normal layer actions (lane stops, page/loop
-  controls, presets, or chord modifiers).
+  applies (the corresponding scene slot on the track). During the SHIFT
+  overlay the S1-S4 LEDs show only the selected lane: the selected track's
+  S LED is bright and the other lane LEDs are off; selecting another track
+  moves the lit LED, and releasing SHIFT restores the active layer's normal
+  S LED feedback. A missing lane shows `F1: no track in this lane`; a failed
+  selection reports `F1HidMain: failed to select track`. Pressing `S1`-`S4`
+  while `SHIFT` is held never triggers their normal layer actions (lane
+  stops, page/loop controls, presets, or chord modifiers).
 - **SHIFT priority:** pressing `SHIFT` while a step or note is held cancels
   the uncommitted draft/audition, opens the overlay, and ignores the held
   step until release; no partial clip writes occur.

@@ -4,6 +4,7 @@ import unittest
 
 from F1HidMain.backend import LomLiveBackend, TrackMode
 from F1HidMain.controller import HidController
+from F1HidMain.feedback import LedState
 from F1HidMain.events import (
     ButtonPress,
     ButtonRelease,
@@ -231,6 +232,32 @@ class ShiftTrackSelectControllerTests(ShiftTrackSelectTestCase):
         self.release("SHIFT")
         self.assertIs(song.view.selected_track, tracks[1])
         self.assertEqual(self.last_status(), "F1: Selected track — Synth")
+
+    def test_shift_overlay_s_leds_follow_only_selected_track(self):
+        song, tracks = make_song()
+        slot1, _clip1 = add_clip(tracks[0], 0, "Drum loop", (36, 38))
+        slot1.fire()
+        slot2, _clip2 = add_clip(tracks[1], 0, "Synth loop", (60, 64))
+        slot2.fire()
+        self.make_controller(song)
+        bright = (LedState.BRIGHT, LedState.BRIGHT)
+        off = (LedState.OFF, LedState.OFF)
+        # Normal Session layer has both active lanes lit.
+        self.assertEqual(self.surface.bottom_leds[1], bright)
+        self.assertEqual(self.surface.bottom_leds[2], bright)
+        self.press("SHIFT")
+        self.assertEqual(self.surface.bottom_leds[1], bright)
+        for lane in (2, 3, 4):
+            self.assertEqual(self.surface.bottom_leds[lane], off)
+        self.press("S2")
+        self.release("S2")
+        self.assertEqual(self.surface.bottom_leds[1], off)
+        self.assertEqual(self.surface.bottom_leds[2], bright)
+        self.assertEqual(self.surface.bottom_leds[3], off)
+        self.release("SHIFT")
+        # Leaving SHIFT restores the active layer's normal bottom LEDs.
+        self.assertEqual(self.surface.bottom_leds[1], bright)
+        self.assertEqual(self.surface.bottom_leds[2], bright)
 
     def test_missing_lane_reports_status_without_changing_track(self):
         song, tracks = make_song()

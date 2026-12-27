@@ -70,6 +70,7 @@ from .events import (
 )
 from .feedback import LedState, PadColour
 from .humanization import HumanizationEngine
+from .layer_helpers import live_object_identity
 from .layers import (
     ACTION_DETAIL_VIEW_TOGGLE,
     ACTION_RECORD_QUANTIZATION_CYCLE,
@@ -1386,7 +1387,38 @@ class HidController:
         self._surface.set_button_led("TYPE", led)
 
     def _render_bottom_leds(self):
+        if self._shift_held:
+            self._render_shift_track_leds()
+            return
         self._active_handler().render_bottom_leds(self._surface)
+
+    def _render_shift_track_leds(self):
+        """Show only the selected lane's S button LED during SHIFT overlay."""
+        lane_count = 4
+        offset = self._shift_track_offset()
+        identities = ()
+        getter = getattr(self._backend, "session_track_identities", None)
+        if callable(getter):
+            raw = safe_call(getter, offset, lane_count, default=None)
+            if isinstance(raw, tuple):
+                identities = raw
+        selected = safe_call(
+            getattr(self._backend, "selected_track", None), default=None
+        )
+        selected_identity = live_object_identity(selected)
+        for lane in range(lane_count):
+            lane_identity = (
+                identities[lane] if lane < len(identities) else None
+            )
+            if (
+                lane_identity is not None
+                and selected_identity is not None
+                and lane_identity == selected_identity
+            ):
+                state = LedState.BRIGHT
+            else:
+                state = LedState.OFF
+            self._surface.set_bottom_leds(lane + 1, state, state)
 
     def _refresh_state(self):
         if self._in_refresh_state:
