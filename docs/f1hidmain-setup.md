@@ -257,7 +257,7 @@ helper with a ~0.75 s lookahead (using song tempo and clip playback
 position), so fast hi-hat notes stay beat-synced instead of depending on the
 slower Live Python timer. Pads do not stay lit for the note duration and
 there is no after-release trail; releasing an F1 pad clears its flash
-immediately. In Chords mode, holding a root chord pad keeps the other
+immediately. In the Chords layer, holding a root chord pad keeps the other
 matching chord-tone pads green for the whole hold (they clear on release),
 and clip chord onsets pulse the matching pads, not only the root pad. Empty
 or unpopulated Drum pads stay off even if the clip contains that MIDI note;
@@ -275,8 +275,10 @@ conventions, and rationale are in
   edit, turn changes the value, push confirms and saves; `BROWSE` tap exits
   from browse or edit (discarding an unconfirmed edit).
 - Entries: `VEL` (`VE`, 0–15%, default 8), `STRM` (`Sr`, 0–25 ms, default
-  12), `TILT` (`tL`, -12…+12, default +6). Each neutral `0` value is the off
-  state (no separate toggle). The two-digit display alternates the entry code
+  12), `TILT` (`tL`, -12…+12, default +6). Each neutral `0` value is that
+  setting's off state and the settings are independent (no separate toggle);
+  `VEL 0` removes random variation only, so set `TILT 0` and `STRM 0` as well
+  for flat block chords. The two-digit display alternates the entry code
   and value while browsing; negative TILT uses a left-digit minus sign (`-6`)
   and a right dot for -10…-12 (`-0.`/`-1.`/`-2.`).
 - **Baked values:** Velocity Variation writes varied velocities directly into

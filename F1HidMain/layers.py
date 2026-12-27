@@ -456,6 +456,10 @@ class LayerHandler:
         """Whether the layer holds draft/step/audition state (watchdog seam)."""
         return False
 
+    def has_overlay_state(self):
+        """Whether a menu/modal overlay is open that SHIFT must dismiss."""
+        return False
+
     def on_layer_activated(self):
         pass
 

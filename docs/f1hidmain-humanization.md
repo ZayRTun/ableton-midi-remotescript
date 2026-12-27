@@ -21,8 +21,8 @@ vocabulary follows the [Glossary](../GLOSSARY.md).
   above the base velocity.
 - The three amounts live in the **Settings Menu**, opened by holding `BROWSE`
   0.5 s, and persist in a small JSON file next to the script.
-- Setting any amount to its neutral `0` value is the off state; there is no
-  separate toggle.
+- Setting any amount to its neutral `0` value is that setting's off state;
+  the three settings are independent and there is no separate toggle.
 
 ## 2. Baked values (ADR 0001)
 
@@ -71,8 +71,7 @@ the Settings Menu.
 | `TILT` | `tL` | -12…+12 | +6 | — | 0 (Voicing Tilt off) |
 
 Entries are generic declarative data (code, inclusive range, default, step,
-formatter, unit). Future settings are new entries in the list, not new menu
-mechanisms.
+unit). Future settings are new entries in the list, not new menu mechanisms.
 
 ### Display and status
 
@@ -105,8 +104,11 @@ Steps mode):
 - The range limit scales relative to the base: `round(base × VEL / 100)`,
   with a floor of ±1 whenever `VEL > 0` so quiet ghosts still vary.
 - Final velocities are clamped to the MIDI range 1–127.
-- At `VEL 0`, the base velocity is returned unchanged and the random generator
-  is not drawn from at all.
+- At `VEL 0`, Velocity Variation is off: no random draw is made and each note
+  keeps the base velocity produced by any other shaping stage. Single notes
+  therefore stay at the fixed base 100 (or the S-preset level); chords still
+  apply Voicing Tilt and Strum according to their own settings. Set `VEL 0`,
+  `TILT 0`, and `STRM 0` for fully fixed, flat block chords.
 
 Where it applies:
 
@@ -157,7 +159,12 @@ Strum applies to the **Chords layer** only, with fixed low-to-high direction:
   immediately with no pending schedule.
 - Scheduling rides the existing controller refresh ticks (the 50 ms controller
   poll and the ~16 ms Keys note-activity tick); no new timer mechanism is
-  introduced.
+  introduced. Because due note-ons fire on the next tick, the audible stagger
+  is quantized to that tick cadence rather than sample-accurate milliseconds:
+  for example at ~16 ms, `STRM 5` and `STRM 12` can both fire the second note
+  on the first tick, while `STRM 12` and `STRM 24` separate across one and two
+  ticks. The pure schedule/deadline values remain exact and unit-tested; the
+  limitation is only the tick resolution of the audible dispatch.
 
 ### Strum cancellation
 
@@ -213,7 +220,7 @@ Settings persist to a small JSON file next to the script:
 - Automated event-seam, engine-seam, and settings-store tests cover the
   behaviour headlessly. Hardware verification items (Settings Menu gestures,
   ranges/off states, persistence, velocity variation, tilt, strum cancellation,
-  recorded stagger, and the by-ear Strum A/B at 5 ms vs 12–18 ms with a default
-  adjustment if the ear decides otherwise) are in
+  recorded stagger, and the tick-quantized by-ear Strum A/B at 5 ms vs 12–18 ms
+  with a default adjustment if the ear decides otherwise) are in
   [f1hidmain-verification-checklist.md](f1hidmain-verification-checklist.md)
   section B12b.

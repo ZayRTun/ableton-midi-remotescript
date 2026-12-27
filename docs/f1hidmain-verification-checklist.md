@@ -483,7 +483,7 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   and there is no tail after release/note end. Releasing an F1 pad clears
   its flash immediately. The active-selection pad stays white (distinct
   from the green note flash), including when it is one of the triggered
-  notes. Scale/Key overlay rendering is unchanged. In Chords mode, holding
+  notes. Scale/Key overlay rendering is unchanged. In the Chords layer, holding
   a root/chord pad keeps all matching chord-tone pads green for the entire
   hold and clears them on release; pressing a root/chord pad or playing a
   chord from the clip flashes the pads for all matching chord tones in the
@@ -630,7 +630,8 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   copy/loop edits.
 - [ ] Recorded Keys mode notes preserve the humanized velocities (and
   low-to-high Chords layer strum stagger with Voicing Tilt applied) in the
-  recorded clip; VEL 0 records the fixed base velocity.
+  recorded clip; VEL 0 removes velocity variation (base 100; Chords layer
+  TILT/STRM still apply as configured).
 - [ ] F1Bridge audition/recording actually produces sound on the target
   track (MIDI From `IAC Driver (from_python)`, Monitor In, Armed, instrument
   audible); Log.txt shows `F1Bridge note on`/`note off`; missing F1Bridge
@@ -655,7 +656,8 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
 - [ ] Watchdog: hold a pad/button/note without releasing for >8 s ->
   held state/notes release automatically with
   `F1HidMain: released stale input state` and latched code `96`; next input
-  works normally.
+  works normally. An open Settings Menu alone is not stale held input and
+  stays open until exited or dismissed.
 - [ ] Disconnect cleanup: quit/disable the `F1HidMain` Control Surface row
   or disconnect Live -> held notes/inputs release, session highlight hides,
   helper stops, all F1 lights clear, no stuck notes/LEDs; reconnect/restore
@@ -697,6 +699,9 @@ rationale. All items below require the installed `F1HidMain` package.
   `BROWSE` exits back to Steps (`St`, status `F1: Steps view`).
 - [ ] Quick `BROWSE` tap (<0.5 s) still toggles Keys ↔ Steps and never opens
   the menu.
+- [ ] Leave the open Settings Menu idle for more than 8 s: it stays open with
+  no stale-input error (`96` or `F1HidMain: released stale input state`); a
+  `BROWSE` tap then exits back to the current mode.
 - [ ] While the menu is open, pads are off and pads/knobs/faders/`S1`-`S4`/
   `TYPE`/`SIZE` do not change clips or mode; shared `SYNC`/`QUANT`/`CAPTURE`/
   `REVERSE` remain live, and pressing `SHIFT` opens the layer menu and closes
@@ -721,8 +726,11 @@ rationale. All items below require the installed `F1HidMain` package.
 #### Ranges, defaults and off states
 
 - [ ] `VEL` 0–15 (default 8): at 0, Velocity Variation is off — repeated pad
-  presses/auditions/step placements write the exact base velocity (100; or
-  32/64/96/127 for S presets) with no random variation.
+  presses/auditions/step placements make no random draws and keep the base
+  velocity (single notes 100; S presets 32/64/96/127). Chords still apply the
+  independent `TILT` (default +6) and `STRM` (default 12) shaping; set
+  `TILT 0` and `STRM 0` as well for fully fixed, flat block chords at the
+  fixed base.
 - [ ] `STRM` 0–25 ms (default 12): at 0, Strum is off — Chords layer notes and
   encoder-push auditions fire together immediately with no tick delay.
 - [ ] `TILT` -12…+12 (default +6): at 0, Voicing Tilt is off — all chord notes
@@ -750,7 +758,8 @@ rationale. All items below require the installed `F1HidMain` package.
 - [ ] Keys mode Notes layer, Chords layer, and Drum pads: repeated presses of
   the same pad emit slightly different velocities around 100 (default VEL 8;
   range scales with base, ±1 minimum, clamped 1–127); encoder-push auditions
-  vary the same way; with VEL 0 they are all exactly 100.
+  vary the same way; with VEL 0 they keep the base velocity (single notes
+  exactly 100; Chords layer still follows TILT/STRM as above).
 - [ ] Velocity Variation also applies on a Drum Rack track in Drum Keys and
   Steps mode (Drums have no chord tilt/strum, only Velocity Variation).
 - [ ] With CAPTURE armed and F1Bridge routed to an audible instrument, recorded
@@ -789,6 +798,12 @@ rationale. All items below require the installed `F1HidMain` package.
   press, later notes on ticks at `i × STRM` ms (default 12 ms, e.g. C-E-G at
   press / 12 ms / 24 ms); encoder-push chord audition staggers the same way;
   note-offs on pad release are immediate for all fired notes.
+- [ ] Tick-quantization expectation: due note-ons fire on the existing ~16 ms
+  fast Keys tick (or the 50 ms controller poll when the fast path is
+  unavailable), so audible spacing is rounded up to the next tick; for example
+  `STRM 5` and `STRM 12` may sound the same while `STRM 12` and `STRM 24`
+  differ by one fast tick. Schedule values are exact in tests; judge by ear
+  with this limitation in mind (no dedicated timer is added).
 - [ ] Set `STRM 0`: Chords layer pad/audition fires the full chord immediately
   with no delay and no later scheduled notes.
 - [ ] Release the chord pad before the final note is due: remaining pending
@@ -804,9 +819,12 @@ rationale. All items below require the installed `F1HidMain` package.
 - [ ] With CAPTURE recording armed, a Chords layer strum records the notes
   low-to-high with the staggered timing in the recorded clip (and humanized/
   tilted velocities), consistent with what is heard.
-- [ ] By-ear A/B: on typical chords/patches/tempos, set `STRM 5` and compare
-  against `STRM 12–18`; record the preferred feel in B13. If the ear decides a
-  different default is better, change the `STRM` default in
+- [ ] By-ear A/B (tick-quantized): on typical chords/patches/tempos, set
+  `STRM 5` and compare against `STRM 12–18`. Because due notes fire on the
+  next ~16 ms fast tick (50 ms poll fallback), 5 and 12 ms can quantize to the
+  same tick, so repeat across patterns/tempos and also compare `STRM 0` and
+  `STRM 25` to hear the tick steps. Record the preferred feel in B13. If the
+  ear decides a different default is better, change the `STRM` default in
   `F1HidMain/settings.py` (`SETTINGS_ENTRIES`) and update tests/docs to match;
   otherwise keep the 12 ms default.
 

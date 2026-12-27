@@ -11,7 +11,7 @@ step grid, matching, clearing, copy and undo machinery is unchanged.
 import random
 import unittest
 
-from F1HidMain.backend import STEP_BEATS, LomLiveBackend
+from F1HidMain.backend import STEP_BEATS, ClipNote, LomLiveBackend
 from F1HidMain.controller import HidController
 from F1HidMain.events import (
     ButtonPress,
@@ -24,7 +24,13 @@ from F1HidMain.events import (
 from F1HidMain.feedback import PadColour
 from F1HidMain.settings import SettingsStore
 from F1HidMain.sequencer_state import PAD_VELOCITY
+from F1HidMain.step_editing import (
+    HeldStepTarget,
+    StepParameter,
+    apply_held_step_preset,
+)
 from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
+from tests.fakes.humanization import NoDrawRng
 from tests.fakes.live import (
     FakeDevice,
     FakeDeviceParameter,
@@ -85,21 +91,6 @@ def note(pitch, start, duration=0.25, velocity=100):
         "duration": duration,
         "velocity": velocity,
     }
-
-
-class ForbiddenRng:
-    """RNG stub that fails if anything draws while VEL is 0."""
-
-    def __init__(self):
-        self.calls = 0
-
-    def randint(self, low, high):
-        self.calls += 1
-        raise AssertionError("RNG drawn while VEL is 0")
-
-    def random(self):
-        self.calls += 1
-        raise AssertionError("RNG drawn while VEL is 0")
 
 
 class HumanizationStepsTestCase(unittest.TestCase):
@@ -278,7 +269,7 @@ class StepsPlacementVelocityVariationTests(HumanizationStepsTestCase):
 
     def test_zero_velocity_variation_writes_exact_default_without_draws(self):
         song, track = make_melodic_song(clip_length=4.0)
-        rng = ForbiddenRng()
+        rng = NoDrawRng()
         self.make_controller(song, velocity_variation=0, rng=rng)
         self.enter_steps()
 
@@ -381,6 +372,35 @@ class StepsPresetVelocityVariationTests(HumanizationStepsTestCase):
         self.release("S1")
         self.pad_release(0)
         self.assertEqual([n.velocity for n in self.clip_notes(track)], [33])
+
+    def test_gate_preset_reapply_does_not_canonicalize_matching_gate(self):
+        # Duration 0.24 maps to Gate 1 (clamped tolerance) but is not the
+        # canonical 0.25 step duration; re-applying the Gate 1 preset must
+        # report no change and leave the clip note untouched.
+        song, track = make_melodic_song(
+            clip_length=4.0,
+            notes=[note(60, 0.0, duration=0.24, velocity=100)],
+        )
+        self.make_controller(
+            song, velocity_variation=8, rng=random.Random(8)
+        )
+        self.enter_steps()
+        self.arm_preset_parameter("S2")
+
+        self.pad_press(0)
+        self.press("S1")
+        self.assertEqual(self.controller.display_value, 1)
+        self.assertIn("Gate 1 step", self.last_status())
+        self.release("S1")
+        self.pad_release(0)
+
+        self.assertEqual(
+            [
+                (n.pitch, n.start_time, n.duration)
+                for n in self.clip_notes(track)
+            ],
+            [(60, 0.0, 0.24)],
+        )
 
     def test_velocity_preset_on_ratcheted_step_humanizes_each_ramp_hit(self):
         song, track = make_melodic_song(
@@ -703,6 +723,47 @@ class StepsGridInvariantWithVariationTests(HumanizationStepsTestCase):
             ),
             (60, 0.5, 102),
         )
+
+
+class StepPresetChangeDetectionTests(unittest.TestCase):
+    def test_gate_preset_with_matching_value_reports_unchanged(self):
+        notes = (
+            ClipNote(
+                pitch=60, start_time=0.0, duration=0.24, velocity=100
+            ),
+        )
+        target = HeldStepTarget(step_index=0, notes=notes, root_pitch=60)
+        edit = apply_held_step_preset(
+            StepParameter.GATE, target, 0, None
+        )
+        self.assertEqual((edit.value, edit.previous_value), (1, 1))
+        self.assertFalse(edit.changed)
+
+    def test_nudge_preset_with_matching_value_reports_unchanged(self):
+        notes = (
+            ClipNote(
+                pitch=60, start_time=0.0004, duration=0.25, velocity=100
+            ),
+        )
+        target = HeldStepTarget(step_index=0, notes=notes, root_pitch=60)
+        edit = apply_held_step_preset(
+            StepParameter.NUDGE, target, 0, None
+        )
+        self.assertEqual((edit.value, edit.previous_value), (0, 0))
+        self.assertFalse(edit.changed)
+
+    def test_velocity_preset_without_humanizer_uses_value_change_detection(self):
+        notes = (
+            ClipNote(
+                pitch=60, start_time=0.0, duration=0.25, velocity=32
+            ),
+        )
+        target = HeldStepTarget(step_index=0, notes=notes, root_pitch=60)
+        edit = apply_held_step_preset(
+            StepParameter.VELOCITY, target, 0, None
+        )
+        self.assertEqual((edit.value, edit.previous_value), (32, 32))
+        self.assertFalse(edit.changed)
 
 
 if __name__ == "__main__":

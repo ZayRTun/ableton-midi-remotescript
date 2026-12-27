@@ -2,9 +2,9 @@
 
 Settings Menu entries are data: each :class:`SettingEntry` declares its
 storage key, two-character display code, inclusive range, neutral/default
-value, step and value formatter. The menu, encoder gestures and JSON store
-are generic over the entry list, so a future setting is a new entry rather
-than a new mechanism.
+value, step and unit. The menu, encoder gestures and JSON store are generic
+over the entry list, so a future setting is a new entry rather than a new
+mechanism.
 
 Display convention (two 7-segment digits): browsing alternates the entry's
 two-character code with its formatted value on idle refresh ticks; editing
@@ -38,11 +38,6 @@ def default_settings_path():
     return DEFAULT_SETTINGS_PATH
 
 
-def _signed_display(value):
-    """Formatter for signed values; display.py renders the minus sign."""
-    return int(value)
-
-
 @dataclass(frozen=True)
 class SettingEntry:
     """Declarative data for one Settings Menu entry."""
@@ -53,7 +48,6 @@ class SettingEntry:
     maximum: int
     default: int
     step: int = 1
-    formatter: object = None
     unit: str = ""
 
     def __post_init__(self):
@@ -87,11 +81,11 @@ class SettingEntry:
         return number
 
     def display_value(self, value):
-        """Return the display-ready value (int; signed ints show a minus)."""
-        number = self.clamp(value)
-        if self.formatter is not None:
-            return self.formatter(number)
-        return number
+        """Return the clamped integer display value.
+
+        Negative values are rendered with a minus sign by ``display.py``.
+        """
+        return self.clamp(value)
 
     def status_text(self, value):
         """Human-readable ``KEY value unit`` status fragment."""
@@ -111,7 +105,6 @@ SETTINGS_ENTRIES = (
         minimum=-12,
         maximum=12,
         default=6,
-        formatter=_signed_display,
     ),
 )
 
@@ -151,11 +144,8 @@ class SettingsStore:
             entry.key: entry.default for entry in self._entries
         }
 
-    def entry(self, key):
-        return self._by_key[key]
-
     def value(self, key):
-        return self._values[self._by_key[key].key]
+        return self._values[key]
 
     def values(self):
         return dict(self._values)

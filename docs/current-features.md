@@ -55,7 +55,8 @@ document wins.
   change, external clip scale change, or selecting another scale.
 - Periodic polling re-reads clip scale, loop length, and playback state.
   Informational feedback uses `F1: ...` in Live's status bar; errors and blocked
-  actions use `F1Main: ...`.
+  actions use `F1Main: ...` in the legacy `F1Main` script and `F1HidMain: ...`
+  in `F1HidMain` (see section 9).
 
 ## 3. Control map
 
@@ -201,9 +202,9 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   - `S3`: jump the whole 16-pad window down one octave; keep the same local
     pad position (C3-D5 -> C2-D4, active pad 1 C3 -> C2).
   - `S4`: jump the whole 16-pad window up one octave; keep the same local pad
-    position (C3-D5 -> C4-D6, active pad 1 C3 -> C4). Same window jump in
-    Chords mode, moving the chord root by an octave while retaining formula and
-    inversion. Clamps at MIDI limits; no wrap.
+    position (C3-D5 -> C4-D6, active pad 1 C3 -> C4). Same window jump in the
+    Chords layer, moving the chord root by an octave while retaining formula
+    and inversion. Clamps at MIDI limits; no wrap.
 - Formula/inversion indices are retained separately per family and reset only
   on script reload.
 
@@ -253,8 +254,8 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 - **Clip Grid launch sets the Step/Keys target**: Keys/Steps normally
   target Live's highlighted clip slot. Successfully launching (or relaunching)
   a clip from the session Clip Grid immediately highlights that launched slot
-  in Live and refreshes the Basic Keys/Steps context, so the launched clip
-  is already the target when you later switch to the step/Keys page. Manual
+  in Live and refreshes the Basic Keys/Steps context, so the launched clip is
+  already the target when you later switch to Steps mode or Keys mode. Manual
   clip selection in Live always wins; empty/failed launches never change the
   highlighted slot. While the session page remains active in Steps mode, each
   playhead step change continues pre-rendering the hidden Basic step pads and
@@ -508,7 +509,9 @@ Held-step encoder and presets:
   1-N; continuous device parameter value 0-127; quantized device parameter
   option number 1-N; Settings Menu codes `VE`/`Sr`/`tL` with values
   `VEL 0-15`, `STRM 0-25`, `TILT -12…+12`.
-- Informational status uses `F1: ...`; errors use `F1Main: ...`.
+- Informational status uses `F1: ...`; errors use `F1Main: ...` in the legacy
+  `F1Main` script and `F1HidMain: ...` in `F1HidMain` (for example
+  `F1HidMain: failed to save settings`, section 9).
 - `SIZE` status:
   `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Ratchet/Nudge`.
 - Scale/selection status: `F1: Clip/Pending scale — ...` and
@@ -664,8 +667,8 @@ beside `TraktorKontrolF1.ncs`.
     modifier release suppressed. No modifier preview colors/modes.
 - After a successful Clip Pad launch or empty-slot clip creation, that slot
   becomes Live's highlighted clip slot (and the Basic Keys/Steps target), so
-  switching to the step/Keys page already has the clip selected without an
-  extra BROWSE/control press. Basic pad/button feedback is also pre-rendered on
+  switching to Steps mode or Keys mode already has the clip selected without
+  an extra BROWSE/control press. Basic pad/button feedback is also pre-rendered on
   the disjoint Basic page CCs so the hidden step page shows the updated grid on
   page switch (no Basic display feedback is sent during Shift activity), and
   hidden session-page feedback pre-renders while the step page is active.
@@ -865,7 +868,10 @@ Variation, Strum, Voicing Tilt, Settings Menu).
   events: Keys mode pad note-ons (Notes layer, Chords layer, Drum), encoder-push
   auditions in Keys and Steps, Steps-mode placements (including Chords notes
   and Drum voice retargets), and Velocity S1-S4 presets relative to each preset
-  level. `VEL 0` is off (base velocity unchanged, no random draw).
+  level. `VEL 0` disables random variation only (no random draw; single notes
+  stay at base 100 and S presets keep their exact level), while `TILT` and
+  `STRM` remain independent; set all three to `0` for flat block chords at
+  the fixed base.
 - **Voicing Tilt:** Chords layer only, signed `TILT -12…+12` (default +6,
   `0` off). Positive keeps the highest voiced note at base and lowers every
   other note by the tilt amount; negative keeps the notes carrying the true
@@ -877,7 +883,9 @@ Variation, Strum, Voicing Tilt, Settings Menu).
   sounds on press; note `i` is delayed `i × STRM` ms and note-offs are never
   delayed. Pending note-ons are canceled on early pad release, Keys/Steps mode
   switch, layer switch/SHIFT overlay, and panic/release-all, with any already
-  fired notes released immediately. Recording captures the staggered notes.
+  fired notes released immediately. Audible delays are quantized to the
+  existing tick cadence (~16 ms fast Keys tick / 50 ms controller poll; no new
+  timer), and recording captures the staggered notes.
 - **Settings Menu (ADR 0002):** hold `BROWSE` 0.5 s from Keys or Steps to open
   a flat one-level encoder menu; releasing the hold keeps it open; `BROWSE`
   tap exits from browse or edit (discarding an unconfirmed edit); a quick

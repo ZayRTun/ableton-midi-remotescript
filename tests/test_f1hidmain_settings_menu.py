@@ -14,7 +14,12 @@ import tempfile
 import unittest
 
 from F1HidMain.backend import LomLiveBackend
-from F1HidMain.controller import ERROR_CODE_OTHER, HidController
+from F1HidMain.controller import (
+    ERROR_CODE_OTHER,
+    INPUT_STALE_TIMEOUT_SECONDS,
+    STALE_INPUT_MESSAGE,
+    HidController,
+)
 from F1HidMain.events import (
     ButtonPress,
     ButtonRelease,
@@ -216,6 +221,51 @@ class BrowseHoldTests(SettingsMenuTestCase):
         self.assertEqual(
             self.surface.pad_colours[12], PadColour.OFF
         )
+
+    def test_menu_stays_open_past_stale_input_watchdog(self):
+        self.make_controller()
+        self.enter_sequencer()
+        self.open_menu()
+
+        self.clock.advance(INPUT_STALE_TIMEOUT_SECONDS + 1.0)
+        self.controller.tick()
+
+        self.assertNotIn(STALE_INPUT_MESSAGE, self.surface.statuses)
+        self.assertNotIn(STALE_INPUT_MESSAGE, self.logs)
+        self.assertIsNone(self.controller._display.error_code)
+        # The menu is still open: BROWSE tap exits to Keys instead of
+        # toggling to Steps.
+        self.tap("BROWSE")
+        self.assertEqual(self.display_pair(), ("K", "E"))
+        self.assertEqual(self.last_status(), "F1: Keys view")
+
+    def test_browse_press_during_shift_overlay_does_not_toggle_on_late_release(self):
+        self.make_controller()
+        self.enter_sequencer()
+
+        self.press("SHIFT")
+        self.press("BROWSE")
+        self.release("SHIFT")
+        self.release("BROWSE")
+
+        self.assertNotEqual(self.display_pair(), ("S", "t"))
+        self.assertNotIn("F1: Steps view", self.surface.statuses)
+        # Still in Keys mode: a fresh BROWSE tap toggles to Steps.
+        self.tap("BROWSE")
+        self.assertEqual(self.display_pair(), ("S", "t"))
+
+    def test_shift_overlay_closes_menu(self):
+        self.make_controller()
+        self.enter_sequencer()
+        self.open_menu()
+
+        self.press("SHIFT")
+        self.release("SHIFT")
+        # The menu was closed by SHIFT; BROWSE now toggles Keys -> Steps
+        # rather than closing a still-open menu.
+        self.tap("BROWSE")
+        self.assertEqual(self.display_pair(), ("S", "t"))
+        self.assertEqual(self.last_status(), "F1: Steps view")
 
 
 class MenuNavigationDisplayTests(SettingsMenuTestCase):

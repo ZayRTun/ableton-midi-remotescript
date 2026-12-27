@@ -32,7 +32,7 @@ from tests.fakes.live import (
     FakeSong,
     FakeTrack,
 )
-from tests.fakes.surface import FakeNoteBridge
+from tests.fakes.surface import RecordingNoteBridge
 
 
 def make_melodic_song(clip_slots_count=1):
@@ -59,46 +59,6 @@ def make_melodic_song(clip_slots_count=1):
     )
     song.select_track(track)
     return song, track
-
-
-class StrumBridge(FakeNoteBridge):
-    def __init__(self):
-        super(StrumBridge, self).__init__()
-        self.release_all_calls = 0
-
-    def release_all_notes(self):
-        self.release_all_calls += 1
-        self.events.append(("release_all",))
-
-
-class RecordingStrumBridge(StrumBridge):
-    def __init__(self, song, track):
-        super(RecordingStrumBridge, self).__init__()
-        self._song = song
-        self._track = track
-
-    def send_note_on(self, note, velocity=100, channel=0):
-        super(RecordingStrumBridge, self).send_note_on(
-            note, velocity, channel
-        )
-        if not (self._song.session_record and self._track.arm):
-            return
-        slot = self._track.clip_slots[0]
-        clip = slot.clip
-        if clip is None:
-            return
-        clip.add_new_notes(
-            {
-                "notes": [
-                    {
-                        "pitch": int(note),
-                        "start_time": 0.0,
-                        "duration": 0.25,
-                        "velocity": int(velocity),
-                    }
-                ]
-            }
-        )
 
 
 class StrumTestCase(unittest.TestCase):
@@ -132,7 +92,11 @@ class StrumTestCase(unittest.TestCase):
             settings=self.settings,
             rng=rng,
         )
-        self.bridge = bridge if bridge is not None else StrumBridge()
+        self.bridge = (
+            bridge
+            if bridge is not None
+            else RecordingNoteBridge(self.song, self.track)
+        )
         self.controller.set_bridge(self.bridge)
         self.chord_pad = keys_pad_index(0)
         return self.controller
@@ -483,7 +447,7 @@ class StrumCancellationTests(StrumTestCase):
 class RecordedStrumTests(StrumTestCase):
     def test_recorded_chord_preserves_strum_stagger_across_ticks(self):
         song, track = make_melodic_song(clip_slots_count=2)
-        bridge = RecordingStrumBridge(song, track)
+        bridge = RecordingNoteBridge(song, track)
         self.make_controller(song=song, track=track, bridge=bridge)
         self.enter_sequencer()
         self.enter_chords()

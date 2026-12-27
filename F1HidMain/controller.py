@@ -424,11 +424,7 @@ class HidController:
                 self._render_button_leds()
             # A modifier press never fires its tap; the release does.
             return
-        if layer_owned and safe_bool(
-            getattr(handler, "defers_tap_to_release", None),
-            name,
-            default=False,
-        ):
+        if layer_owned and handler.defers_tap_to_release(name):
             return
         self._fire_button_action(name, action)
 
@@ -462,11 +458,7 @@ class HidController:
                 handler.handle_button_release(name, action)
             return
         if layer_owned:
-            if safe_bool(
-                getattr(handler, "defers_tap_to_release", None),
-                name,
-                default=False,
-            ):
+            if handler.defers_tap_to_release(name):
                 self._fire_button_action(name, action)
             handler.handle_button_release(name, action)
 
@@ -673,7 +665,11 @@ class HidController:
     def _discard_held_state_for_overlay(self):
         """SHIFT priority: discard uncommitted drafts/auditions safely."""
         handler = self._active_handler()
-        if handler.has_held_state() or self._held_pads:
+        if (
+            handler.has_held_state()
+            or handler.has_overlay_state()
+            or self._held_pads
+        ):
             handler.release_holds()
         self._held_pads.clear()
         self._active_modifier = None
