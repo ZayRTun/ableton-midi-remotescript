@@ -12,7 +12,11 @@ whole steps show 1-16. Pitch transposes the step event diatonically from the
 event's root pitch. Ratchet repeats every event pitch inside the step and
 keeps Gate/Nudge round-trippable; on a ratcheted step, Velocity sets the
 first-hit base and automatically ramps repeated hits linearly down to 50% of
-base at the last hit.
+base at the last hit. When a humanizer is supplied, Velocity presets write
+humanized values relative to the nominal preset level (and relative to each
+repeat hit's ramp base on ratcheted steps), while the nominal preset value is
+kept for display and status. Manual K1-K4 velocity edits write exact values
+without humanization.
 """
 
 from dataclasses import dataclass, replace
@@ -363,6 +367,43 @@ def _write_velocity(
     return tuple(updated)
 
 
+def _write_humanized_velocity(
+    target: HeldStepTarget, value: int, humanize_velocity
+) -> tuple[ClipNote, ...]:
+    """Write ``value`` with each note drawn relative to its base velocity.
+
+    Non-ratcheted steps humanize every note independently around the preset
+    value. Ratcheted steps keep their descending ramp: each repeat hit's
+    ramp base is computed first and humanized relative to that hit's base.
+    """
+    notes = tuple(target.notes)
+    value = clamp_velocity(value)
+    count = ratchet_count_from_notes(notes, target.step_index)
+    if count <= 1:
+        return tuple(
+            replace(note, velocity=humanize_velocity(value))
+            for note in notes
+        )
+    groups = {}
+    for note in notes:
+        groups.setdefault(int(note.pitch), []).append(note)
+    updated = []
+    for pitch in sorted(groups):
+        ordered = sorted(
+            groups[pitch], key=lambda note: float(note.start_time)
+        )
+        for index, note in enumerate(ordered):
+            base = ratchet_hit_velocity(value, index, count)
+            updated.append(
+                replace(
+                    note,
+                    velocity=humanize_velocity(base),
+                )
+            )
+    updated.sort(key=lambda note: (note.pitch, note.start_time))
+    return tuple(updated)
+
+
 def _read_ratchet(target: HeldStepTarget) -> int:
     return ratchet_count_from_notes(target.notes, target.step_index)
 
@@ -532,12 +573,18 @@ def apply_held_step_preset(
     slot: int,
     scale,
     allow_slide: bool = False,
+    humanize_velocity=None,
 ) -> HeldStepEdit | None:
     """Apply the S1-S4 preset for an armed held-step parameter.
 
-    Velocity, Gate and Nudge use absolute preset values. Pitch applies a
-    relative octave move (-2, -1, +1, +2 octaves in scale degrees) from the
-    target's current root pitch.
+    Velocity, Gate and Nudge use absolute preset values. When
+    ``humanize_velocity`` (a base-velocity to final-velocity callable) is
+    supplied, the Velocity preset writes humanized note velocities relative
+    to the preset level while ``value`` stays the nominal preset for display
+    and status. Pitch applies a relative octave move (-2, -1, +1, +2 octaves
+    in scale degrees) from the target's current root pitch. Change detection
+    compares the resulting notes with the target notes so a re-applied
+    preset with fresh humanized values still commits.
     """
     try:
         index = int(slot)
@@ -575,13 +622,18 @@ def apply_held_step_preset(
         value = GATE_SLIDE_VALUE
     else:
         value = _clamp_spec_value(spec, target, raw_value)
-    notes = spec.write(target, value)
+    if parameter is StepParameter.VELOCITY and humanize_velocity is not None:
+        notes = _write_humanized_velocity(
+            target, value, humanize_velocity
+        )
+    else:
+        notes = spec.write(target, value)
     return HeldStepEdit(
         notes=notes,
         root_pitch=target.root_pitch,
         value=value,
         previous_value=previous,
-        changed=value != previous,
+        changed=notes != target.notes,
     )
 
 
