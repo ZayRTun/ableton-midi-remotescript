@@ -96,3 +96,41 @@ The active device in the Device Controls layer, which follows Live's selected tr
 **Clip/Device View**:
 Live's bottom detail view, toggled on the Shift page by the REVERSE button between Clip View and Device View.
 _Avoid_: Detail panel
+
+## Sequencer Modes
+
+**Keys mode**:
+The sequencer mode where the sixteen pads play the current selection's notes, used for live playing, auditioning, and recording.
+_Avoid_: Select mode, keys page
+
+**Notes layer**:
+The **Keys mode** pad layer, for melodic tracks, where each pad picks a single scale note.
+_Avoid_: note picker
+
+**Chords layer**:
+The **Keys mode** pad layer, for melodic tracks, where each pad picks a diatonic chord.
+_Avoid_: chord mode, chord picker
+
+**Steps mode**:
+The sequencer mode where the sixteen pads represent the steps of the target clip's loop.
+_Avoid_: step mode, sequencer mode
+
+## Humanization
+
+**Velocity Variation**:
+The per-note random offset around a note's base velocity, scaled relative to that base so quiet notes vary less than accents.
+_Avoid_: velocity deviation, humanize amount
+
+**Strum**:
+The low-to-high time stagger applied to the notes of a **Chords layer** selection.
+_Avoid_: arpeggiation, chord spread
+
+**Voicing Tilt**:
+The emphasis of a chord's top note (positive) or its root pitch (negative), applied by lowering the other notes of the voicing rather than raising the target note.
+_Avoid_: velocity curve, chord boost
+
+## Configuration
+
+**Settings Menu**:
+The flat, encoder-driven menu of script settings, opened by holding BROWSE.
+_Avoid_: setup menu, settings overlay
