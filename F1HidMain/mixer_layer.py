@@ -172,6 +172,11 @@ class MixerLayerHandler(LayerHandler):
         """Controller cleared helper pulses or reset the surface."""
         self._blink.invalidate()
 
+    def button_led_state(self, name):
+        if name == "BROWSE" and self._context.device_control_engaged():
+            return LedState.BRIGHT
+        return None
+
     def _update_blink_pulses(self):
         if overlay_owns_pads(self._context):
             # The SHIFT overlay owns the pads/LEDs while it is open;
