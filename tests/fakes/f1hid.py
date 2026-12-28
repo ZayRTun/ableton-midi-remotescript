@@ -41,6 +41,8 @@ class FakeSurfaceOutput:
         self.flash_pulses = []
         self.flash_pulse_schedules = []
         self.flash_pulse_appends = []
+        self.led_pulses = []
+        self.led_pulse_appends = []
         self.flash_pulse_clears = 0
 
     # -- SurfaceOutput protocol -------------------------------------------
@@ -87,8 +89,15 @@ class FakeSurfaceOutput:
         self.flash_pulse_appends.append(pulses)
         return True
 
+    def append_led_pulses(self, pulses):
+        pulses = list(pulses)
+        self.led_pulses.extend(pulses)
+        self.led_pulse_appends.append(pulses)
+        return True
+
     def clear_flash_pulses(self):
         self.flash_pulses = []
+        self.led_pulses = []
         self.flash_pulse_clears += 1
         return True
 

@@ -484,13 +484,26 @@ class LaneStopTests(MixerTestCase):
         song.is_playing = True
         song.current_song_time = 0.0
         self.make_controller(song)
+        # Helper LED pulses own the beat blink while transport runs.
         self.assertEqual(
-            self.surface.bottom_leds[1], (LedState.BRIGHT, LedState.BRIGHT)
+            self.surface.bottom_leds[1], (LedState.OFF, LedState.OFF)
+        )
+        self.assertTrue(
+            any(
+                pulse[0] == 1 and pulse[3] == 127
+                for pulse in self.surface.led_pulses
+            )
         )
         song.current_song_time = 0.75
         self.controller.tick()
         self.assertEqual(
             self.surface.bottom_leds[1], (LedState.OFF, LedState.OFF)
+        )
+        self.assertTrue(
+            any(
+                pulse[0] == 1 and pulse[3] == 127
+                for pulse in self.surface.led_pulses
+            )
         )
 
     def test_s_led_blink_uses_clock_fallback_when_stopped(self):

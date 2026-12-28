@@ -282,12 +282,29 @@ class ClipStatePulseTests(SessionGridTestCase):
     def test_recording_clip_pulses_red_beat_synced(self):
         song, slot = self.make_recording_slot()
         song.is_playing = True
-        song.current_song_time = 0.0  # first half of the beat: bright
+        song.current_song_time = 0.0
         self.make_controller(song)
-        self.assertEqual(self.surface.pad_rgb(0), (127, 0, 0))
-        song.current_song_time = 0.75  # second half: off
+        # While the transport runs the helper red pulses own the blink:
+        # the base pad is off and beat-aligned pulses are queued (half a
+        # beat bright at 120 BPM, 250 ms).
+        self.assertEqual(self.surface.pad_rgb(0), (0, 0, 0))
+        red_pulses = [
+            pulse
+            for pulse in self.surface.flash_pulses
+            if pulse[0] == 0 and tuple(pulse[3:6]) == (127, 0, 0)
+        ]
+        self.assertTrue(red_pulses)
+        self.assertEqual(red_pulses[0][1], 0)
+        self.assertEqual(red_pulses[0][2], 250)
+        song.current_song_time = 0.75  # second half of the beat
         self.controller.tick()
         self.assertEqual(self.surface.pad_rgb(0), (0, 0, 0))
+        self.assertTrue(
+            any(
+                pulse[0] == 0 and tuple(pulse[3:6]) == (127, 0, 0)
+                for pulse in self.surface.flash_pulses
+            )
+        )
 
     def test_triggered_recording_clip_pulses_red(self):
         song = self.make_song()
@@ -298,7 +315,13 @@ class ClipStatePulseTests(SessionGridTestCase):
         song.is_playing = True
         song.current_song_time = 0.25
         self.make_controller(song)
-        self.assertEqual(self.surface.pad_rgb(0), (127, 0, 0))
+        self.assertEqual(self.surface.pad_rgb(0), (0, 0, 0))
+        self.assertTrue(
+            any(
+                pulse[0] == 0 and tuple(pulse[3:6]) == (127, 0, 0)
+                for pulse in self.surface.flash_pulses
+            )
+        )
 
     def test_queued_clip_pulses_in_own_colour(self):
         song = self.make_song()
@@ -308,10 +331,53 @@ class ClipStatePulseTests(SessionGridTestCase):
         song.is_playing = True
         song.current_song_time = 0.25
         self.make_controller(song)
-        self.assertEqual(self.surface.pad_rgb(0), (0, 0, 127))
+        # Queued clip pulses in its own colour; base frame stays off.
+        self.assertEqual(self.surface.pad_rgb(0), (0, 0, 0))
+        pulses = [
+            pulse
+            for pulse in self.surface.flash_pulses
+            if pulse[0] == 0 and tuple(pulse[3:6]) == (0, 0, 127)
+        ]
+        self.assertTrue(pulses)
+        # Beat 1 boundary is 0.75 beats away = 375 ms at 120 BPM.
+        self.assertTrue(
+            any(pulse[1] == 375 for pulse in pulses)
+        )
         song.current_song_time = 0.6
         self.controller.tick()
         self.assertEqual(self.surface.pad_rgb(0), (0, 0, 0))
+        self.assertTrue(
+            any(
+                pulse[0] == 0 and tuple(pulse[3:6]) == (0, 0, 127)
+                for pulse in self.surface.flash_pulses
+            )
+        )
+
+    def test_shift_round_trip_requeues_blink_pulses(self):
+        from F1HidMain.events import ButtonPress, ButtonRelease
+
+        song, slot = self.make_recording_slot()
+        song.is_playing = True
+        song.current_song_time = 0.25
+        self.make_controller(song)
+        self.controller.tick()
+        self.assertTrue(
+            any(
+                pulse[0] == 0 and tuple(pulse[3:6]) == (127, 0, 0)
+                for pulse in self.surface.flash_pulses
+            )
+        )
+        # The SHIFT overlay clears helper pulses; closing it requeues.
+        self.controller.handle(ButtonPress(name="SHIFT"))
+        self.assertEqual(self.surface.flash_pulses, [])
+        self.controller.handle(ButtonRelease(name="SHIFT"))
+        self.controller.tick()
+        self.assertTrue(
+            any(
+                pulse[0] == 0 and tuple(pulse[3:6]) == (127, 0, 0)
+                for pulse in self.surface.flash_pulses
+            )
+        )
 
     def test_stopped_transport_uses_quarter_second_fallback(self):
         song, slot = self.make_recording_slot()

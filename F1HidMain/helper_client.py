@@ -563,6 +563,36 @@ class F1HidSurface:
         """Queue new helper-scheduled pad flashes without clearing pending ones."""
         return self._send_flash_pulses(pulses)
 
+    def append_led_pulses(self, pulses):
+        """Queue helper-scheduled bottom-LED brightness pulses."""
+        sent = True
+        for pulse in pulses or ():
+            line = self._led_pulse_line(pulse)
+            if line is None:
+                continue
+            sent = self._send(line) and sent
+            if not sent:
+                break
+        return sent
+
+    def _led_pulse_line(self, pulse):
+        try:
+            led, delay_ms, duration_ms, value = pulse
+            led = int(led)
+            delay_ms = max(0, min(10000, int(delay_ms)))
+            duration_ms = max(1, min(2000, int(duration_ms)))
+            value = _clamp7(value)
+        except (TypeError, ValueError):
+            return None
+        if not 1 <= led <= 4:
+            return None
+        return "ledpulse %d %d %d %d" % (
+            led,
+            delay_ms,
+            duration_ms,
+            value,
+        )
+
     def clear_flash_pulses(self):
         return self._send("pulseclear")
 

@@ -684,11 +684,14 @@ beside `TraktorKontrolF1.ncs`.
   RGB palette) to the nearest F1 Indexed base colour; if the clip has no usable
   color, fall back to the track color, then default blue.
 - Clip state encoding: empty/off; stopped = dim clip colour; playing = bright
-  clip colour; triggered/queued = software blink bright clip colour ↔ off
+  clip colour; triggered/queued = beat-synced blink bright clip colour ↔ off
+  delivered as helper pulses at the 60 Hz clock while the transport runs
+  (Python free-running blink only as the stopped-transport fallback)
   synced to the playing song's beats (bright on the first half of each beat,
   off on the second half; free-running 0.25 s half-period fallback while
   transport is stopped); triggered recording = red blink bright ↔ off;
-  recording = red blink bright ↔ off. Tick refresh updates pad colors/blink
+  recording = red blink bright ↔ off (red blinks also ride the helper pulse
+  pipeline while the transport runs). Tick refresh updates pad colors/blink
   phase as Live's clip state and beat position change.
 
 ### 7.5 Track Controls layer
@@ -769,7 +772,9 @@ Vertical lane columns, bottom -> top pads:
   with status when the lane has no active clip; missing lane inert.
 - LEDs bright when that lane's track has a playing/recording/triggered clip;
   if a stop is pending (`Track.fired_slot_index == -2`, e.g. waiting for launch
-  quantization to stop the clip), the S LED software-blinks bright ↔ off
+  quantization to stop the clip), the S LED blinks bright ↔ off beat-synced
+  via helper LED pulses at the 60 Hz clock while the transport runs (Python
+  blink as the stopped-transport fallback; same in the Mixer layer)
   synced to the playing song's beats (bright first half of each beat, off
   second half; 0.25 s half-period fallback while transport is stopped); off
   otherwise and once the stop completes. Updated on launch/stop and tick.
@@ -945,6 +950,15 @@ Variation, Strum, Voicing Tilt, Settings Menu).
 - **Session empty clip creation and arm:** tapping an empty MIDI slot creates
   the 1-bar clip, targets it for Keys/Steps, and arms that track exclusively;
   the status message stays `F1: Created 1-bar clip — <Track> / Scene <N>`.
+- **Beat-synced blinks on the pulse pipeline:** queued-clip pad blinks,
+  recording/queued-recording red pad blinks, and pending-stop S LED blinks
+  (Session and Mixer) are scheduled on the song beat grid as helper pulses
+  (one per beat boundary, bright for the first half-beat, ~0.75 s lookahead,
+  tempo-drift rebase) so their timing follows the 60 Hz helper clock instead
+  of the ~10 Hz Python tick. The base frame stays off for blinking targets
+  while the transport runs; with the transport stopped the layers fall back
+  to the free-running Python blink. `ledpulse <1-4> <delay> <duration>
+  <brightness>` extends the helper pulse protocol to the bottom LEDs.
 - **Keys clip-playback flash reliability:** upcoming clip note onsets are
   tracked with a monotonic playback timeline that smooths stepped/frozen
   `clip.playing_position` updates, corrects meaningful phase drift (bumping a

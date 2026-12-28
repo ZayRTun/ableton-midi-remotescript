@@ -386,6 +386,11 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   tap cycles active send slots (wrapping) with display slot number and
   `F1: Send slot N/M — <name>`; no sends reports `F1: no sends available`.
 - [ ] `S1`-`S4` stop lane clips; S LEDs show active clips and blink while a
+  clip is queued to stop — the blink must look evenly beat-locked at 120-174
+  BPM (helper LED pulses at the 60 Hz clock; this was uneven when sampled
+  from the Python tick). Queued-clip pad blinks and recording red blinks
+  must look evenly beat-locked the same way. With the transport stopped the
+  free-running Python blink remains as the fallback.
   stop is pending; encoder turn scrolls tracks; `BROWSE`+encoder scrolls
   scenes; encoder push stops all clips (`F1: Stopped all clips`); window
   offsets clamp and never auto-follow Live selection.

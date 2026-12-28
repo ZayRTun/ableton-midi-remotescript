@@ -329,6 +329,22 @@ layer/mode changes, Settings Menu, and helper restarts invalidate the cache
 so every pad repaints correctly. Long-note breathing computes its level
 once per render.
 
+### Beat-synced blinks on the helper pulse pipeline
+
+Queued-clip pad blinks, recording red pad blinks, and pending-stop S LED
+blinks (Session and Mixer layers) are scheduled on the song beat grid as
+helper pulses: one pulse per upcoming beat boundary, bright for the first
+half of the beat, queued with a ~0.75 s lookahead on a monotonic song-time
+tracker and rebased when tempo drift exceeds ~20 ms. The timing follows the
+helper's 60 Hz clock, so blinks stay evenly beat-locked at any tempo instead
+of being quantized by Live's ~10 Hz Python tick. While the transport runs
+the base frame keeps blinking targets off (the pulses own the blink); with
+the transport stopped the layers fall back to the previous free-running
+Python blink. SHIFT round-trips, layer changes, and helper restarts clear
+and requeue the blink pulses. The helper command `ledpulse <1-4> <delay_ms>
+<duration_ms> <brightness>` extends the pulse protocol to the four bottom
+LEDs (both halves).
+
 ### Settings Menu and humanization
 
 `F1HidMain` adds Humanization to the Sequencer layer; details, display

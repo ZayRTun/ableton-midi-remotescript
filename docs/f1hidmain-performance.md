@@ -297,6 +297,22 @@ Python-side predicted step.
 
 Python suite: 1602 tests OK; Rust helper: 22 tests OK.
 
+## 3f. Beat-synced blinks on the pulse pipeline (2026-12-27)
+
+The remaining Python-sampled blink phases (Session/Mixer pending-stop S LEDs,
+Session queued-clip and recording pad blinks) landed 0-100 ms late and
+unevenly on the ~10 Hz tick. They now ride the same helper pulse pipeline:
+`F1HidMain/blink.py` adds a shared `BeatBlinkScheduler` (monotonic song-time
+tracker, one pulse per beat boundary bright for the first half-beat, 0.75 s
+lookahead, 0.25 s refill horizon, 20 ms tempo-drift rebase, retention and
+invalidation lifecycle) used by the Session and Mixer handlers. The helper
+protocol gained `ledpulse <1-4> <delay> <duration> <brightness>` with a
+generalized pulse target (pad RGB or bottom LED brightness, separate edge
+masks). Base frames keep blinking targets off while the transport runs; the
+free-running Python blink remains the stopped-transport fallback.
+
+Python suite: 1603 tests OK; Rust helper: 24 tests OK.
+
 ## 4. What is not measured automatically
 
 - Physical input -> IAC MIDI -> Live -> feedback latency. The worktree helper

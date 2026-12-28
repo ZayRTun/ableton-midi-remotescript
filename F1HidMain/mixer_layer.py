@@ -20,6 +20,7 @@ suppressed. Live external state changes update the pad and S-LED
 feedback on Refresh/tick.
 """
 
+from .blink import BeatBlinkScheduler
 from .feedback import LedState, PadColour
 from .layer_helpers import (
     MIDI_CC_MAX,
@@ -128,6 +129,8 @@ class MixerLayerHandler(LayerHandler):
         self._fader_engaged = [False] * LANE_COUNT
         self._knob_positions = [None] * LANE_COUNT
         self._knob_engaged = [False] * LANE_COUNT
+        # Pending-stop S LED blinks ride the helper pulse pipeline.
+        self._blink = BeatBlinkScheduler(context)
 
     # -- window offsets -----------------------------------------------------
 
@@ -147,6 +150,7 @@ class MixerLayerHandler(LayerHandler):
     def refresh(self):
         """Reload the window snapshot and repaint pad/S-LED feedback."""
         self._refresh_window()
+        self._update_blink_pulses()
         surface = self._context.surface
         self.render_pads(surface)
         self.render_bottom_leds(surface)
@@ -160,6 +164,19 @@ class MixerLayerHandler(LayerHandler):
         # A layer change drops the value-scaling positions so re-entry
         # never jumps a lane volume or pan.
         self._reset_mixer_scaling(faders=True, knobs=True)
+
+    def invalidate_feedback_cache(self):
+        """Controller cleared helper pulses or reset the surface."""
+        self._blink.invalidate()
+
+    def _update_blink_pulses(self):
+        state = self._window_state
+        led_targets = {}
+        for lane in range(LANE_COUNT):
+            track_state = self._track_at(state, lane)
+            if track_state is not None and track_state.stop_pending:
+                led_targets[lane + 1] = 127
+        self._blink.update({}, led_targets)
 
     # -- input -------------------------------------------------------------
 
@@ -471,12 +488,19 @@ class MixerLayerHandler(LayerHandler):
     def render_bottom_leds(self, surface):
         state = self._window_state
         blink_on = self._context.blink_on()
+        pulses_active = self._blink.pulses_active
         for lane in range(1, LANE_COUNT + 1):
             track_state = self._track_at(state, lane - 1)
             if track_state is None:
                 led = LedState.OFF
             elif track_state.stop_pending:
-                led = LedState.BRIGHT if blink_on else LedState.OFF
+                # While the transport runs, helper LED pulses own the
+                # beat-synced blink and the base frame stays off; the
+                # Python blink remains the stopped-transport fallback.
+                if pulses_active:
+                    led = LedState.OFF
+                else:
+                    led = LedState.BRIGHT if blink_on else LedState.OFF
             elif track_state.active_clip:
                 led = LedState.BRIGHT
             else:

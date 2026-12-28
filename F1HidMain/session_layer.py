@@ -14,6 +14,7 @@ duplicate and REVERSE+pad delete with recording/queued guards and
 consumed-modifier suppression.
 """
 
+from .blink import BeatBlinkScheduler
 from .feedback import LedState, PadColour
 from .layer_helpers import (
     MIDI_CC_MAX,
@@ -158,6 +159,10 @@ class SessionLayerHandler(LayerHandler):
         self._fader_engaged = [False] * WINDOW_WIDTH
         self._knob_positions = [None] * WINDOW_WIDTH
         self._knob_engaged = [False] * WINDOW_WIDTH
+        # Beat-synced queued/recording pad and pending-stop S LED blinks
+        # ride the helper pulse pipeline (60 Hz) instead of the ~10 Hz
+        # Python paint loop.
+        self._blink = BeatBlinkScheduler(context)
 
     # -- window offsets ------------------------------------------------------
 
@@ -186,12 +191,14 @@ class SessionLayerHandler(LayerHandler):
         """Reload the window snapshot and sync the session highlight."""
         self._refresh_window()
         self._update_session_highlight()
+        self._update_blink_pulses()
 
     def tick(self):
         # Clip-state pulses and pending-stop blinks animate with the
         # beat, so the grid and the S button LEDs re-render from a
         # fresh snapshot on every poll tick.
         self._refresh_window()
+        self._update_blink_pulses()
         self.render_pads(self._context.surface)
         self.render_bottom_leds(self._context.surface)
 
@@ -199,6 +206,10 @@ class SessionLayerHandler(LayerHandler):
         # Session holds no drafts or audition notes; the controller
         # drops held buttons/pads itself.
         pass
+
+    def invalidate_feedback_cache(self):
+        """Controller cleared helper pulses or reset the surface."""
+        self._blink.invalidate()
 
     # -- input -------------------------------------------------------------
 
@@ -787,6 +798,49 @@ class SessionLayerHandler(LayerHandler):
 
     # -- feedback ----------------------------------------------------------
 
+    def _blink_targets(self):
+        """Pads/LEDs that blink this snapshot: queued clips, recording
+        slots, and lanes with a pending stop."""
+        state = self._window_state
+        pad_targets = {}
+        led_targets = {}
+        if state is None:
+            return pad_targets, led_targets
+        for index in range(WINDOW_WIDTH * WINDOW_HEIGHT):
+            row, column = divmod(index, WINDOW_WIDTH)
+            slot = self._slot_at(state, row, column)
+            if slot is None or not slot.has_slot or not slot.has_clip:
+                continue
+            if slot.is_recording or (
+                slot.is_triggered and slot.will_record_on_start
+            ):
+                pad_targets[index] = PadColour.RED
+            elif slot.is_triggered:
+                track_state = self._track_at(state, column)
+                pad_targets[index] = clip_pad_rgb(
+                    slot.color_index,
+                    slot.color_rgb,
+                    (
+                        track_state.color_index
+                        if track_state is not None
+                        else None
+                    ),
+                    (
+                        track_state.color_rgb
+                        if track_state is not None
+                        else None
+                    ),
+                )
+        for lane in range(WINDOW_WIDTH):
+            track_state = self._track_at(state, lane)
+            if track_state is not None and track_state.stop_pending:
+                led_targets[lane + 1] = 127
+        return pad_targets, led_targets
+
+    def _update_blink_pulses(self):
+        pad_targets, led_targets = self._blink_targets()
+        self._blink.update(pad_targets, led_targets)
+
     def render_pads(self, surface):
         state = self._window_state
         blink_on = self._context.blink_on()
@@ -797,17 +851,24 @@ class SessionLayerHandler(LayerHandler):
 
     def render_bottom_leds(self, surface):
         state = self._window_state
+        pulses_active = self._blink.pulses_active
         for lane in range(WINDOW_WIDTH):
             track_state = self._track_at(state, lane)
             if track_state is None:
                 led = LedState.OFF
             elif track_state.stop_pending:
-                # Pending stop: beat-synced blink bright <-> off.
-                led = (
-                    LedState.BRIGHT
-                    if self._context.blink_on()
-                    else LedState.OFF
-                )
+                # Pending stop: beat-synced blink bright <-> off. While
+                # the transport runs the helper pulses own the blink and
+                # the base frame stays off; the Python blink remains as
+                # the stopped-transport fallback.
+                if pulses_active:
+                    led = LedState.OFF
+                else:
+                    led = (
+                        LedState.BRIGHT
+                        if self._context.blink_on()
+                        else LedState.OFF
+                    )
             elif track_state.active_clip:
                 led = LedState.BRIGHT
             else:
@@ -826,6 +887,9 @@ class SessionLayerHandler(LayerHandler):
         if slot.is_recording or (
             slot.is_triggered and slot.will_record_on_start
         ):
+            if self._blink.pulses_active:
+                # Helper red pulses own the blink while transport runs.
+                return PadColour.OFF
             return PadColour.RED if blink_on else PadColour.OFF
         track_state = self._track_at(state, column)
         base = clip_pad_rgb(
@@ -836,6 +900,8 @@ class SessionLayerHandler(LayerHandler):
         )
         if slot.is_triggered:
             # Queued clip: beat-synced brightness pulse in its colour.
+            if self._blink.pulses_active:
+                return PadColour.OFF
             return tuple(base) if blink_on else PadColour.OFF
         if slot.is_playing:
             return tuple(base)

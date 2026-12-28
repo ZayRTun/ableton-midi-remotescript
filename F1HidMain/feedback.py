@@ -130,6 +130,8 @@ class SurfaceOutput(Protocol):
 
     def append_flash_pulses(self, pulses) -> bool: ...
 
+    def append_led_pulses(self, pulses) -> bool: ...
+
     def clear_flash_pulses(self) -> bool: ...
 
 
@@ -173,6 +175,9 @@ class NullSurfaceOutput:
         return True
 
     def append_flash_pulses(self, pulses) -> bool:
+        return True
+
+    def append_led_pulses(self, pulses) -> bool:
         return True
 
     def clear_flash_pulses(self) -> bool:

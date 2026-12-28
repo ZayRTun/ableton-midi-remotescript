@@ -439,11 +439,18 @@ impl Analog14 {
 
 const FRAME_DIGIT_BASE: [usize; 2] = [9, 1]; // [left, right] first byte (dot)
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PulseTarget {
+    Pad(usize),
+    Led(usize),
+}
+
 #[derive(Clone, Copy, Debug)]
 struct FlashPulse {
-    pad: usize,
+    target: PulseTarget,
     start: Instant,
     end: Instant,
+    // Pad pulses carry RGB; LED pulses carry one brightness in `r`.
     r: u8,
     g: u8,
     b: u8,
@@ -540,17 +547,19 @@ impl FrameState {
         &mut self,
         start: Instant,
         duration: Duration,
-        index: usize,
+        target: PulseTarget,
         r: u8,
         g: u8,
         b: u8,
     ) {
-        if index >= 16 {
-            return;
+        match target {
+            PulseTarget::Pad(index) if index >= 16 => return,
+            PulseTarget::Led(index) if index >= 4 => return,
+            _ => {}
         }
         let end = start + duration.max(Duration::from_millis(1));
         self.pulses.push(FlashPulse {
-            pad: index,
+            target,
             start,
             end,
             r: r & 0x7F,
@@ -564,12 +573,12 @@ impl FrameState {
         &mut self,
         delay: Duration,
         duration: Duration,
-        index: usize,
+        target: PulseTarget,
         r: u8,
         g: u8,
         b: u8,
     ) {
-        self.add_pulse_at(Instant::now() + delay, duration, index, r, g, b);
+        self.add_pulse_at(Instant::now() + delay, duration, target, r, g, b);
     }
 
     fn clear_pulses(&mut self, now: Instant, include_active: bool) {
@@ -591,8 +600,22 @@ impl FrameState {
     fn pulse_mask(&self, now: Instant) -> u16 {
         let mut mask = 0u16;
         for pulse in &self.pulses {
-            if pulse.start <= now && now < pulse.end {
-                mask |= 1u16 << pulse.pad;
+            if let PulseTarget::Pad(pad) = pulse.target {
+                if pulse.start <= now && now < pulse.end {
+                    mask |= 1u16 << pad;
+                }
+            }
+        }
+        mask
+    }
+
+    fn led_mask(&self, now: Instant) -> u8 {
+        let mut mask = 0u8;
+        for pulse in &self.pulses {
+            if let PulseTarget::Led(led) = pulse.target {
+                if pulse.start <= now && now < pulse.end {
+                    mask |= 1u8 << led;
+                }
             }
         }
         mask
@@ -602,14 +625,25 @@ impl FrameState {
         let mut bytes = self.bytes;
         for pulse in &self.pulses {
             if pulse.start <= now && now < pulse.end {
-                let offset = 25 + 3 * pulse.pad;
-                let base = (bytes[offset + 1], bytes[offset + 2], bytes[offset]);
-                // White is the active-selection colour; do not mask it with
-                // a playback pulse.
-                if base != (127, 127, 127) {
-                    bytes[offset] = pulse.b & 0x7F;
-                    bytes[offset + 1] = pulse.r & 0x7F;
-                    bytes[offset + 2] = pulse.g & 0x7F;
+                match pulse.target {
+                    PulseTarget::Pad(pad) => {
+                        let offset = 25 + 3 * pad;
+                        let base = (bytes[offset + 1], bytes[offset + 2], bytes[offset]);
+                        // White is the active-selection colour; do not mask it with
+                        // a playback pulse.
+                        if base != (127, 127, 127) {
+                            bytes[offset] = pulse.b & 0x7F;
+                            bytes[offset + 1] = pulse.r & 0x7F;
+                            bytes[offset + 2] = pulse.g & 0x7F;
+                        }
+                    }
+                    PulseTarget::Led(led) => {
+                        // LED pulses carry one brightness applied to both
+                        // halves of the bottom LED pair.
+                        let offset = 73 + 2 * (3 - led);
+                        bytes[offset] = pulse.r & 0x7F;
+                        bytes[offset + 1] = pulse.r & 0x7F;
+                    }
                 }
             }
         }
@@ -678,6 +712,12 @@ enum Command {
         index: usize,
         a: u8,
         b: u8,
+    },
+    LedPulse {
+        index: usize,
+        delay_ms: u64,
+        duration_ms: u64,
+        value: u8,
     },
     Disp {
         left_mask: u8,
@@ -765,6 +805,26 @@ fn parse_command(line: &str) -> Result<Command, String> {
                 b: parse_u8_127(b, "blue")?,
             })
         }
+        ["ledpulse", led, delay, duration, v] => {
+            let delay_ms: u64 = delay
+                .parse()
+                .map_err(|_| format!("invalid ledpulse delay: {}", delay))?;
+            let duration_ms: u64 = duration
+                .parse()
+                .map_err(|_| format!("invalid ledpulse duration: {}", duration))?;
+            if delay_ms > 10_000 {
+                return Err(format!("ledpulse delay out of range: {}", delay));
+            }
+            if !(1..=2_000).contains(&duration_ms) {
+                return Err(format!("ledpulse duration out of range: {}", duration));
+            }
+            Ok(Command::LedPulse {
+                index: parse_usize_range(led, 1, 4, "bottom LED index")? - 1,
+                delay_ms,
+                duration_ms,
+                value: parse_u8_127(v, "brightness")?,
+            })
+        }
         ["pad", i, r, g, b] => Ok(Command::Pad {
             index: parse_usize_range(i, 0, 15, "pad index")?,
             r: parse_u8_127(r, "red")?,
@@ -829,10 +889,23 @@ fn apply_command(frame: &mut FrameState, cmd: &Command) -> Result<(), String> {
         } => frame.add_pulse(
             Duration::from_millis(*delay_ms),
             Duration::from_millis(*duration_ms),
-            *index,
+            PulseTarget::Pad(*index),
             *r,
             *g,
             *b,
+        ),
+        Command::LedPulse {
+            index,
+            delay_ms,
+            duration_ms,
+            value,
+        } => frame.add_pulse(
+            Duration::from_millis(*delay_ms),
+            Duration::from_millis(*duration_ms),
+            PulseTarget::Led(*index),
+            *value,
+            0,
+            0,
         ),
         Command::PulseReplace => frame.clear_pulses(Instant::now(), false),
         Command::PulseClear => frame.clear_pulses(Instant::now(), true),
@@ -1799,6 +1872,7 @@ fn run_hid(options: Options) -> Result<(), String> {
     let mut last_write = Instant::now() - Duration::from_secs(2);
     let mut last_pulse_active = false;
     let mut last_pulse_mask = 0u16;
+    let mut last_led_mask = 0u8;
     while !should_stop(shared) {
         let now = Instant::now();
         let dirty = shared.dirty.load(Ordering::SeqCst);
@@ -1828,7 +1902,8 @@ fn run_hid(options: Options) -> Result<(), String> {
         if let Ok(mut frame) = shared.frame.lock() {
             let active_pulse = frame.refresh_pulses(now);
             let pulse_mask = frame.pulse_mask(now);
-            let pulse_edge = pulse_mask != last_pulse_mask;
+            let led_mask = frame.led_mask(now);
+            let pulse_edge = pulse_mask != last_pulse_mask || led_mask != last_led_mask;
             let dirty_now = shared.dirty.load(Ordering::SeqCst);
             let effective_dirty = dirty_now || active_pulse || last_pulse_active;
             let frame_due = should_write_frame(
@@ -1845,6 +1920,7 @@ fn run_hid(options: Options) -> Result<(), String> {
             }
             last_pulse_active = active_pulse;
             last_pulse_mask = pulse_mask;
+            last_led_mask = led_mask;
         }
         if let Some(bytes) = frame_to_write {
             if let Some(device) = runtime.device {
@@ -2338,13 +2414,54 @@ mod tests {
     }
 
     #[test]
+    fn parses_ledpulse_commands() {
+        assert!(matches!(
+            parse_command("ledpulse 2 120 250 127"),
+            Ok(Command::LedPulse {
+                index: 1,
+                delay_ms: 120,
+                duration_ms: 250,
+                value: 127
+            })
+        ));
+        assert!(parse_command("ledpulse 0 0 50 127").is_err());
+        assert!(parse_command("ledpulse 5 0 50 127").is_err());
+        assert!(parse_command("ledpulse 1 20000 50 127").is_err());
+        assert!(parse_command("ledpulse 1 0 0 127").is_err());
+        assert!(parse_command("ledpulse 1 0 50 128").is_err());
+    }
+
+    #[test]
+    fn ledpulse_overrides_bottom_led_halves_until_deadline() {
+        let mut frame = FrameState::new();
+        frame.set_bottom(1, 0, 0);
+        let base = Instant::now();
+        frame.add_pulse_at(
+            base,
+            Duration::from_millis(250),
+            PulseTarget::Led(1),
+            127,
+            0,
+            0,
+        );
+        assert_eq!(frame.led_mask(base), 1 << 1);
+        assert_eq!(frame.pulse_mask(base), 0);
+        let active = frame.output_bytes(base + Duration::from_millis(10));
+        // Bottom LED 2 (index 1) lives at offset 73 + 2*(3-1) = 77.
+        assert_eq!((active[77], active[78]), (127, 127));
+        let after = frame.output_bytes(base + Duration::from_millis(300));
+        assert_eq!((after[77], after[78]), (0, 0));
+        assert_eq!(frame.led_mask(base + Duration::from_millis(300)), 0);
+    }
+
+    #[test]
     fn pulse_overrides_pad_until_deadline_without_masking_white() {
         let mut frame = FrameState::new();
         frame.set_pad(1, 0, 0, 127);
         frame.set_pad(2, 127, 127, 127);
         let base = Instant::now();
-        frame.add_pulse_at(base, Duration::from_millis(50), 1, 0, 127, 0);
-        frame.add_pulse_at(base, Duration::from_millis(50), 2, 0, 127, 0);
+        frame.add_pulse_at(base, Duration::from_millis(50), PulseTarget::Pad(1), 0, 127, 0);
+        frame.add_pulse_at(base, Duration::from_millis(50), PulseTarget::Pad(2), 0, 127, 0);
         let active = frame.output_bytes(base + Duration::from_millis(10));
         let offset1 = 25 + 3;
         assert_eq!((active[offset1 + 1], active[offset1 + 2], active[offset1]), (0, 127, 0));
@@ -2358,12 +2475,12 @@ mod tests {
     fn pulse_replace_keeps_active_and_drops_pending() {
         let mut frame = FrameState::new();
         let base = Instant::now();
-        frame.add_pulse_at(base, Duration::from_millis(50), 0, 0, 127, 0);
-        frame.add_pulse_at(base + Duration::from_millis(200), Duration::from_millis(50), 1, 0, 127, 0);
+        frame.add_pulse_at(base, Duration::from_millis(50), PulseTarget::Pad(0), 0, 127, 0);
+        frame.add_pulse_at(base + Duration::from_millis(200), Duration::from_millis(50), PulseTarget::Pad(1), 0, 127, 0);
         let now = base + Duration::from_millis(10);
         frame.clear_pulses(now, false);
         assert_eq!(frame.pulses.len(), 1);
-        assert_eq!(frame.pulses[0].pad, 0);
+        assert_eq!(frame.pulses[0].target, PulseTarget::Pad(0));
         frame.clear_pulses(now, true);
         assert!(frame.pulses.is_empty());
     }
@@ -2373,11 +2490,11 @@ mod tests {
         let mut frame = FrameState::new();
         let base = Instant::now();
         assert_eq!(frame.pulse_mask(base), 0);
-        frame.add_pulse_at(base, Duration::from_millis(50), 1, 0, 127, 0);
+        frame.add_pulse_at(base, Duration::from_millis(50), PulseTarget::Pad(1), 0, 127, 0);
         frame.add_pulse_at(
             base + Duration::from_millis(20),
             Duration::from_millis(30),
-            4,
+            PulseTarget::Pad(4),
             0,
             127,
             0,
@@ -2401,7 +2518,7 @@ mod tests {
     fn pulse_clear_and_refresh_prune_expired() {
         let mut frame = FrameState::new();
         let base = Instant::now();
-        frame.add_pulse_at(base, Duration::from_millis(50), 4, 0, 127, 0);
+        frame.add_pulse_at(base, Duration::from_millis(50), PulseTarget::Pad(4), 0, 127, 0);
         assert!(frame.refresh_pulses(base + Duration::from_millis(10)));
         assert!(!frame.refresh_pulses(base + Duration::from_millis(60)));
         assert!(frame.pulses.is_empty());
