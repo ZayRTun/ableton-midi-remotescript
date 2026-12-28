@@ -234,10 +234,17 @@ Bottom rows:  Parameter bank 1-8
   target is bright white.
 - **Session/Mixer device-control mode:** in Session and Mixer/Track K/F
   normally control track sends/pans and volumes. Selecting a target or bank
-  from the SHIFT overlay automatically switches that layer's K/F to device
-  controls for the active target/current device. Press the same active layer
-  pad again while holding `SHIFT` to return to track controls. Leaving
-  Session/Mixer also resets to track controls.
+  from the SHIFT overlay switches that layer's K/F to device controls for the
+  active target/current device, and pressing the current layer's pad in the
+  overlay toggles device-control mode off, or on again when a target is
+  active. While engaged, K1-K4 drive bank positions 1-4, F1-F4 stay lane
+  volume, and holding `BROWSE` + knob returns the layer's default knob job
+  (send in Session, pan in Mixer/Track); the BROWSE LED is the mode lamp.
+  Session and Mixer/Track each remember their own engagement and active
+  target in-session, so returning through the overlay restores what you
+  left; deliberate exits and target unselect are remembered too, and the
+  memory resets only on script reload. While `SHIFT` is held, overlay layer
+  pads show which layers will restore device-control mode. See ADR 0004.
 - **Track select with S1-S4:** while `SHIFT` is held, `S1`-`S4` select the
   four lane tracks of the active layer's Session/Mixer track window (or the
   Session window when the current layer has no track window). The current
