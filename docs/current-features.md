@@ -950,6 +950,11 @@ Variation, Strum, Voicing Tilt, Settings Menu).
 - **Session empty clip creation and arm:** tapping an empty MIDI slot creates
   the 1-bar clip, targets it for Keys/Steps, and arms that track exclusively;
   the status message stays `F1: Created 1-bar clip — <Track> / Scene <N>`.
+- **Transport heartbeat (SYNC button):** while the song plays the SYNC LED
+  beats on every beat boundary (dim base, bright 100 ms helper pulse per
+  beat, 60 Hz clock); stopped stays off. Pulse clears are scoped per segment
+  (pads / bottom LEDs / buttons) so all pipeline schedulers share one helper
+  queue without cross-wiping.
 - **Beat-synced blinks on the pulse pipeline:** queued-clip pad blinks,
   recording/queued-recording red pad blinks, and pending-stop S LED blinks
   (Session and Mixer) are scheduled on the song beat grid as helper pulses

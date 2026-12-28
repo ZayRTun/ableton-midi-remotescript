@@ -948,7 +948,9 @@ class StepsSubMode(LayerHandler):
         surface = getattr(self._context, "surface", None)
         clearer = getattr(surface, "clear_flash_pulses", None)
         if callable(clearer):
-            clearer()
+            # Scoped clear: only this scheduler's pad pulses, so other
+            # schedulers sharing the queue keep theirs.
+            clearer(("pads",))
         self._forget_playhead_pulses()
 
     def _queued_playhead_drift_seconds(self, tempo, unwrapped):

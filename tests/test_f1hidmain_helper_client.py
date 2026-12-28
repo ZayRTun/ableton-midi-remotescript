@@ -107,6 +107,42 @@ class FrameCommandTests(unittest.TestCase):
             ["pulsereplace", "pulseclear"],
         )
 
+    def test_led_and_button_pulse_commands_and_scoped_clears(self):
+        self.assertTrue(
+            self.surface.append_led_pulses([(2, 375, 250, 127)])
+        )
+        self.assertTrue(
+            self.surface.append_button_pulses(
+                [("sync", 250, 100, 127)]
+            )
+        )
+        self.assertEqual(
+            self.helper.lines,
+            ["ledpulse 2 375 250 127", "btnpulse sync 250 100 127"],
+        )
+        # Scoped clears only drop their own segment; all keeps the bare
+        # legacy command shape.
+        self.assertTrue(
+            self.surface.clear_flash_pulses(("pads",))
+        )
+        self.assertEqual(self.helper.lines[-1], "pulseclear pads")
+        self.assertTrue(
+            self.surface.clear_flash_pulses(("buttons",))
+        )
+        self.assertEqual(self.helper.lines[-1], "pulseclear buttons")
+        self.assertTrue(self.surface.clear_flash_pulses())
+        self.assertEqual(self.helper.lines[-1], "pulseclear")
+        # Invalid pulse targets are dropped silently.
+        self.assertTrue(
+            self.surface.append_led_pulses([(9, 0, 50, 127)])
+        )
+        self.assertTrue(
+            self.surface.append_button_pulses(
+                [("nope", 0, 50, 127)]
+            )
+        )
+        self.assertEqual(self.helper.lines[-1], "pulseclear")
+
     def test_flash_pulse_append_queues_without_replacing(self):
         self.assertTrue(
             self.surface.append_flash_pulses([(3, 125, 50, 0, 127, 0)])

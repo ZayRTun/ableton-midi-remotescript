@@ -11,6 +11,14 @@ tests.
 from F1HidMain.feedback import BUTTON_LED_BRIGHTNESS, LedState
 
 
+def _as_scope_list(scopes):
+    if scopes is None:
+        return ("all",)
+    if isinstance(scopes, str):
+        return (scopes,)
+    return tuple(scopes)
+
+
 class FakeClock:
     def __init__(self, now=0.0):
         self.now = float(now)
@@ -43,7 +51,14 @@ class FakeSurfaceOutput:
         self.flash_pulse_appends = []
         self.led_pulses = []
         self.led_pulse_appends = []
+        self.button_pulses = []
+        self.button_pulse_appends = []
+        # flash_pulse_clears counts clears that touched PAD pulses; the
+        # scoped counters track the other segments independently.
         self.flash_pulse_clears = 0
+        self.led_pulse_clears = 0
+        self.button_pulse_clears = 0
+        self.flash_pulse_clear_scopes = []
 
     # -- SurfaceOutput protocol -------------------------------------------
 
@@ -95,10 +110,32 @@ class FakeSurfaceOutput:
         self.led_pulse_appends.append(pulses)
         return True
 
-    def clear_flash_pulses(self):
-        self.flash_pulses = []
-        self.led_pulses = []
-        self.flash_pulse_clears += 1
+    def append_button_pulses(self, pulses):
+        pulses = list(pulses)
+        self.button_pulses.extend(pulses)
+        self.button_pulse_appends.append(pulses)
+        return True
+
+    def clear_flash_pulses(self, scopes=None):
+        scope_list = _as_scope_list(scopes)
+        self.flash_pulse_clear_scopes.append(scope_list)
+        if "all" in scope_list:
+            self.flash_pulses = []
+            self.led_pulses = []
+            self.button_pulses = []
+            self.flash_pulse_clears += 1
+            self.led_pulse_clears += 1
+            self.button_pulse_clears += 1
+        else:
+            if "pads" in scope_list:
+                self.flash_pulses = []
+                self.flash_pulse_clears += 1
+            if "leds" in scope_list:
+                self.led_pulses = []
+                self.led_pulse_clears += 1
+            if "buttons" in scope_list:
+                self.button_pulses = []
+                self.button_pulse_clears += 1
         return True
 
     # -- test helpers -----------------------------------------------------

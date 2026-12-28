@@ -443,6 +443,52 @@ const FRAME_DIGIT_BASE: [usize; 2] = [9, 1]; // [left, right] first byte (dot)
 enum PulseTarget {
     Pad(usize),
     Led(usize),
+    Button { offset: usize, bit: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PulseScopes {
+    pads: bool,
+    leds: bool,
+    buttons: bool,
+}
+
+impl PulseScopes {
+    fn all() -> Self {
+        PulseScopes {
+            pads: true,
+            leds: true,
+            buttons: true,
+        }
+    }
+
+    fn covers(&self, target: PulseTarget) -> bool {
+        match target {
+            PulseTarget::Pad(_) => self.pads,
+            PulseTarget::Led(_) => self.leds,
+            PulseTarget::Button { .. } => self.buttons,
+        }
+    }
+}
+
+// Named top-button LEDs addressable by btnpulse. The bit index is the
+// position in this table and drives the button edge mask.
+const BUTTON_LED_PULSE_TARGETS: [(&str, usize); 8] = [
+    ("sync", 24),
+    ("quant", 23),
+    ("capture", 22),
+    ("reverse", 20),
+    ("type", 19),
+    ("size", 18),
+    ("browse", 17),
+    ("shift", 21),
+];
+
+fn button_pulse_target(name: &str) -> Option<(usize, usize)> {
+    BUTTON_LED_PULSE_TARGETS
+        .iter()
+        .position(|entry| entry.0 == name)
+        .map(|index| (BUTTON_LED_PULSE_TARGETS[index].1, index))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -555,6 +601,9 @@ impl FrameState {
         match target {
             PulseTarget::Pad(index) if index >= 16 => return,
             PulseTarget::Led(index) if index >= 4 => return,
+            PulseTarget::Button { offset, .. } if offset == 0 || offset >= OUTPUT_REPORT_LEN => {
+                return
+            }
             _ => {}
         }
         let end = start + duration.max(Duration::from_millis(1));
@@ -581,12 +630,21 @@ impl FrameState {
         self.add_pulse_at(Instant::now() + delay, duration, target, r, g, b);
     }
 
-    fn clear_pulses(&mut self, now: Instant, include_active: bool) {
-        if include_active {
-            self.pulses.clear();
-        } else {
-            self.pulses.retain(|pulse| pulse.start <= now && now < pulse.end);
-        }
+    fn clear_pulses(
+        &mut self,
+        now: Instant,
+        include_active: bool,
+        scopes: PulseScopes,
+    ) {
+        self.pulses.retain(|pulse| {
+            if !scopes.covers(pulse.target) {
+                return true;
+            }
+            if include_active {
+                return false;
+            }
+            pulse.start <= now && now < pulse.end
+        });
         self.dirty = true;
     }
 
@@ -621,6 +679,18 @@ impl FrameState {
         mask
     }
 
+    fn button_mask(&self, now: Instant) -> u8 {
+        let mut mask = 0u8;
+        for pulse in &self.pulses {
+            if let PulseTarget::Button { bit, .. } = pulse.target {
+                if pulse.start <= now && now < pulse.end {
+                    mask |= 1u8 << bit;
+                }
+            }
+        }
+        mask
+    }
+
     fn output_bytes(&self, now: Instant) -> [u8; OUTPUT_REPORT_LEN] {
         let mut bytes = self.bytes;
         for pulse in &self.pulses {
@@ -643,6 +713,9 @@ impl FrameState {
                         let offset = 73 + 2 * (3 - led);
                         bytes[offset] = pulse.r & 0x7F;
                         bytes[offset + 1] = pulse.r & 0x7F;
+                    }
+                    PulseTarget::Button { offset, .. } => {
+                        bytes[offset] = pulse.r & 0x7F;
                     }
                 }
             }
@@ -719,6 +792,13 @@ enum Command {
         duration_ms: u64,
         value: u8,
     },
+    BtnPulse {
+        offset: usize,
+        bit: usize,
+        delay_ms: u64,
+        duration_ms: u64,
+        value: u8,
+    },
     Disp {
         left_mask: u8,
         right_mask: u8,
@@ -739,7 +819,9 @@ enum Command {
         b: u8,
     },
     PulseReplace,
-    PulseClear,
+    PulseClear {
+        scopes: PulseScopes,
+    },
     Clear,
     Resend,
     Ping,
@@ -782,7 +864,34 @@ fn parse_command(line: &str) -> Result<Command, String> {
         ["resend"] => Ok(Command::Resend),
         ["clear"] => Ok(Command::Clear),
         ["pulsereplace"] => Ok(Command::PulseReplace),
-        ["pulseclear"] => Ok(Command::PulseClear),
+        ["pulseclear"] => Ok(Command::PulseClear {
+            scopes: PulseScopes::all(),
+        }),
+        ["pulseclear", scopes @ ..] => {
+            let mut parsed = PulseScopes {
+                pads: false,
+                leds: false,
+                buttons: false,
+            };
+            if scopes.is_empty() {
+                return Err("pulseclear requires a scope".to_string());
+            }
+            for scope in scopes {
+                match *scope {
+                    "all" => parsed = PulseScopes::all(),
+                    "pads" => parsed.pads = true,
+                    "leds" => parsed.leds = true,
+                    "buttons" => parsed.buttons = true,
+                    other => {
+                        return Err(format!(
+                            "unknown pulseclear scope: {}",
+                            other
+                        ))
+                    }
+                }
+            }
+            Ok(Command::PulseClear { scopes: parsed })
+        }
         ["pulse", index, delay, duration, r, g, b] => {
             let delay_ms: u64 = delay
                 .parse()
@@ -820,6 +929,29 @@ fn parse_command(line: &str) -> Result<Command, String> {
             }
             Ok(Command::LedPulse {
                 index: parse_usize_range(led, 1, 4, "bottom LED index")? - 1,
+                delay_ms,
+                duration_ms,
+                value: parse_u8_127(v, "brightness")?,
+            })
+        }
+        ["btnpulse", name, delay, duration, v] => {
+            let delay_ms: u64 = delay
+                .parse()
+                .map_err(|_| format!("invalid btnpulse delay: {}", delay))?;
+            let duration_ms: u64 = duration
+                .parse()
+                .map_err(|_| format!("invalid btnpulse duration: {}", duration))?;
+            if delay_ms > 10_000 {
+                return Err(format!("btnpulse delay out of range: {}", delay));
+            }
+            if !(1..=2_000).contains(&duration_ms) {
+                return Err(format!("btnpulse duration out of range: {}", duration));
+            }
+            let target = button_pulse_target(&name.to_ascii_lowercase())
+                .ok_or_else(|| format!("unknown btnpulse button: {}", name))?;
+            Ok(Command::BtnPulse {
+                offset: target.0,
+                bit: target.1,
                 delay_ms,
                 duration_ms,
                 value: parse_u8_127(v, "brightness")?,
@@ -907,8 +1039,28 @@ fn apply_command(frame: &mut FrameState, cmd: &Command) -> Result<(), String> {
             0,
             0,
         ),
-        Command::PulseReplace => frame.clear_pulses(Instant::now(), false),
-        Command::PulseClear => frame.clear_pulses(Instant::now(), true),
+        Command::BtnPulse {
+            offset,
+            bit,
+            delay_ms,
+            duration_ms,
+            value,
+        } => frame.add_pulse(
+            Duration::from_millis(*delay_ms),
+            Duration::from_millis(*duration_ms),
+            PulseTarget::Button {
+                offset: *offset,
+                bit: *bit,
+            },
+            *value,
+            0,
+            0,
+        ),
+        Command::PulseReplace => frame
+            .clear_pulses(Instant::now(), false, PulseScopes::all()),
+        Command::PulseClear { scopes } => {
+            frame.clear_pulses(Instant::now(), true, *scopes)
+        }
         Command::Clear => frame.clear(),
         Command::Resend | Command::Ping | Command::Quit => {}
     }
@@ -1873,6 +2025,7 @@ fn run_hid(options: Options) -> Result<(), String> {
     let mut last_pulse_active = false;
     let mut last_pulse_mask = 0u16;
     let mut last_led_mask = 0u8;
+    let mut last_button_mask = 0u8;
     while !should_stop(shared) {
         let now = Instant::now();
         let dirty = shared.dirty.load(Ordering::SeqCst);
@@ -1903,7 +2056,10 @@ fn run_hid(options: Options) -> Result<(), String> {
             let active_pulse = frame.refresh_pulses(now);
             let pulse_mask = frame.pulse_mask(now);
             let led_mask = frame.led_mask(now);
-            let pulse_edge = pulse_mask != last_pulse_mask || led_mask != last_led_mask;
+            let button_mask = frame.button_mask(now);
+            let pulse_edge = pulse_mask != last_pulse_mask
+                || led_mask != last_led_mask
+                || button_mask != last_button_mask;
             let dirty_now = shared.dirty.load(Ordering::SeqCst);
             let effective_dirty = dirty_now || active_pulse || last_pulse_active;
             let frame_due = should_write_frame(
@@ -1921,6 +2077,7 @@ fn run_hid(options: Options) -> Result<(), String> {
             last_pulse_active = active_pulse;
             last_pulse_mask = pulse_mask;
             last_led_mask = led_mask;
+            last_button_mask = button_mask;
         }
         if let Some(bytes) = frame_to_write {
             if let Some(device) = runtime.device {
@@ -2406,7 +2563,37 @@ mod tests {
             })
         ));
         assert!(matches!(parse_command("pulsereplace"), Ok(Command::PulseReplace)));
-        assert!(matches!(parse_command("pulseclear"), Ok(Command::PulseClear)));
+        assert!(matches!(
+            parse_command("pulseclear"),
+            Ok(Command::PulseClear {
+                scopes: PulseScopes {
+                    pads: true,
+                    leds: true,
+                    buttons: true
+                }
+            })
+        ));
+        assert!(matches!(
+            parse_command("pulseclear pads"),
+            Ok(Command::PulseClear {
+                scopes: PulseScopes {
+                    pads: true,
+                    leds: false,
+                    buttons: false
+                }
+            })
+        ));
+        assert!(matches!(
+            parse_command("pulseclear leds buttons"),
+            Ok(Command::PulseClear {
+                scopes: PulseScopes {
+                    pads: false,
+                    leds: true,
+                    buttons: true
+                }
+            })
+        ));
+        assert!(parse_command("pulseclear nonsense").is_err());
         assert!(parse_command("pulse 16 0 50 0 127 0").is_err());
         assert!(parse_command("pulse 1 20000 50 0 127 0").is_err());
         assert!(parse_command("pulse 1 0 0 0 127 0").is_err());
@@ -2429,6 +2616,47 @@ mod tests {
         assert!(parse_command("ledpulse 1 20000 50 127").is_err());
         assert!(parse_command("ledpulse 1 0 0 127").is_err());
         assert!(parse_command("ledpulse 1 0 50 128").is_err());
+    }
+
+    #[test]
+    fn parses_btnpulse_commands() {
+        assert!(matches!(
+            parse_command("btnpulse sync 100 100 127"),
+            Ok(Command::BtnPulse {
+                offset: 24,
+                bit: 0,
+                delay_ms: 100,
+                duration_ms: 100,
+                value: 127
+            })
+        ));
+        assert!(parse_command("btnpulse nope 0 50 127").is_err());
+        assert!(parse_command("btnpulse sync 20000 50 127").is_err());
+        assert!(parse_command("btnpulse sync 0 0 127").is_err());
+        assert!(parse_command("btnpulse sync 0 50 128").is_err());
+    }
+
+    #[test]
+    fn btnpulse_overrides_button_led_until_deadline() {
+        let mut frame = FrameState::new();
+        frame.set_button("sync", 20).unwrap();
+        let base = Instant::now();
+        frame.add_pulse_at(
+            base,
+            Duration::from_millis(100),
+            PulseTarget::Button { offset: 24, bit: 0 },
+            127,
+            0,
+            0,
+        );
+        assert_eq!(frame.button_mask(base), 1);
+        assert_eq!(frame.pulse_mask(base), 0);
+        assert_eq!(frame.led_mask(base), 0);
+        let active = frame.output_bytes(base + Duration::from_millis(5));
+        assert_eq!(active[24], 127);
+        let after = frame.output_bytes(base + Duration::from_millis(150));
+        assert_eq!(after[24], 20);
+        assert_eq!(frame.button_mask(base + Duration::from_millis(150)), 0);
     }
 
     #[test]
@@ -2478,10 +2706,10 @@ mod tests {
         frame.add_pulse_at(base, Duration::from_millis(50), PulseTarget::Pad(0), 0, 127, 0);
         frame.add_pulse_at(base + Duration::from_millis(200), Duration::from_millis(50), PulseTarget::Pad(1), 0, 127, 0);
         let now = base + Duration::from_millis(10);
-        frame.clear_pulses(now, false);
+        frame.clear_pulses(now, false, PulseScopes::all());
         assert_eq!(frame.pulses.len(), 1);
         assert_eq!(frame.pulses[0].target, PulseTarget::Pad(0));
-        frame.clear_pulses(now, true);
+        frame.clear_pulses(now, true, PulseScopes::all());
         assert!(frame.pulses.is_empty());
     }
 
@@ -2512,6 +2740,36 @@ mod tests {
             frame.pulse_mask(base + Duration::from_millis(55)),
             0
         );
+    }
+
+    #[test]
+    fn scoped_pulse_clear_only_drops_its_own_targets() {
+        let mut frame = FrameState::new();
+        let base = Instant::now();
+        frame.add_pulse_at(base, Duration::from_millis(50), PulseTarget::Pad(0), 0, 127, 0);
+        frame.add_pulse_at(base, Duration::from_millis(50), PulseTarget::Led(1), 127, 0, 0);
+        frame.add_pulse_at(
+            base,
+            Duration::from_millis(50),
+            PulseTarget::Button { offset: 24, bit: 0 },
+            127,
+            0,
+            0,
+        );
+        // Clearing only pads keeps the LED and button pulses running.
+        frame.clear_pulses(
+            base,
+            true,
+            PulseScopes {
+                pads: true,
+                leds: false,
+                buttons: false,
+            },
+        );
+        assert_eq!(frame.pulses.len(), 2);
+        assert_eq!(frame.pulse_mask(base), 0);
+        assert_eq!(frame.led_mask(base), 1 << 1);
+        assert_eq!(frame.button_mask(base), 1);
     }
 
     #[test]

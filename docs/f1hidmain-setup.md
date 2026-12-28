@@ -329,6 +329,18 @@ layer/mode changes, Settings Menu, and helper restarts invalidate the cache
 so every pad repaints correctly. Long-note breathing computes its level
 once per render.
 
+### Transport heartbeat (SYNC button)
+
+While the song plays, the SYNC button LED beats like a metronome: the base
+LED stays dim and a bright 100 ms helper pulse fires on every beat boundary
+on the song beat grid (60 Hz clock, ~0.75 s lookahead, tempo-drift rebase).
+When the transport stops the LED is off as before. The heartbeat owns only
+the button-LED pulse segment: pulse clears are scoped (`pulseclear pads` /
+`leds` / `buttons`, bare `pulseclear` still clears everything for surface
+resets), so the heartbeat, Session/Mixer blinks, Keys clip flashes, and the
+Steps playhead share one helper queue without ever wiping each other's
+pulses.
+
 ### Beat-synced blinks on the helper pulse pipeline
 
 Queued-clip pad blinks, recording red pad blinks, and pending-stop S LED

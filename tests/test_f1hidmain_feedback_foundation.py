@@ -11,7 +11,7 @@ from F1HidMain.events import (
     PadPress,
     PadRelease,
 )
-from F1HidMain.feedback import PadColour
+from F1HidMain.feedback import LedState, PadColour
 from F1HidMain.long_notes import continuation_source_step
 from F1HidMain.playback import ClipPlaybackTracker
 from F1HidMain.sequencer_keys import keys_pad_index
@@ -407,6 +407,106 @@ class ClipContentIndexTests(unittest.TestCase):
         self.assertEqual(
             [n.pitch for n in model.clip_index.notes_at(2)],
             [67],
+        )
+
+
+class TransportHeartbeatTests(FeedbackTestCase):
+    def test_sync_led_beats_on_the_song_beat_while_playing(self):
+        self.make_controller(notes=[note(60, 0.0)])
+        self.song.tempo = 120.0
+        self.start_clip(0.0)
+        self.controller.tick()
+        # Base SYNC LED is dim while the heartbeat pulses own the beat.
+        self.assertEqual(
+            self.surface.button_leds.get("SYNC"), LedState.DIM
+        )
+        beats = [
+            pulse
+            for pulse in self.surface.button_pulses
+            if pulse[0] == "sync"
+        ]
+        self.assertTrue(beats)
+        for pulse in beats:
+            self.assertEqual(pulse[2], 100)
+            self.assertEqual(pulse[3], 127)
+        self.assertTrue(any(pulse[1] == 0 for pulse in beats))
+        self.assertTrue(any(pulse[1] == 500 for pulse in beats))
+
+    def test_sync_heartbeat_stops_and_clears_with_transport(self):
+        self.make_controller(notes=[note(60, 0.0)])
+        self.start_clip(0.0)
+        self.controller.tick()
+        self.assertTrue(self.surface.button_pulses)
+        self.song.stop_playing()
+        self.track.clip_slots[0].is_playing = False
+        self.controller.tick()
+        self.assertEqual(self.surface.button_pulses, [])
+        self.assertGreaterEqual(self.surface.button_pulse_clears, 1)
+        self.assertEqual(
+            self.surface.button_leds.get("SYNC"), LedState.OFF
+        )
+
+    def test_heartbeat_and_layer_blinks_share_queue_without_wiping(self):
+        from tests.fakes.live import FakeScene, FakeTrack
+
+        song, track, _device, _params = make_song(
+            scale_catalog=CATALOG_BASIC
+        )
+        other = FakeTrack(
+            name="T2", has_midi_input=True, clip_slots_count=4
+        )
+        song.tracks.append(other)
+        song.scenes.extend(
+            FakeScene(name="S%d" % index)
+            for index in range(len(song.scenes), 4)
+        )
+        slot = other.clip_slots[0]
+        slot.create_clip(4.0)
+        slot.clip.color = 0x0000FF
+        slot.is_triggered = True
+        other.fired_slot_index = -2
+        song.is_playing = True
+        song.current_song_time = 0.25
+        self.song = song
+        self.track = track
+        self.clip = track.clip_slots[0].clip
+        self.surface = FakeSurfaceOutput()
+        self.clock = FakeClock()
+        self.settings = SettingsStore(path=None)
+        self.settings.set("VEL", 0)
+        self.settings.set("TILT", 0)
+        self.settings.set("STRM", 0)
+        self.controller = HidController(
+            backend=LomLiveBackend(song),
+            surface=self.surface,
+            log_message=lambda message: None,
+            clock=self.clock,
+            settings=self.settings,
+        )
+        self.controller.set_bridge(FakeNoteBridge())
+        # Session layer default: blink pads/LEDs + heartbeat buttons all
+        # share the queue. Repeated ticks must never wipe each other.
+        for _ in range(3):
+            self.controller.tick()
+        # T2 is lane 2: its queued slot is grid pad 1 (row 0, column 1)
+        # and its pending stop blinks bottom LED 2.
+        self.assertTrue(
+            any(
+                pulse[0] == 1 and tuple(pulse[3:6]) == (0, 0, 127)
+                for pulse in self.surface.flash_pulses
+            )
+        )
+        self.assertTrue(
+            any(
+                pulse[0] == 2 and pulse[3] == 127
+                for pulse in self.surface.led_pulses
+            )
+        )
+        self.assertTrue(
+            any(
+                pulse[0] == "sync"
+                for pulse in self.surface.button_pulses
+            )
         )
 
 

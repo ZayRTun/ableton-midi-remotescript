@@ -19,6 +19,9 @@ BLINK_LOOKAHEAD_SECONDS = 0.75
 BLINK_MIN_LOOKAHEAD_SECONDS = 0.25
 BLINK_TEMPO_REBASE_SECONDS = 0.02
 BLINK_MAX_PULSES = 64
+# Transport heartbeat on the SYNC button: bright for this long at each
+# beat boundary while the song plays (base LED stays dim).
+HEARTBEAT_PULSE_MS = 100
 
 # The beat grid wraps every beat; the tracker unwrapped value is the
 # continuous beat position used to schedule boundary pulses.
@@ -30,7 +33,11 @@ class BeatBlinkScheduler:
 
     __module__ = __name__
 
-    def __init__(self, context):
+    def __init__(self, context, scopes=("pads", "leds")):
+        # Scopes bound this scheduler's pulse-clear to its own targets so
+        # schedulers sharing the helper queue (for example the transport
+        # heartbeat's button pulses) never wipe each other's state.
+        self._scopes = tuple(scopes) or ("pads", "leds")
         self._context = context
         self._tracker = ClipPlaybackTracker()
         self._schedule_key = None
@@ -60,7 +67,7 @@ class BeatBlinkScheduler:
         surface = getattr(self._context, "surface", None)
         clearer = getattr(surface, "clear_flash_pulses", None)
         if callable(clearer):
-            clearer()
+            clearer(self._scopes)
         self.invalidate()
 
     # -- scheduling --------------------------------------------------------
@@ -94,7 +101,9 @@ class BeatBlinkScheduler:
             return None
         return tempo, unwrapped
 
-    def _blink_events(self, tempo, unwrapped, pad_targets, led_targets):
+    def _blink_events(
+        self, tempo, unwrapped, pad_targets, led_targets, button_targets
+    ):
         seconds_per_beat = 60.0 / tempo
         lookahead_beats = BLINK_LOOKAHEAD_SECONDS / seconds_per_beat
         low = unwrapped
@@ -138,6 +147,18 @@ class BeatBlinkScheduler:
                     (led, delay_ms, duration_ms, brightness),
                     occurrence,
                 ))
+            for name in sorted(button_targets):
+                brightness = button_targets[name]
+                events.append((
+                    ("btn", name, beat),
+                    (
+                        name,
+                        delay_ms,
+                        HEARTBEAT_PULSE_MS,
+                        brightness,
+                    ),
+                    occurrence,
+                ))
         events.sort(key=lambda item: (item[2], item[0]))
         return events
 
@@ -169,6 +190,9 @@ class BeatBlinkScheduler:
         led_appender = getattr(
             surface, "append_led_pulses", None
         )
+        button_appender = getattr(
+            surface, "append_button_pulses", None
+        )
         if not callable(pad_appender) or not callable(led_appender):
             self._pending = ()
             return
@@ -177,6 +201,7 @@ class BeatBlinkScheduler:
         remainder = pending[BLINK_MAX_PULSES:]
         pad_batch = []
         led_batch = []
+        button_batch = []
         for event_id, pulse, occurrence in batch:
             delay_ms = int(
                 round(
@@ -192,39 +217,56 @@ class BeatBlinkScheduler:
                     (pad, delay_ms, duration, red, green, blue),
                     occurrence,
                 ))
-            else:
+            elif event_id[0] == "led":
                 led, _old_delay, duration, brightness = pulse
                 led_batch.append((
                     event_id,
                     (led, delay_ms, duration, brightness),
                     occurrence,
                 ))
-        sent_pads = pad_appender(
-            [pulse for _id, pulse, _occ in pad_batch]
-        )
-        sent_leds = led_appender(
-            [pulse for _id, pulse, _occ in led_batch]
-        )
-        if not (sent_pads and sent_leds):
+            else:
+                name, _old_delay, duration, brightness = pulse
+                button_batch.append((
+                    event_id,
+                    (name, delay_ms, duration, brightness),
+                    occurrence,
+                ))
+        sent = True
+        if pad_batch:
+            sent = pad_appender(
+                [pulse for _id, pulse, _occ in pad_batch]
+            ) and sent
+        if led_batch:
+            sent = led_appender(
+                [pulse for _id, pulse, _occ in led_batch]
+            ) and sent
+        if button_batch and callable(button_appender):
+            sent = button_appender(
+                [pulse for _id, pulse, _occ in button_batch]
+            ) and sent
+        if not sent:
             return
-        for event_id, _pulse, occurrence in pad_batch + led_batch:
+        for event_id, _pulse, occurrence in batch:
             self._scheduled[event_id] = occurrence
         self._pending = tuple(remainder)
 
-    def update(self, pad_targets, led_targets):
-        """Schedule beat blinks for ``pad_targets``/``led_targets``.
+    def update(self, pad_targets, led_targets, button_targets=None):
+        """Schedule beat blinks for pads, bottom LEDs and button LEDs.
 
         ``pad_targets`` maps a pad index to a blink colour (RGB tuple or
         ``PadColour``); ``led_targets`` maps a 1-based bottom LED index to a
-        brightness value. With the transport stopped the scheduler clears
-        its pulses and callers fall back to painting the blink themselves.
+        brightness value; ``button_targets`` maps a button LED name (for
+        example ``"sync"``) to a brightness value. With the transport
+        stopped the scheduler clears its pulses and callers fall back to
+        painting the blink themselves.
         """
+        button_targets = button_targets or {}
         surface = getattr(self._context, "surface", None)
         if surface is None:
             return
         timeline = self._song_timeline()
         if timeline is None or (
-            not pad_targets and not led_targets
+            not pad_targets and not led_targets and not button_targets
         ):
             self.clear()
             return
@@ -234,6 +276,7 @@ class BeatBlinkScheduler:
             self._tracker.revision,
             tuple(sorted(pad_targets.items())),
             tuple(sorted(led_targets.items())),
+            tuple(sorted(button_targets.items())),
         )
         if key != self._schedule_key:
             self.clear(force=True)
@@ -271,7 +314,7 @@ class BeatBlinkScheduler:
             self.pulses_active = True
             return
         events = self._blink_events(
-            tempo, unwrapped, pad_targets, led_targets
+            tempo, unwrapped, pad_targets, led_targets, button_targets
         )
         seconds_per_beat = 60.0 / tempo
         self._horizon_beats = (
@@ -295,6 +338,9 @@ class BeatBlinkScheduler:
         led_appender = getattr(
             surface, "append_led_pulses", None
         )
+        button_appender = getattr(
+            surface, "append_button_pulses", None
+        )
         pad_batch = [
             (event_id, pulse, occurrence)
             for event_id, pulse, occurrence in send_events
@@ -305,6 +351,11 @@ class BeatBlinkScheduler:
             for event_id, pulse, occurrence in send_events
             if event_id[0] == "led"
         ]
+        button_batch = [
+            (event_id, pulse, occurrence)
+            for event_id, pulse, occurrence in send_events
+            if event_id[0] == "btn"
+        ]
         sent = True
         if pad_batch and callable(pad_appender):
             sent = pad_appender(
@@ -313,6 +364,10 @@ class BeatBlinkScheduler:
         if led_batch and callable(led_appender):
             sent = led_appender(
                 [pulse for _id, pulse, _occ in led_batch]
+            ) and sent
+        if button_batch and callable(button_appender):
+            sent = button_appender(
+                [pulse for _id, pulse, _occ in button_batch]
             ) and sent
         if sent:
             for event_id, _pulse, occurrence in send_events:

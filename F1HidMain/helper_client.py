@@ -51,6 +51,23 @@ PAD_COUNT = 16
 OUTPUT_REPORT_BYTES = 80
 
 
+def _pulse_scope_tokens(scopes):
+    """Normalize a pulse-clear scope to helper ``pulseclear`` tokens."""
+    if isinstance(scopes, str):
+        scopes = (scopes,)
+    tokens = []
+    for scope in scopes or ():
+        token = str(scope).lower()
+        if token not in ("all", "pads", "leds", "buttons"):
+            continue
+        if token == "all":
+            return ()
+        tokens.append(token)
+    if scopes is None:
+        return ()
+    return tuple(tokens)
+
+
 def _clamp7(value):
     return max(0, min(127, int(value)))
 
@@ -575,6 +592,45 @@ class F1HidSurface:
                 break
         return sent
 
+    def append_button_pulses(self, pulses):
+        """Queue helper-scheduled top-button LED brightness pulses."""
+        sent = True
+        for pulse in pulses or ():
+            line = self._button_pulse_line(pulse)
+            if line is None:
+                continue
+            sent = self._send(line) and sent
+            if not sent:
+                break
+        return sent
+
+    def _button_pulse_line(self, pulse):
+        try:
+            name, delay_ms, duration_ms, value = pulse
+            name = str(name).lower()
+            delay_ms = max(0, min(10000, int(delay_ms)))
+            duration_ms = max(1, min(2000, int(duration_ms)))
+            value = _clamp7(value)
+        except (TypeError, ValueError):
+            return None
+        if name not in (
+            "sync",
+            "quant",
+            "capture",
+            "reverse",
+            "type",
+            "size",
+            "browse",
+            "shift",
+        ):
+            return None
+        return "btnpulse %s %d %d %d" % (
+            name,
+            delay_ms,
+            duration_ms,
+            value,
+        )
+
     def _led_pulse_line(self, pulse):
         try:
             led, delay_ms, duration_ms, value = pulse
@@ -593,8 +649,11 @@ class F1HidSurface:
             value,
         )
 
-    def clear_flash_pulses(self):
-        return self._send("pulseclear")
+    def clear_flash_pulses(self, scopes=None):
+        tokens = _pulse_scope_tokens(scopes)
+        if not tokens:
+            return self._send("pulseclear")
+        return self._send("pulseclear " + " ".join(tokens))
 
     def clear(self):
         sent = self._send("clear")

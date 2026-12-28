@@ -23,6 +23,7 @@ import random
 import time
 
 from . import device_layer, mixer_layer, sequencer_layer, session_layer
+from .blink import BeatBlinkScheduler
 from .backend import (
     BAR_BEATS,
     ClipKind,
@@ -212,6 +213,11 @@ class HidController:
         self._context.consume_modifier = self._consume_modifier
         self._context.settings = self._settings
         self._context.humanization = self._humanization
+        # Transport heartbeat: the SYNC button LED beats on the song beat
+        # grid via helper pulses (dim base, bright 100 ms pulse per beat).
+        self._heartbeat = BeatBlinkScheduler(
+            self._context, scopes=("buttons",)
+        )
         self._handlers = {}
         for module in LAYER_MODULES:
             declaration = module.DECLARATION
@@ -692,6 +698,18 @@ class HidController:
             )
             if callable(callback):
                 safe_call(callback)
+        heartbeat_invalidate = getattr(
+            self._heartbeat, "invalidate", None
+        )
+        if callable(heartbeat_invalidate):
+            safe_call(heartbeat_invalidate)
+
+    def _update_heartbeat(self):
+        """Beat the SYNC LED on the song beat grid while transport runs."""
+        if safe_bool(self._backend.song_is_playing):
+            self._heartbeat.update({}, {}, {"sync": 127})
+        else:
+            self._heartbeat.update({}, {}, {})
 
     def _clear_flash_pulses(self):
         clearer = getattr(self._surface, "clear_flash_pulses", None)
@@ -1376,7 +1394,12 @@ class HidController:
         else:
             self._surface.set_button_led("SHIFT", LedState.OFF)
         if safe_bool(self._backend.song_is_playing):
-            self._surface.set_button_led("SYNC", LedState.BRIGHT)
+            # While the heartbeat pulses own the beat, the SYNC base LED
+            # stays dim; the helper fires a bright pulse per beat.
+            if self._heartbeat.pulses_active:
+                self._surface.set_button_led("SYNC", LedState.DIM)
+            else:
+                self._surface.set_button_led("SYNC", LedState.BRIGHT)
         else:
             self._surface.set_button_led("SYNC", LedState.OFF)
         if safe_bool(self._backend.song_session_record):
@@ -1550,6 +1573,7 @@ class HidController:
             self._render_button_leds()
             self._refresh_display()
             return
+        self._update_heartbeat()
         if self._settle_recording_context():
             self._active_handler().refresh()
             self._render_feedback()

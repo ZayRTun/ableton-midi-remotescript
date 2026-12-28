@@ -385,6 +385,12 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   108/127; knobs control lane track sends for the active send slot; `SIZE`
   tap cycles active send slots (wrapping) with display slot number and
   `F1: Send slot N/M — <name>`; no sends reports `F1: no sends available`.
+- [ ] SYNC LED transport heartbeat: while the song plays the SYNC LED is dim
+  and beats bright ~100 ms exactly on each beat (watch at 120-174 BPM; it
+  must look like a metronome, not sampled/uneven); when the transport stops
+  it goes fully off. While playing, verify the heartbeat never disturbs
+  Session/Mixer blinks, Keys clip flashes, or the Steps playhead (scoped
+  clears).
 - [ ] `S1`-`S4` stop lane clips; S LEDs show active clips and blink while a
   clip is queued to stop — the blink must look evenly beat-locked at 120-174
   BPM (helper LED pulses at the 60 Hz clock; this was uneven when sampled

@@ -1145,7 +1145,9 @@ class KeysSubMode:
         surface = getattr(self._context, "surface", None)
         clearer = getattr(surface, "clear_flash_pulses", None)
         if callable(clearer):
-            clearer()
+            # Scoped clear: only this scheduler's pad pulses, so other
+            # schedulers sharing the queue keep theirs.
+            clearer(("pads",))
         self._forget_clip_flash_pulses()
 
     def _queued_tempo_drift_seconds(self, context):

@@ -313,6 +313,27 @@ free-running Python blink remains the stopped-transport fallback.
 
 Python suite: 1603 tests OK; Rust helper: 24 tests OK.
 
+## 3g. Transport heartbeat and scoped pulse clears (2026-12-27)
+
+The SYNC button LED now beats on the song beat grid while the transport runs
+(dim base, bright 100 ms `btnpulse` per beat) via the shared
+`BeatBlinkScheduler`; stopped keeps the LED off. The helper protocol gained
+`btnpulse <name> <delay> <duration> <brightness>` for the eight top-button
+LEDs (offset + edge-mask bit per button) and scope-aware `pulseclear`
+(`pads` / `leds` / `buttons`, bare `pulseclear` = all).
+
+The scoped clears fix a real hazard the heartbeat exposed: independent
+schedulers share one helper pulse queue, and a global `pulseclear` from any
+one of them wiped the others' pulses while their refill early-outs kept them
+from noticing (reproduced: session blink pulses silently disappeared one
+tick after a heartbeat re-key). Each scheduler now clears only its own
+segment — Keys flashes and the Steps playhead clear `pads`, Session/Mixer
+blinks clear `pads leds`, the heartbeat clears `buttons` — and the full
+clear stays reserved for controller-level surface resets (SHIFT, layer
+change, helper restart) which invalidate every scheduler at once.
+
+Python suite: 1607 tests OK; Rust helper: 27 tests OK.
+
 ## 4. What is not measured automatically
 
 - Physical input -> IAC MIDI -> Live -> feedback latency. The worktree helper
