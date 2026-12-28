@@ -959,8 +959,9 @@ Variation, Strum, Voicing Tilt, Settings Menu).
   pipeline schedulers share one helper queue without cross-wiping.
 - **Musical long-note breathing:** while the selected clip plays, Steps
   continuation-cell breathing runs one swell per bar locked to the clip's
-  beat grid (low on the downbeat, peak mid-bar, tempo-following); the
-  wall-clock cycle remains the stopped-transport fallback.
+  beat grid (low on the downbeat, peak mid-bar, tempo-following); with the
+  transport or clip stopped the cells hold static at their lowest level
+  (nothing is sounding, so nothing animates).
 - **Beat-synced blinks on the pulse pipeline:** queued-clip pad blinks,
   recording/queued-recording red pad blinks, and pending-stop S LED blinks
   (Session and Mixer) are scheduled on the song beat grid as helper pulses

@@ -329,8 +329,9 @@ layer/mode changes, Settings Menu, and helper restarts invalidate the cache
 so every pad repaints correctly. Long-note breathing computes its level
 once per render, and while the selected clip plays the breathe cycle is
 musical: one full swell per bar, locked to the clip's beat grid (low on the
-downbeat, peak mid-bar) and following tempo automatically; with the
-transport stopped it falls back to the free-running wall-clock cycle.
+downbeat, peak mid-bar) and following tempo automatically. When the
+transport or the clip is stopped nothing is sounding, so the continuation
+cells hold static at their lowest level instead of animating.
 
 ### Transport heartbeat (SYNC button)
 

@@ -480,17 +480,20 @@ class TransportHeartbeatTests(FeedbackTestCase):
                 self.assertEqual(
                     self.surface.pad_colours[1], expected
                 )
-        # Transport stopped: the cycle falls back to the wall clock.
+        # Transport stopped: the breathing holds static at the lowest
+        # level instead of animating a silent clip.
         self.song.stop_playing()
         self.track.clip_slots[0].is_playing = False
         self.controller.tick()
-        self.assertIn(
+        self.assertEqual(
             self.surface.pad_colours[1],
-            (
-                PadColour.STEP_CONT_MATCHED_LOW,
-                PadColour.STEP_CONT_MATCHED_MID,
-                PadColour.STEP_CONT_MATCHED_HIGH,
-            ),
+            PadColour.STEP_CONT_MATCHED_LOW,
+        )
+        self.clock.advance(1.5)
+        self.controller.tick()
+        self.assertEqual(
+            self.surface.pad_colours[1],
+            PadColour.STEP_CONT_MATCHED_LOW,
         )
     def test_sync_led_beats_on_the_song_beat_while_playing(self):
         self.make_controller(notes=[note(60, 0.0)])

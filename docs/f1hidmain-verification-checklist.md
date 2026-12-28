@@ -398,8 +398,8 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   rebases after tempo changes/seeks re-light the beat in progress cleanly.
 - [ ] Musical breathing: with a long note playing, the Steps continuation
   cells swell once per bar of the clip (lowest on the downbeat, peak
-  mid-bar), following tempo changes; stopped transport falls back to the
-  slow wall-clock cycle.
+  mid-bar), following tempo changes; stopping the transport or the clip
+  freezes the cells at their lowest dim level (no animation while silent).
 - [ ] `S1`-`S4` stop lane clips; S LEDs show active clips and blink while a
   clip is queued to stop — the blink must look evenly beat-locked at 120-174
   BPM (helper LED pulses at the 60 Hz clock; this was uneven when sampled

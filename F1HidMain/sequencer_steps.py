@@ -63,7 +63,6 @@ from .feedback import LedState, PadColour
 from .layers import LayerHandler
 from .long_notes import (
     LongNoteRangeError,
-    breathing_level,
     song_breathing_level,
     cleared_range_notes,
     continuation_source_step,
@@ -2869,14 +2868,15 @@ class StepsSubMode(LayerHandler):
         """Breathing level for the current render.
 
         While the selected clip plays the cycle is bar-locked to the clip's
-        beat grid (one breathe per bar, following tempo); with the transport
-        stopped it free-runs on the wall clock as before.
+        beat grid (one swell per bar, following tempo). When nothing is
+        sounding the level holds at its lowest value: the continuation
+        cells stay visible but static instead of animating a silent clip.
         """
         if self._playhead_timeline is not None:
             return song_breathing_level(
                 self._playhead_tracker.unwrapped
             )
-        return breathing_level(self._now())
+        return 0
 
     def _tick_breathing(self):
         level = self._current_breathing_level()

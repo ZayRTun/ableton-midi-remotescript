@@ -20,7 +20,6 @@ from .step_editing import gate_duration
 
 STEP_PAGE_STEPS = 16
 DEFAULT_STEP_TOLERANCE = 1e-3
-LONG_NOTE_BREATH_PERIOD_SECONDS = 2.0
 LONG_NOTE_BREATH_LEVEL_COUNT = 3
 # Musical breathing: one full breathe cycle per bar of the playing clip,
 # locked to the clip's beat grid (LOW on the downbeat, HIGH mid-bar).
@@ -126,33 +125,6 @@ def _triangle_level(phase, levels):
     triangle = 1.0 - abs(2.0 * phase - 1.0)
     index = int(round(triangle * (level_count - 1)))
     return max(0, min(level_count - 1, index))
-
-
-def breathing_level(
-    now,
-    period=LONG_NOTE_BREATH_PERIOD_SECONDS,
-    levels=LONG_NOTE_BREATH_LEVEL_COUNT,
-):
-    """Deterministic triangular breathing phase index ``0..levels-1``.
-
-    Free-running on the wall clock; used as the fallback when the transport
-    is stopped. While the selected clip plays, prefer
-    :func:`song_breathing_level`, which locks the cycle to the bar grid.
-    """
-    try:
-        value = float(now)
-    except (TypeError, ValueError):
-        value = 0.0
-    if not math.isfinite(value):
-        value = 0.0
-    try:
-        cycle = float(period)
-    except (TypeError, ValueError):
-        cycle = LONG_NOTE_BREATH_PERIOD_SECONDS
-    if not math.isfinite(cycle) or cycle <= 0.0:
-        cycle = LONG_NOTE_BREATH_PERIOD_SECONDS
-    phase = (value % cycle) / cycle
-    return _triangle_level(phase, levels)
 
 
 def song_breathing_level(

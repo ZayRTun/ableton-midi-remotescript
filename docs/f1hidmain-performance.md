@@ -364,10 +364,14 @@ Fixes, all verified by a seeded jitter simulation (±60/±120 ms read wobble,
 
 Also: long-note breathing is now bar-locked to the clip's beat grid while
 the selected clip plays (one swell per bar, tempo-following,
-`song_breathing_level` in `long_notes.py`), with the wall-clock cycle as
-the stopped-transport fallback. Breathing stays on the base frame: its
-level changes are ~1 s apart at 120 BPM, which the ~10 Hz tick oversamples,
-so the pulse pipeline would add cost for no visible gain.
+`song_breathing_level` in `long_notes.py`). When the transport or the clip
+is stopped the cells hold static at the lowest level — breathing depicts a
+sounding note, so a silent clip does not animate (this also removes the
+periodic repaints the old free-running wall-clock cycle caused while
+idle). The old wall-clock `breathing_level` helper was deleted.
+Breathing stays on the base frame: its level changes are ~1 s apart at
+120 BPM, which the ~10 Hz tick oversamples, so the pulse pipeline would add
+cost for no visible gain.
 
 Python suite: 1609 tests OK; Rust helper: 27 tests OK.
 

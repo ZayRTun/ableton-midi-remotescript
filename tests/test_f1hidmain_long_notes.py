@@ -24,7 +24,7 @@ from F1HidMain.events import (
 from F1HidMain.feedback import PadColour
 from F1HidMain.long_notes import (
     LongNoteRangeError,
-    breathing_level,
+    song_breathing_level,
     cleared_range_notes,
     continuation_source_step,
     drum_pick_candidates,
@@ -325,7 +325,10 @@ class LongNoteHelperTests(unittest.TestCase):
 
     def test_breathing_level_and_dim_pick_predicates(self):
         self.assertEqual(
-            [breathing_level(value) for value in (0.0, 0.5, 1.0, 1.5, 2.0)],
+            [
+                song_breathing_level(value)
+                for value in (0.0, 1.0, 2.0, 3.0, 4.0)
+            ],
             [0, 1, 2, 1, 0],
         )
         event = (FakeNote(37, 0.0, 0.25), FakeNote(38, 0.0, 0.25))
@@ -844,29 +847,55 @@ class LongNoteContinuationTests(LongNotesTestCase):
         )
         return track.clip_slots[0].clip
 
-    def test_matched_start_continuation_breathes_through_clock_levels(self):
+    def test_matched_start_continuation_breathes_one_cycle_per_bar(self):
         self.assertEqual(STEP_CONT_MATCHED_RGBS, ((0, 25, 0), (0, 44, 0), (0, 64, 0)))
         self.assertEqual(STEP_MATCHED_RGB, (0, 127, 0))
-        self._make_long(60)
-        expected = (
-            PadColour.STEP_CONT_MATCHED_LOW,
-            PadColour.STEP_CONT_MATCHED_MID,
-            PadColour.STEP_CONT_MATCHED_HIGH,
-            PadColour.STEP_CONT_MATCHED_MID,
-            PadColour.STEP_CONT_MATCHED_LOW,
+        song, track, _device, _params = self.add_melodic(
+            clip_length=4.0, notes=[note(60, 0.0)]
         )
-        # Clock starts at level 0; each tick at 0.5 s advances the level.
-        for step, colour in enumerate(expected):
-            if step:
-                self.clock.advance(0.5)
+        self.long_note(0, 3)
+        clip = track.clip_slots[0].clip
+        song.tempo = 120.0
+        song.is_playing = True
+        track.clip_slots[0].is_playing = True
+        clip.playing_position = 0.0
+        self.controller.tick()
+        expected = (
+            (0.0, PadColour.STEP_CONT_MATCHED_LOW),
+            (1.0, PadColour.STEP_CONT_MATCHED_MID),
+            (2.0, PadColour.STEP_CONT_MATCHED_HIGH),
+            (3.0, PadColour.STEP_CONT_MATCHED_MID),
+            (4.0, PadColour.STEP_CONT_MATCHED_LOW),
+        )
+        for position, colour in expected:
+            with self.subTest(position=position):
+                clip.playing_position = position
+                self.clock.advance(position and 0.5 or 0.0)
                 self.controller.tick()
-            for pad_index in (1, 2, 3):
+                for pad_index in (1, 2, 3):
+                    self.assertEqual(
+                        self.surface.pad_colours[pad_index], colour
+                    )
+                # Start cell stays its normal static matched colour.
                 self.assertEqual(
-                    self.surface.pad_colours[pad_index], colour
+                    self.surface.pad_colours[0], PadColour.STEP_MATCHED
                 )
-            # Start cell stays its normal static matched colour.
+        # Transport stopped: the breathing holds static at the lowest
+        # level instead of animating a silent clip.
+        song.stop_playing()
+        track.clip_slots[0].is_playing = False
+        self.controller.tick()
+        for pad_index in (1, 2, 3):
             self.assertEqual(
-                self.surface.pad_colours[0], PadColour.STEP_MATCHED
+                self.surface.pad_colours[pad_index],
+                PadColour.STEP_CONT_MATCHED_LOW,
+            )
+        self.clock.advance(1.5)
+        self.controller.tick()
+        for pad_index in (1, 2, 3):
+            self.assertEqual(
+                self.surface.pad_colours[pad_index],
+                PadColour.STEP_CONT_MATCHED_LOW,
             )
 
     def test_other_start_continuation_breathes_in_dim_blue(self):
@@ -874,6 +903,8 @@ class LongNoteContinuationTests(LongNotesTestCase):
             STEP_CONT_OTHER_RGBS, ((0, 0, 10), (0, 0, 17), (0, 0, 24))
         )
         self.assertEqual(STEP_OTHER_DIM_BLUE_RGB, (0, 0, 48))
+        # Transport stopped: the continuation stays visible but static at
+        # the lowest dim-blue level; the clock never moves it.
         self._make_long(64)
         self.assertEqual(
             self.surface.pad_colours[1],
@@ -883,13 +914,13 @@ class LongNoteContinuationTests(LongNotesTestCase):
         self.controller.tick()
         self.assertEqual(
             self.surface.pad_colours[1],
-            PadColour.STEP_CONT_OTHER_MID,
+            PadColour.STEP_CONT_OTHER_LOW,
         )
         self.clock.advance(0.5)
         self.controller.tick()
         self.assertEqual(
             self.surface.pad_colours[1],
-            PadColour.STEP_CONT_OTHER_HIGH,
+            PadColour.STEP_CONT_OTHER_LOW,
         )
 
     def test_static_states_stay_static_on_tick(self):
@@ -995,12 +1026,13 @@ class LongNoteContinuationTests(LongNotesTestCase):
             self.assertEqual(
                 self.surface.pad_colours[pad_index], PadColour.STEP_RECORD
             )
-        # Clearing record returns breathing continuation.
+        # Clearing record returns the continuation at its static lowest
+        # level (nothing is sounding).
         track.clip_slots[0].is_recording = False
         self.controller.tick()
         self.assertEqual(
             self.surface.pad_colours[1],
-            PadColour.STEP_CONT_MATCHED_HIGH,
+            PadColour.STEP_CONT_MATCHED_LOW,
         )
 
 
