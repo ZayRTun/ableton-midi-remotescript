@@ -15,7 +15,7 @@ consumed-modifier suppression.
 """
 
 from .blink import BeatBlinkScheduler
-from .feedback import LedState, PadColour
+from .feedback import LedState, PadColour, overlay_owns_pads
 from .layer_helpers import (
     MIDI_CC_MAX,
     SESSION_WINDOW_EMPTY_MESSAGE,
@@ -838,6 +838,11 @@ class SessionLayerHandler(LayerHandler):
         return pad_targets, led_targets
 
     def _update_blink_pulses(self):
+        if overlay_owns_pads(self._context):
+            # The SHIFT overlay owns the pads/LEDs while it is open;
+            # event-driven refreshes must not queue blinks over it.
+            self._blink.clear()
+            return
         pad_targets, led_targets = self._blink_targets()
         self._blink.update(pad_targets, led_targets)
 

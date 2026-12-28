@@ -379,6 +379,40 @@ class ClipStatePulseTests(SessionGridTestCase):
             )
         )
 
+    def test_shift_s_press_does_not_queue_blink_pulses(self):
+        from F1HidMain.events import ButtonPress, ButtonRelease
+
+        song, slot = self.make_recording_slot()
+        song.is_playing = True
+        song.current_song_time = 0.25
+        self.make_controller(song)
+        self.controller.tick()
+        self.assertTrue(
+            any(
+                pulse[0] == 0 and tuple(pulse[3:6]) == (127, 0, 0)
+                for pulse in self.surface.flash_pulses
+            )
+        )
+        # SHIFT+S track selection refreshes the active Session handler;
+        # the blink scheduler must stay quiesced while the overlay owns
+        # the pads (it would otherwise re-queue blinks over the overlay).
+        self.controller.handle(ButtonPress(name="SHIFT"))
+        self.assertEqual(self.surface.flash_pulses, [])
+        self.controller.handle(ButtonPress(name="S1"))
+        self.controller.handle(ButtonRelease(name="S1"))
+        self.assertEqual(self.surface.flash_pulses, [])
+        self.controller.tick()
+        self.assertEqual(self.surface.flash_pulses, [])
+        # Releasing SHIFT requeues the blink for the still-recording slot.
+        self.controller.handle(ButtonRelease(name="SHIFT"))
+        self.controller.tick()
+        self.assertTrue(
+            any(
+                pulse[0] == 0 and tuple(pulse[3:6]) == (127, 0, 0)
+                for pulse in self.surface.flash_pulses
+            )
+        )
+
     def test_stopped_transport_uses_quarter_second_fallback(self):
         song, slot = self.make_recording_slot()
         clock = FakeClock(0.0)

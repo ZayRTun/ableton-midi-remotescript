@@ -262,6 +262,14 @@ Bottom rows:  Parameter bank 1-8
 - **SHIFT priority:** pressing `SHIFT` while a step or note is held cancels
   the uncommitted draft/audition, opens the overlay, and ignores the held
   step until release; no partial clip writes occur.
+- **Overlay pulse quiescence:** opening the SHIFT overlay clears all
+  helper pulses, and while it is open every layer pulse scheduler (Steps
+  playhead, Keys clip flashes, Session/Mixer blinks) stays quiesced — even
+  when an event refreshes its layer, as SHIFT+S track selection does by
+  reloading the model for the newly selected clip. No pulse can draw over
+  the overlay; releasing SHIFT requeues everything through the invalidation
+  hooks. The transport heartbeat (SYNC button) is button feedback, not pad
+  content, and is unaffected.
 - Stale targets whose track/device disappears clear safely with an error
   status.
 

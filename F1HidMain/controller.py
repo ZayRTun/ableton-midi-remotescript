@@ -213,6 +213,10 @@ class HidController:
         self._context.consume_modifier = self._consume_modifier
         self._context.settings = self._settings
         self._context.humanization = self._humanization
+        # The SHIFT overlay owns the pads while it is open; layer pulse
+        # schedulers read this through their context and stay quiesced so
+        # event-driven refreshes never queue pulses over the overlay.
+        self._context.shift_menu_open = lambda: bool(self._shift_held)
         # Transport heartbeat: the SYNC button LED beats on the song beat
         # grid via helper pulses (dim base, bright 100 ms pulse per beat).
         self._heartbeat = BeatBlinkScheduler(

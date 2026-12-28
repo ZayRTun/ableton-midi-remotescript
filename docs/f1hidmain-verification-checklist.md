@@ -396,6 +396,12 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
 - [ ] While playing, verify the heartbeat never disturbs Session/Mixer
   blinks, Keys clip flashes, or the Steps playhead (scoped clears), and that
   rebases after tempo changes/seeks re-light the beat in progress cleanly.
+- [ ] SHIFT overlay pulse quiescence: with a clip playing, hold SHIFT and
+  press S buttons to select tracks — no playhead, clip-flash, or blink
+  pulses may appear on the overlay pads (previously a running yellow
+  playhead / blue note flashes appeared for ~0.75 s on each S press).
+  After releasing SHIFT the playhead/flashes appear on the newly selected
+  track as usual.
 - [ ] Musical breathing: with a long note playing, the Steps continuation
   cells swell once per bar of the clip (lowest on the downbeat, peak
   mid-bar), following tempo changes; stopping the transport or the clip

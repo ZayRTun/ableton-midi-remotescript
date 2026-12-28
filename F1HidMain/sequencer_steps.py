@@ -59,7 +59,7 @@ from .backend import (
     ClipNoteUpdate,
     TrackMode,
 )
-from .feedback import LedState, PadColour
+from .feedback import LedState, PadColour, overlay_owns_pads
 from .layers import LayerHandler
 from .long_notes import (
     LongNoteRangeError,
@@ -1007,6 +1007,15 @@ class StepsSubMode(LayerHandler):
     def _update_playhead_pulses(self):
         surface = getattr(self._context, "surface", None)
         if surface is None:
+            return
+        if overlay_owns_pads(self._context):
+            # The SHIFT overlay owns the pads while it is open (opening it
+            # cleared all pulses). Event-driven refreshes during the
+            # overlay - SHIFT+S track selection reloads the model and
+            # would otherwise re-queue the playhead for the newly
+            # selected playing clip - must stay quiesced; releasing SHIFT
+            # requeues through the invalidation hooks.
+            self._clear_playhead_pulses()
             return
         timeline = self._playhead_timeline
         if timeline is None:

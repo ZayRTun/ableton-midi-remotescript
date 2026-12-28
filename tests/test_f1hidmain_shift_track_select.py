@@ -4,7 +4,7 @@ import unittest
 
 from F1HidMain.backend import LomLiveBackend, TrackMode
 from F1HidMain.controller import HidController
-from F1HidMain.feedback import LedState
+from F1HidMain.feedback import LedState, PadColour
 from F1HidMain.events import (
     ButtonPress,
     ButtonRelease,
@@ -329,3 +329,100 @@ class ShiftTrackSelectControllerTests(ShiftTrackSelectTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShiftOverlayPulseQuiescenceTests(ShiftTrackSelectTestCase):
+    """SHIFT-overlay S-button presses must not queue layer pad pulses.
+
+    Selecting a track while the overlay is open reloads the layer model
+    through handler.refresh(); without a quiesce gate that re-queued the
+    Steps playhead / Keys clip flashes for the newly selected playing
+    clip, and the pulses ran over the overlay pads for their ~0.75 s
+    lookahead before draining.
+    """
+
+    def _pad_pulses(self, colour):
+        return [
+            pulse
+            for pulse in self.surface.flash_pulses
+            if tuple(pulse[3:6]) == colour.rgb
+        ]
+
+    def _make_playing_song(self):
+        song, tracks = make_song()
+        slot1, clip1 = add_clip(
+            tracks[0], 0, "Drum loop", (36, 38, 40)
+        )
+        slot2, _clip2 = add_clip(
+            tracks[1], 2, "Melodic loop", (64, 67)
+        )
+        slot1.fire()
+        slot2.fire()
+        song.tempo = 120.0
+        song.is_playing = True
+        return song, tracks, slot1, clip1
+
+    def test_shift_s_press_does_not_queue_steps_playhead_pulses(self):
+        song, _tracks, slot1, _clip1 = self._make_playing_song()
+        self.make_controller(song)
+        self.enter_steps()
+        self.controller.tick()
+        # Sanity: the playhead pulses are queued while the clip plays.
+        self.assertTrue(
+            self._pad_pulses(PadColour.STEP_PLAYHEAD)
+        )
+
+        self.press("SHIFT")
+        # Opening the overlay clears all pulses.
+        self.assertFalse(
+            self._pad_pulses(PadColour.STEP_PLAYHEAD)
+        )
+        self.press("S2")
+        self.release("S2")
+        # Regression: S-button track selection reloaded the model and
+        # re-queued the playhead for the newly selected playing clip.
+        self.assertFalse(
+            self._pad_pulses(PadColour.STEP_PLAYHEAD)
+        )
+        # Overlay ticks must not refill it either.
+        self.controller.tick()
+        self.assertFalse(
+            self._pad_pulses(PadColour.STEP_PLAYHEAD)
+        )
+        # Releasing SHIFT requeues the playhead for the new track.
+        self.release("SHIFT")
+        self.controller.tick()
+        self.assertTrue(
+            self._pad_pulses(PadColour.STEP_PLAYHEAD)
+        )
+
+    def test_shift_s_press_does_not_queue_keys_clip_flash_pulses(self):
+        song, _tracks, slot1, _clip1 = self._make_playing_song()
+        self.make_controller(song)
+        self.select_layer(3)  # Sequencer layer, Keys mode
+        self.controller.tick()
+        # Sanity: the clip's note flashes are queued while it plays.
+        self.assertTrue(
+            self._pad_pulses(PadColour.CLIP_NOTE_FLASH)
+        )
+
+        self.press("SHIFT")
+        self.assertFalse(
+            self._pad_pulses(PadColour.CLIP_NOTE_FLASH)
+        )
+        self.press("S2")
+        self.release("S2")
+        # Regression: S-button track selection reloaded the model and
+        # re-queued the clip flashes for the newly selected playing clip.
+        self.assertFalse(
+            self._pad_pulses(PadColour.CLIP_NOTE_FLASH)
+        )
+        self.controller.tick()
+        self.assertFalse(
+            self._pad_pulses(PadColour.CLIP_NOTE_FLASH)
+        )
+        self.release("SHIFT")
+        self.controller.tick()
+        self.assertTrue(
+            self._pad_pulses(PadColour.CLIP_NOTE_FLASH)
+        )

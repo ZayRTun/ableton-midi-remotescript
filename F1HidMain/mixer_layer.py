@@ -21,7 +21,7 @@ feedback on Refresh/tick.
 """
 
 from .blink import BeatBlinkScheduler
-from .feedback import LedState, PadColour
+from .feedback import LedState, PadColour, overlay_owns_pads
 from .layer_helpers import (
     MIDI_CC_MAX,
     SESSION_WINDOW_EMPTY_MESSAGE,
@@ -170,6 +170,11 @@ class MixerLayerHandler(LayerHandler):
         self._blink.invalidate()
 
     def _update_blink_pulses(self):
+        if overlay_owns_pads(self._context):
+            # The SHIFT overlay owns the pads/LEDs while it is open;
+            # event-driven refreshes must not queue blinks over it.
+            self._blink.clear()
+            return
         state = self._window_state
         led_targets = {}
         for lane in range(LANE_COUNT):

@@ -28,7 +28,7 @@ import math
 from dataclasses import dataclass
 
 from .backend import STEP_BEATS, ClipKind, TrackMode
-from .feedback import LedState, PadColour
+from .feedback import LedState, PadColour, overlay_owns_pads
 from .humanization import strum_schedule
 from .playback import ClipPlaybackTracker, clip_relative_position
 from .safety import (
@@ -1208,6 +1208,15 @@ class KeysSubMode:
     def _update_clip_flash_schedule(self):
         surface = getattr(self._context, "surface", None)
         if surface is None:
+            return
+        if overlay_owns_pads(self._context):
+            # The SHIFT overlay owns the pads while it is open (opening it
+            # cleared all pulses). Event-driven refreshes during the
+            # overlay - SHIFT+S track selection reloads the model and
+            # would otherwise re-queue clip flashes for the newly
+            # selected playing clip - must stay quiesced; releasing SHIFT
+            # requeues through the invalidation hooks.
+            self._clear_clip_flash_pulses()
             return
         context = self._clip_flash_context()
         if context is None:

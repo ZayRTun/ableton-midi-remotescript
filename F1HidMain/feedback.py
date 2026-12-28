@@ -42,6 +42,27 @@ from .palette import (
 )
 
 
+def overlay_owns_pads(context):
+    """True while the SHIFT layer overlay is showing on the pads.
+
+    Pad and bottom-LED pulses draw on top of whatever the pads show, so
+    while the overlay is open no layer scheduler may queue pulses:
+    opening the overlay clears the helper queue, schedulers stay
+    quiesced (event-driven refreshes such as SHIFT+S track selection
+    must not re-queue), and releasing SHIFT requeues everything through
+    the invalidation hooks. Button pulses (transport heartbeat) are not
+    pad content and stay untouched.
+
+    ``context.shift_menu_open`` is installed by the controller as a
+    zero-argument callable over ``_shift_held``; plain booleans (handler
+    tests with fake contexts) and a missing attribute (False) also work.
+    """
+    state = getattr(context, "shift_menu_open", None)
+    if callable(state):
+        state = state()
+    return bool(state)
+
+
 class PadColour(Enum):
     """Semantic pad colours; each carries a 7-bit ``(r, g, b)`` tuple."""
 
