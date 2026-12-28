@@ -43,6 +43,7 @@ class FakeSurfaceOutput:
         self.bottom_leds = {}
         self.displays = []
         self.statuses = []
+        self.control_statuses = []
         self.clears = 0
         self.resends = 0
         self.ping_results = []
@@ -81,6 +82,10 @@ class FakeSurfaceOutput:
         )
 
     def show_status(self, message):
+        self.statuses.append(message)
+
+    def show_control_status(self, message):
+        self.control_statuses.append(message)
         self.statuses.append(message)
 
     def clear(self):

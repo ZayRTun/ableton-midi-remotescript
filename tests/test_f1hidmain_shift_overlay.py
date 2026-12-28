@@ -652,6 +652,142 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertAlmostEqual(pan.value, pan_before)
         self.assertAlmostEqual(params[0].value, 0.5)
 
+    def test_sequencer_target_redirection_survives_session_and_mixer_visits(self):
+        track_a, _device_a, params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        self.make_controller([track_a, track_b], selected_track=track_a)
+        self.select_layer(3)  # Sequencer
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        for layer_index in (0, 1):  # Session, then Mixer/Track
+            self.select_layer(layer_index)
+            self.select_layer(3)
+            self.song.select_track(track_b)
+            self.controller.handle(Refresh())
+            params_a[0].value = 0.5
+            params_b[0].value = 0.5
+            params_a[4].value = 0.5
+            params_b[4].value = 0.5
+            self.knob(0, 8191)
+            self.knob(0, 16383)
+            self.assertGreater(params_a[0].value, 0.95)
+            self.assertAlmostEqual(params_b[0].value, 0.5)
+            self.fader(0, 8191)
+            self.fader(0, 16383)
+            self.assertGreater(params_a[4].value, 0.95)
+            self.assertAlmostEqual(params_b[4].value, 0.5)
+
+    def test_device_target_redirection_survives_session_visit(self):
+        track_a, _device_a, params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        self.make_controller([track_a, track_b], selected_track=track_a)
+        self.select_layer(2)  # Device
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        self.select_layer(0)  # Session
+        self.select_layer(2)  # Device
+        self.song.select_track(track_b)
+        self.controller.handle(Refresh())
+        params_a[0].value = 0.5
+        params_b[0].value = 0.5
+        params_a[4].value = 0.5
+        params_b[4].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(params_a[0].value, 0.95)
+        self.assertAlmostEqual(params_b[0].value, 0.5)
+        self.fader_cc(0, 64)
+        self.fader_cc(0, 127)
+        self.assertGreater(params_a[4].value, 0.95)
+        self.assertAlmostEqual(params_b[4].value, 0.5)
+
+    def test_session_browse_knob_takeover_reseeds_on_same_layer_entry(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track, send_count=1)
+        send = track.mixer_device.sends[0]
+        send.value = 0.0
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(send.value, 0.95)
+        # Entering device-control mode in the same layer changes what the
+        # knob means; the lane knob takeover state must re-seed.
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        params[0].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(params[0].value, 0.95)
+        self.press("BROWSE")
+        self.knob_cc(0, 10)
+        self.assertGreater(send.value, 0.95)
+        self.release("BROWSE")
+
+    def test_mixer_browse_knob_takeover_reseeds_on_layer_pad_reengage(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track)
+        self.select_layer(1)  # Mixer/Track
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        # Toggle device-control mode off, latch lane pan takeover in
+        # default mode, then re-engage with the layer pad (same layer).
+        self.press("SHIFT")
+        self.pad_press(1)
+        self.pad_release(1)
+        self.release("SHIFT")
+        pan = track.mixer_device.panning
+        pan.value = 0.0
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(pan.value, 0.9)
+        self.press("SHIFT")
+        self.pad_press(1)
+        self.pad_release(1)
+        self.release("SHIFT")
+        params[0].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(params[0].value, 0.95)
+        self.press("BROWSE")
+        self.knob_cc(0, 10)
+        self.assertGreater(pan.value, 0.9)
+        self.release("BROWSE")
+
+    def test_device_layer_takeover_keeps_positions_across_layer_switch(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track)
+        self.select_layer(2)  # Device
+        params[0].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(params[0].value, 0.95)
+        self.select_layer(3)  # Sequencer: neither layer is device-control
+        self.select_layer(2)
+        params[0].value = 0.5
+        self.knob_cc(0, 0)
+        self.assertAlmostEqual(params[0].value, 0.0)
+
     def test_layer_round_trip_restores_session_device_mode_and_active_target(self):
         track_a, _device_a, params_a = make_track(
             "Track A", "Device A", parameter_count=8
@@ -817,6 +953,9 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertIn(
             "F1: BROWSE + F1 has no action", self.surface.statuses
         )
+        self.assertIn(
+            "F1: BROWSE + F1 has no action", self.surface.control_statuses
+        )
 
     def test_mixer_browse_plus_fader_is_safe_no_op_while_device_engaged(self):
         track, _device, params = make_track(
@@ -839,6 +978,9 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertAlmostEqual(params[4].value, 0.5)
         self.assertIn(
             "F1: BROWSE + F1 has no action", self.surface.statuses
+        )
+        self.assertIn(
+            "F1: BROWSE + F1 has no action", self.surface.control_statuses
         )
 
     def test_session_size_cycles_send_slot_while_device_engaged(self):
@@ -1012,11 +1154,12 @@ class DeviceModeVisibilityTests(ShiftOverlayTestCase):
         )
         self.make_controller([track], selected_track=track, send_count=1)
         self.engage_current_layer_with_target()
-        # Session active and engaged: its pad stays the normal active
-        # colour; unengaged layers stay dim.
+        # Session active and engaged: its engaged state renders
+        # distinctly from the default active colour; unengaged layers
+        # stay dim.
         self.press("SHIFT")
         self.assertEqual(
-            self.surface.pad_colours[0], PadColour.LAYER_SESSION
+            self.surface.pad_colours[0], PadColour.WHITE
         )
         self.assertEqual(
             self.surface.pad_colours[1], PadColour.LAYER_MIXER_DIM
@@ -1038,15 +1181,15 @@ class DeviceModeVisibilityTests(ShiftOverlayTestCase):
         self.assertEqual(
             self.surface.pad_colours[3], PadColour.LAYER_SEQUENCER_DIM
         )
-        # Engaging Mixer/Track from the open overlay keeps its active pad
-        # colour while Session remains indicated as engaged.
+        # Engaging Mixer/Track from the open overlay also switches its
+        # active pad to the engaged state while Session stays indicated.
         self.pad_press(4)
         self.pad_release(4)
         self.assertEqual(
             self.surface.pad_colours[0], PadColour.WHITE
         )
         self.assertEqual(
-            self.surface.pad_colours[1], PadColour.LAYER_MIXER
+            self.surface.pad_colours[1], PadColour.WHITE
         )
         self.release("SHIFT")
         # With Device active, both engaged layers are indicated.

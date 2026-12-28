@@ -27,16 +27,18 @@ We decided to make a locked Device Target a stable jam setup:
   target/current device parameter bank positions 1-4; faders F1-F4 stay lane
   volume; holding BROWSE plus a knob gives the knob's default lane job
   (Session: lane send to the active Send Slot; Mixer/Track: lane pan). SIZE
-  keeps cycling Send Slots in every mode. Banks are effectively 4-wide in
-  layer device mode (fader positions 5-8 are unreachable there); the Device
+  keeps cycling Send Slots in Session (default and device-control mode);
+  Mixer/Track SIZE stays reserved. Banks are effectively 4-wide in
+  device-control mode (fader positions 5-8 are unreachable there); the Device
   layer keeps its full 8-parameter K/F mapping. BROWSE+fader and other
   undefined modifier combos stay safe no-ops with status.
 - **Mode visibility**: in Session and Mixer/Track the BROWSE LED is the mode
   lamp — bright while that layer's device-control mode is engaged and off
   otherwise, with the existing active-modifier bright-while-held rendering
   still applying. While SHIFT is held, overlay layer pads render a distinct
-  state for layers whose device-control mode is engaged, so the state about
-  to be restored is visible at the moment of layer choice.
+  white state for layers whose device-control mode is engaged (including the
+  active layer), so the state about to be restored is visible at the moment
+  of layer choice.
 - **Deferred in-layer target switching**: no in-layer fast target-switching
   gesture is added yet; TYPE+encoder is the reserved candidate if rehearsal
   shows overlay switching is too slow.
@@ -61,11 +63,16 @@ We decided to make a locked Device Target a stable jam setup:
 - The documented "leaving Session/Mixer resets device-control mode" behavior
   is superseded; README, setup, glossary, current features, and verification
   checklist describe the per-layer memory, toggle, split, and lamp instead.
-- Unchanged behaviors: SIZE send-slot cycling, BROWSE+pad scene launch,
-  CAPTURE/REVERSE pad modifiers, target-pad semantics, Sequencer and Device
-  layer target redirection, stale-target cleanup, BROWSE+fader no-op, and
-  value-scaling takeover (re-seeded on layer changes so restored mode never
-  jumps a parameter or lane value on first touch).
+- Unchanged behaviors: SIZE send-slot cycling in Session (default and
+  device-control mode), BROWSE+pad scene launch, CAPTURE/REVERSE pad
+  modifiers, target-pad semantics, Sequencer and Device layer target
+  redirection, and stale-target cleanup.
+- Changed behaviors: BROWSE+fader is now a safe no-op with status in
+  Mixer/Track too (Session was already a no-op; previously Mixer/Track
+  BROWSE+fader moved lane volume). Value-scaling takeover re-seeds when
+  entering Session/Mixer or switching device-control mode so restored mode
+  never jumps a parameter or lane value on first touch; Device/Sequencer
+  takeover behavior is unchanged.
 - The lamp and overlay pad indication ride the existing feedback render paths
   with dirty-only writes; no new high-rate feedback is introduced.
 - Keys/Steps interaction is untouched (ADR 0003 freeze), and no memory or

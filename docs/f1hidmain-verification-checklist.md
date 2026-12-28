@@ -279,8 +279,10 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   layer; layer/sub-mode/window state and the Session/Mixer device-control
   memory reset on Live reload.
 - [ ] Hold SHIFT: top row pads show Session **green**, Mixer/Track **blue**,
-  Device **amber**, Sequencer **fuchsia**; active layer pad bright, other
-  three dim; SHIFT LED bright only while held; display shows the layer number
+  Device **amber**, Sequencer **fuchsia**; active layer pad bright in its
+  layer colour, other three dim; layers whose device-control mode is engaged
+  show white instead (including the active layer, see B2b); SHIFT LED bright
+  only while held; display shows the layer number
   (1-4); status shows `F1: Layer — <name>`. The second row shows four device
   targets and the bottom two rows show parameter banks 1-8 (see B2b).
 - [ ] Press a layer pad while SHIFT held: that layer latches; display/status
@@ -357,18 +359,19 @@ headless tests.
   with takeover.
 - [ ] **Hardware-only (real F1):** layer-pad toggle in the SHIFT overlay. In
   Session or Mixer/Track device-control mode, pressing the **same active
-  layer pad** again while SHIFT is held exits device mode and restores
+  layer pad** again while SHIFT is held exits device-control mode and restores
   default track controls; status shows `F1: Track controls — <Layer>`.
-  Pressing that layer pad again in default mode re-engages device mode in one
+  Pressing that layer pad again in default mode re-engages device-control
+  mode in one
   press when a target is active (status starts with `F1: Device controls —
   ...`); without an active target it shows the current layer info as today
   and leaves the layer in default mode. Target pads keep their own
   assign/select/unselect/2-second-clear behavior.
 - [ ] **Hardware-only (real F1):** per-layer device-control memory. Session
   and Mixer/Track each remember their own engagement and active target
-  in-session. Engage device mode in Session with a target, leave Session
+  in-session. Engage device-control mode in Session with a target, leave Session
   through the SHIFT overlay (for example a quick Steps edit), and return via
-  the overlay: Session restores device mode with the same active target,
+  the overlay: Session restores device-control mode with the same active target,
   knobs still driving its bank positions 1-4, and the BROWSE lamp bright.
   Engaging or exiting one layer never changes the other layer's remembered
   state. Deliberate exits (layer-pad toggle off, active target unselect) are
@@ -378,7 +381,7 @@ headless tests.
   K1-K4 drive the active target/current device bank positions 1-4, F1-F4
   keep lane volume, and holding BROWSE + knob gives the layer's default knob
   job (Session: lane send to the active Send Slot; Mixer/Track: lane pan).
-  Banks are effectively 4-wide in layer device mode (positions 5-8 are
+  Banks are effectively 4-wide in device-control mode (positions 5-8 are
   unreachable); the Device layer keeps its full 8-parameter K/F mapping.
 - [ ] **Hardware-only (real F1):** BROWSE mode lamp. With Session or
   Mixer/Track active, the BROWSE LED is bright at rest while that layer's
@@ -388,15 +391,19 @@ headless tests.
   updates immediately on layer switch or mode toggle; Session/Mixer BROWSE
   taps stay inert.
 - [ ] **Hardware-only (real F1):** overlay layer-pad mode indication. While
-  SHIFT is held, the top-row layer pads render a distinct state for layers
-  whose device-control mode is engaged, so you can see what each layer will
-  restore before choosing it; the active layer pad stays bright in its
-  normal active colour.
-- [ ] **Hardware-only (real F1):** value-scaling takeover re-seeds after a
-  layer switch, so restoring device-control mode never jumps a device
-  parameter or lane value on first touch. `SIZE` keeps cycling the Send Slot
-  in every mode; BROWSE+pad scene launch, CAPTURE/REVERSE pad modifiers, and
-  BROWSE+fader/undefined modifier safe no-ops with status stay unchanged.
+  SHIFT is held, the top-row layer pads render a distinct white state for
+  layers whose device-control mode is engaged (including the active layer),
+  so you can see what each layer will restore before choosing it; an
+  unengaged active layer stays bright in its normal layer colour and other
+  unengaged layers stay dim.
+- [ ] **Hardware-only (real F1):** value-scaling takeover re-seeds when
+  entering Session/Mixer or switching device-control mode, so restoring
+  device-control mode never jumps a device parameter or lane value on first
+  touch. `SIZE` keeps cycling the Send Slot in Session (default and
+  device-control mode); BROWSE+pad scene launch and CAPTURE/REVERSE pad
+  modifiers stay unchanged; BROWSE+fader is a safe no-op with status in both
+  Session and Mixer/Track (Mixer/Track BROWSE+fader previously moved lane
+  volume), as are other undefined modifier combos.
 - [ ] Pressing SHIFT while a step pad is held cancels/discards the uncommitted
   step draft/audition and shows the overlay; releasing the held step while
   SHIFT is held does not write to the clip; after release, the step is not
@@ -446,10 +453,10 @@ headless tests.
   bright at rest (off at rest when default; bright while held as a modifier)
   and `BROWSE` tap stays inert. Pressing the Session layer pad in the SHIFT
   overlay turns the mode off (`F1: Track controls — Session`); returning via
-  the overlay after that restores default track controls, not device mode.
-  Engage again, leave Session through the overlay for another layer (for
-  example a Steps edit), and return: Session restores device mode with the
-  same active target, knobs still drive the device bank, and the lamp is
+  the overlay after that restores default track controls, not device-control
+  mode. Engage again, leave Session through the overlay for another layer (for
+  example a Steps edit), and return: Session restores device-control mode with
+  the same active target, knobs still drive the device bank, and the lamp is
   bright. Deliberate exit and target unselect are remembered; Mixer/Track's
   own device-control state is unaffected; memory resets only on script/Live
   reload. While SHIFT is held, Session's layer pad shows its engaged state.
@@ -510,13 +517,13 @@ headless tests.
   target is active); plain K1-K4 drive the active target/current device's
   bank positions 1-4, F1-F4 still control lane volumes (108/127 ceiling),
   and holding `BROWSE` + knob adjusts lane pan for the visible tracks.
-  Pressing the Mixer/Track layer pad again while SHIFT is held exits device
-  mode (`F1: Track controls — Mixer/Track`); returning through the overlay
-  after leaving an engaged Mixer/Track restores its own engagement and active
-  target independent of Session's memory. The BROWSE LED is bright at rest
-  while engaged and off at rest otherwise (bright while held as a modifier);
-  overlay layer pads show the engaged state while SHIFT is held; memory
-  resets only on script/Live reload.
+  Pressing the Mixer/Track layer pad again while SHIFT is held exits
+  device-control mode (`F1: Track controls — Mixer/Track`); returning through
+  the overlay after leaving an engaged Mixer/Track restores its own engagement
+  and active target independent of Session's memory. The BROWSE LED is bright
+  at rest while engaged and off at rest otherwise (bright while held as a
+  modifier); overlay layer pads show the engaged state while SHIFT is held;
+  memory resets only on script/Live reload.
 - [ ] `S1`-`S4` stop lane clips with active/pending LED feedback; encoder
   turn scrolls tracks; `BROWSE`+encoder scrolls scenes; encoder push stops
   all clips; `SYNC`/`QUANT`/`CAPTURE`/`REVERSE`/`TYPE` keep their Session
