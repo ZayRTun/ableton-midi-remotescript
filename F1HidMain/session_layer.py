@@ -203,9 +203,12 @@ class SessionLayerHandler(LayerHandler):
         self.render_bottom_leds(self._context.surface)
 
     def release_holds(self):
-        # Session holds no drafts or audition notes; the controller
-        # drops held buttons/pads itself.
-        pass
+        # A layer change drops the value-scaling positions so re-entry
+        # never jumps a lane send or volume.
+        self._reset_mixer_scaling(faders=True, knobs=True)
+
+    def reset_knob_scaling(self):
+        self._reset_mixer_scaling(faders=False, knobs=True)
 
     def invalidate_feedback_cache(self):
         """Controller cleared helper pulses or reset the surface."""
@@ -273,8 +276,15 @@ class SessionLayerHandler(LayerHandler):
     def handle_knob(self, index, value, modifier):
         if not 0 <= index < WINDOW_WIDTH:
             return False
-        effective, _multiple = self._clip_modifier_state(modifier)
+        effective, multiple = self._clip_modifier_state(modifier)
         if effective is not None:
+            if (
+                effective == "BROWSE"
+                and not multiple
+                and self._context.device_control_engaged()
+            ):
+                self._handle_send_knob(index, self._cc_from_14bit(value))
+                return True
             self._show_modifier_noop(effective, "K%d" % (index + 1))
             return True
         self._handle_send_knob(index, self._cc_from_14bit(value))

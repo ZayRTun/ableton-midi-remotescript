@@ -192,6 +192,11 @@ class DeviceControls:
     def reset_value_scaling(self) -> None:
         self._engaged = [False] * CONTROL_COUNT
 
+    def reseed_value_scaling(self) -> None:
+        """Re-seed takeover after a layer switch or mode change."""
+        self._positions = [None] * CONTROL_COUNT
+        self._engaged = [False] * CONTROL_COUNT
+
     def resolve_context(
         self,
         track_mode: TrackMode,
