@@ -334,6 +334,43 @@ change, helper restart) which invalidate every scheduler at once.
 
 Python suite: 1607 tests OK; Rust helper: 27 tests OK.
 
+## 3h. Heartbeat root cause: wrapped timeline position (2026-12-27)
+
+The first heartbeat build pulsed randomly and stayed mostly dim on real
+hardware. Root cause: `BeatBlinkScheduler._song_timeline` used
+`ClipPlaybackTracker.advance()`'s return value as the timeline position —
+but that value is the position **wrapped modulo the tracker's loop length**,
+and the blink tracker uses a one-beat loop, so after the first beat wrap the
+scheduler received only the 0-1 beat fraction and kept scheduling pulses
+from it (wrong beats, wrong delays, re-sent repeatedly). The Keys flash and
+Steps playhead schedulers never hit this because they read
+`tracker.unwrapped` directly.
+
+Fixes, all verified by a seeded jitter simulation (±60/±120 ms read wobble,
+60 ticks over 3 s):
+
+- Use `tracker.unwrapped` (the continuous beat position) for scheduling.
+- The blink tracker gets a 100 ms phase deadband and a seek-sized resync
+  threshold (`ClipPlaybackTracker` gained an optional
+  `phase_deadband_seconds`), so song-time read wobble is absorbed instead
+  of chased. Result: 0 clears/rebases in the simulation (the pre-fix churn
+  cleared ~15 times per second).
+- Rebase on measured timing error of queued pulses (>25 ms) rather than
+  tracker revisions; the error metric skips beats already in progress
+  (their recorded fire time is in the past by design and previously forced
+  a false rebase every beat).
+- Rebuilds always include the beat in progress, trimmed to its remaining
+  bright time, so any rebase is visually continuous.
+
+Also: long-note breathing is now bar-locked to the clip's beat grid while
+the selected clip plays (one swell per bar, tempo-following,
+`song_breathing_level` in `long_notes.py`), with the wall-clock cycle as
+the stopped-transport fallback. Breathing stays on the base frame: its
+level changes are ~1 s apart at 120 BPM, which the ~10 Hz tick oversamples,
+so the pulse pipeline would add cost for no visible gain.
+
+Python suite: 1609 tests OK; Rust helper: 27 tests OK.
+
 ## 4. What is not measured automatically
 
 - Physical input -> IAC MIDI -> Live -> feedback latency. The worktree helper

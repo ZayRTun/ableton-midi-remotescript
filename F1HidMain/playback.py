@@ -139,8 +139,20 @@ class ClipPlaybackTracker:
 
     __module__ = __name__
 
-    def __init__(self, resync_beats=CLIP_PLAYBACK_RESYNC_BEATS):
+    def __init__(
+        self,
+        resync_beats=CLIP_PLAYBACK_RESYNC_BEATS,
+        phase_deadband_seconds=CLIP_PLAYBACK_PHASE_DEADBAND_SECONDS,
+    ):
         self._resync_beats = max(0.0, finite_float(resync_beats, 0.5))
+        # Observations wobbling less than this around the prediction are
+        # ignored. Flash/playhead timelines keep the tight default because
+        # their sources track audio closely; blink-grade timelines over
+        # coarse song-time reads pass a wider deadband so observation noise
+        # does not churn the schedule.
+        self._phase_deadband_seconds = max(
+            0.0, finite_float(phase_deadband_seconds, 0.02)
+        )
         self._state = None
         self._unwrapped = 0.0
         self._epoch = 0
@@ -259,7 +271,7 @@ class ClipPlaybackTracker:
                 observed_relative, predicted, loop, looping
             )
             correction_seconds = abs(correction) * 60.0 / rate
-            if correction_seconds > CLIP_PLAYBACK_PHASE_DEADBAND_SECONDS:
+            if correction_seconds > self._phase_deadband_seconds:
                 anchor_unwrapped = predicted_unwrapped + correction
                 self._unwrapped = anchor_unwrapped
                 state.anchor_time = current_time

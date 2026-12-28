@@ -385,12 +385,21 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   108/127; knobs control lane track sends for the active send slot; `SIZE`
   tap cycles active send slots (wrapping) with display slot number and
   `F1: Send slot N/M — <name>`; no sends reports `F1: no sends available`.
-- [ ] SYNC LED transport heartbeat: while the song plays the SYNC LED is dim
-  and beats bright ~100 ms exactly on each beat (watch at 120-174 BPM; it
-  must look like a metronome, not sampled/uneven); when the transport stops
-  it goes fully off. While playing, verify the heartbeat never disturbs
-  Session/Mixer blinks, Keys clip flashes, or the Steps playhead (scoped
-  clears).
+- [x] SYNC LED transport heartbeat: while the song plays the SYNC LED is dim
+  and beats bright ~100 ms exactly on each beat. VERIFIED 2026-12-27 on
+  real F1 hardware after the wrapped-position fix: steady one-pulse-per-beat
+  metronome at every tested tempo; stopped goes fully off. (The first
+  deployed build pulsed randomly and stayed mostly dim — root cause: the
+  scheduler used the playback tracker's loop-wrapped return value (the beat
+  fraction) instead of the continuous unwrapped beat position, so after the
+  first beat wrap it kept scheduling from a 0-1 fraction.)
+- [ ] While playing, verify the heartbeat never disturbs Session/Mixer
+  blinks, Keys clip flashes, or the Steps playhead (scoped clears), and that
+  rebases after tempo changes/seeks re-light the beat in progress cleanly.
+- [ ] Musical breathing: with a long note playing, the Steps continuation
+  cells swell once per bar of the clip (lowest on the downbeat, peak
+  mid-bar), following tempo changes; stopped transport falls back to the
+  slow wall-clock cycle.
 - [ ] `S1`-`S4` stop lane clips; S LEDs show active clips and blink while a
   clip is queued to stop — the blink must look evenly beat-locked at 120-174
   BPM (helper LED pulses at the 60 Hz clock; this was uneven when sampled

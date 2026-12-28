@@ -943,6 +943,9 @@ class LongNoteContinuationTests(LongNotesTestCase):
             self.surface.pad_colours[2],
             PadColour.STEP_CONT_MATCHED_LOW,
         )
+        # Musical breathing: the cycle is bar-locked to the clip's beat
+        # grid, so half a second at 20 BPM (1/6 beat) keeps the level LOW
+        # instead of advancing the old wall-clock cycle.
         self.clock.advance(0.5)
         self.controller.tick()
         self.assertTrue(
@@ -954,11 +957,11 @@ class LongNoteContinuationTests(LongNotesTestCase):
         )
         self.assertEqual(
             self.surface.pad_colours[1],
-            PadColour.STEP_CONT_MATCHED_MID,
+            PadColour.STEP_CONT_MATCHED_LOW,
         )
         self.assertEqual(
             self.surface.pad_colours[2],
-            PadColour.STEP_CONT_MATCHED_MID,
+            PadColour.STEP_CONT_MATCHED_LOW,
         )
 
         # Held white overrides a continuation cell and discarding the hold
@@ -974,7 +977,7 @@ class LongNoteContinuationTests(LongNotesTestCase):
         )
         self.assertEqual(
             self.surface.pad_colours[2],
-            PadColour.STEP_CONT_MATCHED_MID,
+            PadColour.STEP_CONT_MATCHED_LOW,
         )
 
         # Recording red overrides continuation everywhere and stays static.

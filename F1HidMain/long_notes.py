@@ -22,6 +22,9 @@ STEP_PAGE_STEPS = 16
 DEFAULT_STEP_TOLERANCE = 1e-3
 LONG_NOTE_BREATH_PERIOD_SECONDS = 2.0
 LONG_NOTE_BREATH_LEVEL_COUNT = 3
+# Musical breathing: one full breathe cycle per bar of the playing clip,
+# locked to the clip's beat grid (LOW on the downbeat, HIGH mid-bar).
+LONG_NOTE_BREATH_CYCLE_BEATS = 4.0
 
 
 class LongNoteRangeError(Enum):
@@ -112,15 +115,30 @@ def continuation_source_step(
     return source
 
 
+def _triangle_level(phase, levels):
+    """Map a 0..1 cycle phase to a triangular level index."""
+    level_count = max(1, int(levels))
+    if level_count == 1:
+        return 0
+    phase = float(phase)
+    if not math.isfinite(phase):
+        phase = 0.0
+    triangle = 1.0 - abs(2.0 * phase - 1.0)
+    index = int(round(triangle * (level_count - 1)))
+    return max(0, min(level_count - 1, index))
+
+
 def breathing_level(
     now,
     period=LONG_NOTE_BREATH_PERIOD_SECONDS,
     levels=LONG_NOTE_BREATH_LEVEL_COUNT,
 ):
-    """Deterministic triangular breathing phase index ``0..levels-1``."""
-    level_count = max(1, int(levels))
-    if level_count == 1:
-        return 0
+    """Deterministic triangular breathing phase index ``0..levels-1``.
+
+    Free-running on the wall clock; used as the fallback when the transport
+    is stopped. While the selected clip plays, prefer
+    :func:`song_breathing_level`, which locks the cycle to the bar grid.
+    """
     try:
         value = float(now)
     except (TypeError, ValueError):
@@ -134,9 +152,35 @@ def breathing_level(
     if not math.isfinite(cycle) or cycle <= 0.0:
         cycle = LONG_NOTE_BREATH_PERIOD_SECONDS
     phase = (value % cycle) / cycle
-    triangle = 1.0 - abs(2.0 * phase - 1.0)
-    index = int(round(triangle * (level_count - 1)))
-    return max(0, min(level_count - 1, index))
+    return _triangle_level(phase, levels)
+
+
+def song_breathing_level(
+    beats,
+    cycle_beats=LONG_NOTE_BREATH_CYCLE_BEATS,
+    levels=LONG_NOTE_BREATH_LEVEL_COUNT,
+):
+    """Bar-locked triangular breathing level from a beat position.
+
+    One full breathe cycle per bar: LOW on the downbeat, HIGH at the
+    middle of the bar, LOW again at the next downbeat. ``beats`` is the
+    continuous clip-relative beat position (a playback tracker's unwrapped
+    value), so the cycle follows tempo automatically.
+    """
+    try:
+        value = float(beats)
+    except (TypeError, ValueError):
+        value = 0.0
+    if not math.isfinite(value):
+        value = 0.0
+    try:
+        cycle = float(cycle_beats)
+    except (TypeError, ValueError):
+        cycle = LONG_NOTE_BREATH_CYCLE_BEATS
+    if not math.isfinite(cycle) or cycle <= 0.0:
+        cycle = LONG_NOTE_BREATH_CYCLE_BEATS
+    phase = (value % cycle) / cycle
+    return _triangle_level(phase, levels)
 
 
 def event_matches_selection(event_notes, selection_notes):

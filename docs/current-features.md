@@ -952,9 +952,15 @@ Variation, Strum, Voicing Tilt, Settings Menu).
   the status message stays `F1: Created 1-bar clip — <Track> / Scene <N>`.
 - **Transport heartbeat (SYNC button):** while the song plays the SYNC LED
   beats on every beat boundary (dim base, bright 100 ms helper pulse per
-  beat, 60 Hz clock); stopped stays off. Pulse clears are scoped per segment
-  (pads / bottom LEDs / buttons) so all pipeline schedulers share one helper
-  queue without cross-wiping.
+  beat, 60 Hz clock); stopped stays off. The blink timeline ignores
+  song-time read wobble (100 ms deadband) and rebases only on measured
+  timing error above ~25 ms, so jittery reads cannot make it random. Pulse
+  clears are scoped per segment (pads / bottom LEDs / buttons) so all
+  pipeline schedulers share one helper queue without cross-wiping.
+- **Musical long-note breathing:** while the selected clip plays, Steps
+  continuation-cell breathing runs one swell per bar locked to the clip's
+  beat grid (low on the downbeat, peak mid-bar, tempo-following); the
+  wall-clock cycle remains the stopped-transport fallback.
 - **Beat-synced blinks on the pulse pipeline:** queued-clip pad blinks,
   recording/queued-recording red pad blinks, and pending-stop S LED blinks
   (Session and Mixer) are scheduled on the song beat grid as helper pulses

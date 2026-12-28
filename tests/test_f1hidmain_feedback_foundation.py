@@ -411,6 +411,87 @@ class ClipContentIndexTests(unittest.TestCase):
 
 
 class TransportHeartbeatTests(FeedbackTestCase):
+    def test_sync_heartbeat_steady_under_jittered_song_time(self):
+        import random
+
+        self.make_controller(notes=[note(60, 0.0)])
+        self.song.tempo = 120.0
+        self.start_clip(0.0)
+        self.controller.tick()
+        rng = random.Random(11)
+        t = 0.0
+        fire_times = []
+        # Include the initial batch so beat 1's queued pulse is counted.
+        for batch in self.surface.button_pulse_appends:
+            for pulse in batch:
+                if pulse[0] == "sync":
+                    fire_times.append(pulse[1] / 1000.0)
+        clears = self.surface.button_pulse_clears
+        for _ in range(60):  # 3 s at ~20 Hz controller ticks
+            self.clock.advance(0.05)
+            t += 0.05
+            # Live-like coarse reads: current_song_time wobbles +-60 ms.
+            self.song.current_song_time = (
+                t * 2.0 + rng.uniform(-0.06, 0.06)
+            )
+            appends = len(self.surface.button_pulse_appends)
+            self.controller.tick()
+            for batch in self.surface.button_pulse_appends[appends:]:
+                for pulse in batch:
+                    if pulse[0] == "sync":
+                        fire_times.append(t + pulse[1] / 1000.0)
+        # One pulse on every beat boundary, within 40 ms, and no more
+        # than two per beat (a rebase may re-fire the beat in progress).
+        for beat_index in range(1, 7):
+            with self.subTest(beat=beat_index):
+                boundary = beat_index * 0.5
+                hits = [
+                    fire
+                    for fire in fire_times
+                    if abs(fire - boundary) < 0.04
+                ]
+                self.assertTrue(1 <= len(hits) <= 2, fire_times)
+        # No rekey churn: at most a couple of measured-error rebases in
+        # 3 s (the pre-fix bug cleared ~15 times per second).
+        self.assertLessEqual(
+            self.surface.button_pulse_clears - clears, 2
+        )
+
+    def test_breathing_locks_to_one_bar_while_playing(self):
+        self.make_controller(notes=[note(60, 0.0, 1.0)])
+        self.tap("BROWSE")  # enter Steps view
+        self.song.tempo = 120.0
+        self.start_clip(0.0)
+        self.controller.tick()
+        # Step 2 is a continuation cell of the 1-beat long note at step 1.
+        self.assertEqual(
+            self.surface.pad_colours[1],
+            PadColour.STEP_CONT_MATCHED_LOW,
+        )
+        for position, expected in (
+            (1.0, PadColour.STEP_CONT_MATCHED_MID),
+            (2.0, PadColour.STEP_CONT_MATCHED_HIGH),
+            (3.75, PadColour.STEP_CONT_MATCHED_LOW),
+        ):
+            with self.subTest(position=position):
+                self.clock.advance(0.25)
+                self.clip.playing_position = position
+                self.controller.tick()
+                self.assertEqual(
+                    self.surface.pad_colours[1], expected
+                )
+        # Transport stopped: the cycle falls back to the wall clock.
+        self.song.stop_playing()
+        self.track.clip_slots[0].is_playing = False
+        self.controller.tick()
+        self.assertIn(
+            self.surface.pad_colours[1],
+            (
+                PadColour.STEP_CONT_MATCHED_LOW,
+                PadColour.STEP_CONT_MATCHED_MID,
+                PadColour.STEP_CONT_MATCHED_HIGH,
+            ),
+        )
     def test_sync_led_beats_on_the_song_beat_while_playing(self):
         self.make_controller(notes=[note(60, 0.0)])
         self.song.tempo = 120.0

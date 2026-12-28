@@ -64,6 +64,7 @@ from .layers import LayerHandler
 from .long_notes import (
     LongNoteRangeError,
     breathing_level,
+    song_breathing_level,
     cleared_range_notes,
     continuation_source_step,
     drum_pick_candidates,
@@ -2864,8 +2865,21 @@ class StepsSubMode(LayerHandler):
             safe_call(self._context.clock, default=0.0), 0.0
         )
 
+    def _current_breathing_level(self):
+        """Breathing level for the current render.
+
+        While the selected clip plays the cycle is bar-locked to the clip's
+        beat grid (one breathe per bar, following tempo); with the transport
+        stopped it free-runs on the wall clock as before.
+        """
+        if self._playhead_timeline is not None:
+            return song_breathing_level(
+                self._playhead_tracker.unwrapped
+            )
+        return breathing_level(self._now())
+
     def _tick_breathing(self):
-        level = breathing_level(self._now())
+        level = self._current_breathing_level()
         changed = level != self._last_breath_level
         self._last_breath_level = level
         return changed and self._page_has_breathing_continuation()
@@ -2896,7 +2910,7 @@ class StepsSubMode(LayerHandler):
     def _breathing_colour(self, matched):
         level = self._render_breath_level
         if level is None:
-            level = breathing_level(self._now())
+            level = self._current_breathing_level()
         colours = (
             STEP_CONT_MATCHED_COLOURS
             if matched
@@ -2950,7 +2964,7 @@ class StepsSubMode(LayerHandler):
         # Cache computed pad colours so unchanged pads do not re-send frame
         # commands; controller/lifecycle invalidation clears this cache
         # whenever another view or the helper surface overwrote the pads.
-        self._render_breath_level = breathing_level(self._now())
+        self._render_breath_level = self._current_breathing_level()
         recording = self._record_state_active()
         try:
             for pad_index in range(16):
