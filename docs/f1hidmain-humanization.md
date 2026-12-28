@@ -2,8 +2,8 @@
 
 Current behaviour of the HID-native `F1HidMain` Humanization feature set:
 **Velocity Variation**, **Strum**, **Voicing Tilt**, and the encoder-driven
-**Settings Menu**. The legacy `F1Main` package is untouched and does not have
-these features. Rationale and decisions are recorded in
+**Settings Menu**. (The legacy `F1Main` package never had these features
+and was removed in the 2026-12-27 cleanup.) Rationale and decisions are recorded in
 [ADR 0001: Baked humanization values](adr/0001-baked-humanization-values.md)
 and [ADR 0002: Encoder settings menu](adr/0002-encoder-settings-menu.md);
 vocabulary follows the [Glossary](../GLOSSARY.md).
@@ -268,8 +268,7 @@ Settings persist to a small JSON file next to the script:
   fixed grid windows and the lowest note of a chord step stays on the step
   start.
 - Out of scope: a Strum direction setting, humanization of note length/gate,
-  probability/chance, or swing, per-track/per-pattern amounts, and any changes
-  to the legacy `F1Main` package or Controller Editor template.
+  probability/chance, or swing, and per-track/per-pattern amounts.
 - Automated event-seam, engine-seam, and settings-store tests cover the
   behaviour headlessly. Hardware verification items (Settings Menu gestures,
   ranges/off states, persistence, velocity variation, tilt, strum cancellation,

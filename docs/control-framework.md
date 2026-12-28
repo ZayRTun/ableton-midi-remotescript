@@ -550,13 +550,14 @@ voicing/inversion fallback and unavailable-pad status, presence hints,
 Steps add/remove matching, and S1/S2 unavailability. Manual Live 12.1.11 /
 F1 hardware verification for the TYPE hold threshold, overlay gesture, scale
 banks/codes, scale writes, root colours, chord formulas, voicing/presence,
-and display codes is listed in the
-[manual verification checklist](manual-verification-checklist.md).
+and display codes was listed in the manual verification checklist
+(removed in the 2026-12-27 F1Main cleanup; see git history).
 
 
 ## 9. Shift page ownership matrix (current)
 
-The Shift page has its own isolated CC map (setup.md section 7.7) and feedback
+The Shift page had its own isolated CC map (legacy F1Main setup guide,
+removed 2026-12-27) and feedback
 page (Shift CS 44–81). This matrix summarizes ownership; see
 current-features.md section 7 for full details and status messages.
 

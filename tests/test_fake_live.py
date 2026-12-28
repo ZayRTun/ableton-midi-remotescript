@@ -3,7 +3,12 @@ import types
 import unittest
 from unittest import mock
 
-from F1Main.backend import ClipKind, ClipNote, ClipNoteUpdate, TrackMode
+from F1HidMain.backend import (
+    ClipKind,
+    ClipNote,
+    ClipNoteUpdate,
+    TrackMode,
+)
 from tests.fakes.live import (
     FakeChain,
     FakeDevice,

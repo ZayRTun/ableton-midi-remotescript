@@ -7,8 +7,8 @@ in the same LOM-shaped style as later tickets need more of the API.
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
 
-from F1Main.backend import LomLiveBackend
-from F1Main.scale import normalize_scale_catalog
+from F1HidMain.backend import LomLiveBackend
+from F1HidMain.scale import normalize_scale_catalog
 
 
 class RecordingQuantization(IntEnum):
@@ -1051,12 +1051,11 @@ class FakeSong:
         self.tracks.insert(index, track)
         return track
 
-
 class FakeLomBackend(LomLiveBackend):
     """LOM-adapter backend fixture over the in-memory FakeSong objects.
 
-    This subclasses ``LomLiveBackend`` deliberately: controller tests exercise
-    the production LOM-mapping adapter against FakeSong rather than a separate
+    This subclasses ``LomLiveBackend`` deliberately: tests exercise the
+    production LOM-mapping adapter against FakeSong rather than a separate
     backend seam implementation.
     """
 

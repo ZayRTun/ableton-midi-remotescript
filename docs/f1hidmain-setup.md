@@ -1,8 +1,7 @@
 # F1HidMain installation and setup (HID-native F1 controller)
 
 `F1HidMain` is the HID-native control-surface package for the Native
-Instruments Traktor Kontrol F1 (mk1) on Ableton Live 12 on macOS. It is a
-separate package from the untouched legacy `F1Main` package and uses its own
+Instruments Traktor Kontrol F1 (mk1) on Ableton Live 12 on macOS. It uses its own
 dumb Rust HID helper.
 
 - **Input:** the helper reads the F1's native 22-byte HID input report and
@@ -24,10 +23,11 @@ dumb Rust HID helper.
   (Velocity Variation, Chords layer Strum and Voicing Tilt via the hold-BROWSE
   Settings Menu).
 
-The old `F1Main` package, `F1Main` Controller Editor template and `F1Bridge`
-package remain in the repository untouched; the baseline V1/V2 historical
-docs (`setup.md`, `manual-verification-checklist.md`,
-`control-framework.md`, `specs/`) also stay unchanged, while current-behavior
+The legacy `F1Main` package, its Controller Editor template and its own
+setup/checklist docs (`setup.md`, `manual-verification-checklist.md`,
+`hid-mode.md`) were removed in the 2026-12-27 cleanup (git history retains
+them); the V1/V2 design-history docs (`control-framework.md`, `specs/`,
+`research/`) stay unchanged, while current-behavior
 docs (`current-features.md`, this setup guide,
 [f1hidmain-humanization.md](f1hidmain-humanization.md), and the verification
 checklist) track the current `F1HidMain` behavior.
@@ -95,11 +95,11 @@ If `cargo` is missing, the build script exits 1 with
    Copy the whole `F1Bridge` folder (including `f1bridge-midi-helper`) to the
    same Remote Scripts folder. Do not modify `F1Bridge` or its IAC port name.
 
-3. You may leave the old `F1Main` folder on disk untouched (it remains the
-   fallback MIDI/HID implementation), but **disable or remove the `F1Main`
-   Control Surface row** while `F1HidMain` is active. Both packages claim the
-   F1 HID device and use `IAC Driver Bus 1`; running both rows at once causes
-   competing LED frames and duplicate/conflicting input.
+3. Remove any legacy `F1Main` (or spike) script folders and Control Surface
+   rows from Live. The package was deleted from this repository in the
+   2026-12-27 cleanup and must not run alongside `F1HidMain` (both would
+   claim the F1 HID device and use `IAC Driver Bus 1`, causing competing LED
+   frames and duplicate/conflicting input).
 
 Live has no hot reload: restart Live (or toggle the Control Surface rows
 off/on) after copying files or editing the installed script.
@@ -118,8 +118,7 @@ off/on) after copying files or editing the installed script.
 2. Quit Controller Editor and Traktor while using `F1HidMain`.
 3. Disable **NIHardwareAgent** (System Settings > General > Login Items /
    Allow in Background as named on your macOS version) so NI's agent does
-   not seize or overwrite the F1 lights. `F1Main`'s setup guide documents the
-   same requirement.
+   not seize or overwrite the F1 lights.
 4. Grant **Input Monitoring** permission when macOS asks for it (System
    Settings > Privacy & Security > Input Monitoring), or to the terminal
    application when running the helper from a shell. If permission is not
@@ -164,7 +163,6 @@ In Live **Preferences > Link, Tempo & MIDI**:
 |---|---|---|---|
 | `F1HidMain` | `IAC Driver (Bus 1)` | `None` | New HID-native package; helper owns feedback over its stdin pipe. |
 | `F1Bridge` | `None` | `None` | Unchanged; launch its bundled helper for audition/recording notes. |
-| `F1Main` | — | — | Disable or remove this row while `F1HidMain` runs. |
 
 ### MIDI Ports
 
@@ -499,28 +497,15 @@ display flicker/instability at 60 Hz, use the helper's 30 Hz fallback:
   Restart Live (or toggle the Control Surface row off/on). The repository
   default remains 60 Hz.
 
-## 9. Migrating from the old F1Main HID mode
+## 9. Legacy `F1Main` removal
 
-1. Keep the old `F1Main` folder on disk unchanged (its package, template and
-   tests are untouched by this rewrite). Disable/remove its Live Control
-   Surface row so it does not run alongside `F1HidMain`.
-2. Keep `F1Bridge` installed, configured and routed to IAC `from_python` as
-   before; `F1Bridge` behavior is unchanged and still provides audible
-   audition/recording notes.
-3. Build `F1HidMain/f1-hid-helper`, copy the whole `F1HidMain` folder into
-   `~/Music/Ableton/User Library/Remote Scripts/`, and add the new
-   `F1HidMain` Control Surface row with Input `IAC Driver (Bus 1)` and
-   Output `None`.
-4. Leave the F1 in native mode and `NIHardwareAgent` disabled. Keep IAC
-   ports `Bus 1` and `from_python` online. No Controller Editor template or
-   page switching is used by `F1HidMain`; Controller Editor can be closed.
-5. Remove/disable old spike scripts if present (`F1SpikeMain`,
-   `F1SpikeBridge`, `AAA_KF1_SEQ`, `F1Bsp`, `KontrolF1` rows/folders).
-6. Restart Live and verify the logs in section 7. Expect `F1HidMain loaded
-   controls=46` and startup on the Session layer.
-7. `F1HidMain` has no MIDI-mode fallback (out of scope): if you need the old
-   Controller Editor MIDI/HID page behavior, switch back to the untouched
-   `F1Main` row/package instead of running both together.
+The legacy `F1Main` package (and its Controller Editor template) was removed
+from this repository in the 2026-12-27 cleanup. Remove its Live Control
+Surface row and installed folder, along with any old spike scripts
+(`F1SpikeMain`, `F1SpikeBridge`, `AAA_KF1_SEQ`, `F1Bsp`, `KontrolF1`).
+`F1HidMain` has no MIDI-mode fallback: it always uses the native HID helper.
+`F1Bridge` stays installed and routed to IAC `from_python` as before; it
+still provides audible audition/recording notes.
 
 ## 10. Status prefixes, error codes and troubleshooting
 
@@ -554,7 +539,7 @@ display flicker/instability at 60 Hz, use the helper's 30 Hz fallback:
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `F1HidMain` missing from Control Surface dropdown | Wrong folder path/name, copied contents instead of the folder, missing `__init__.py`, or Live not restarted. | Verify `~/Music/Ableton/User Library/Remote Scripts/F1HidMain/__init__.py` and `f1-hid-helper`; recopy the folder; restart Live. |
-| Script loads but pads/display never light | Helper missing/not executable, IAC destination missing, helper failed to open HID, or `F1Main` row is still active and competing. | Check Log.txt for `F1HidMain: HID helper ...` lines and no traceback; run `bash F1HidMain/build_helper.sh` and recopy; verify IAC `Bus 1`, F1 native mode, NIHardwareAgent off, Controller Editor/Traktor closed; disable old `F1Main` row. |
+| Script loads but pads/display never light | Helper missing/not executable, IAC destination missing, helper failed to open HID, or another F1 control-surface row is still active and competing. | Check Log.txt for `F1HidMain: HID helper ...` lines and no traceback; run `bash F1HidMain/build_helper.sh` and recopy; verify IAC `Bus 1`, F1 native mode, NIHardwareAgent off, Controller Editor/Traktor closed; disable any other F1 row. |
 | Helper log says `HID helper not found at ...` | Binary not built/copied or wrong folder. | Run `bash F1HidMain/build_helper.sh`, copy `F1HidMain/f1-hid-helper` into the installed folder, restart Live. |
 | Helper log says `helper startup failed: error: no MIDI destination matches ...` | IAC `Bus 1` missing/offline or renamed. | Open Audio MIDI Setup, enable IAC Driver and ensure port `Bus 1` exists (keep `from_python` for F1Bridge); restart/toggle row. |
 | Helper log says `IOHIDDeviceOpen failed` | Another app owns the F1 (Controller Editor/Traktor/NIHardwareAgent) or F1 not in native mode. | Close others, disable NIHardwareAgent, confirm `--list` shows usage_page `0xFF01`; retry; `--seize` for diagnosis. |
@@ -567,4 +552,3 @@ display flicker/instability at 60 Hz, use the helper's 30 Hz fallback:
 | `F1HidMain: failed to save settings` after confirming a Settings Menu edit | Installed `F1HidMain` folder or `settings.json` is not writable, or the disk is full. | Make the installed `F1HidMain` folder writable and remove a stale read-only `settings.json`; the confirmed value already stays active in memory for the current session. Re-confirm to save it. |
 | Pads blink/flicker or LEDs unstable at 60 Hz | Hardware 60 Hz sensitivity. | Apply the 30 Hz fallback (`args=["--fps", "30"]` in installed `main.py` or helper `--fps 30`); verify stability visually. |
 | Lights stay lit after closing Live/crashing | Helper was killed without its clear frame. | The helper clears on `quit`, stdin close and SIGINT/SIGTERM. If the script/OS killed it, unplug/replug the F1 or run `F1HidMain/f1-hid-helper --test-lights --interval-ms 50` (ends all off). |
-| Old `F1Main` behavior disappears after installing F1HidMain | Expected: this is a separate package. | To use the old package, disable `F1HidMain`, re-enable the untouched `F1Main` row with its original F1 port configuration and template. |

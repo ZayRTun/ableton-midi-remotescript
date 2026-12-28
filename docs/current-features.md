@@ -1,14 +1,16 @@
 # Current F1 Sequencer Reference
 
 This is the authoritative reference for the behaviour implemented after the
-V1/V2 baseline. Where it conflicts with `setup.md`, `control-framework.md`,
-`manual-verification-checklist.md`, or the baseline V1/V2 summaries, this
-document wins.
+V1/V2 baseline. Where it conflicts with `control-framework.md`
+or the baseline V1/V2 summaries, this document wins. (The legacy `F1Main`
+package this document originally described, and its Controller Editor
+template, were removed in the 2026-12-27 cleanup; passages that mention them
+describe the historical V2 implementation and are kept as design reference.)
 
 ## 1. Runtime and routing
 
-- `F1Main` is the control surface attached to the Traktor Kontrol F1 input and
-  output ports.
+- `F1HidMain` is the control surface attached to the Traktor Kontrol F1
+  (native HID transport; no Controller Editor template is used).
 - `F1Bridge` has Input=None and Output=None. It uses the bundled Swift CoreMIDI
   helper to send audition/note output to the IAC bus because Live ignores
   timestamp-0 packets from control-surface outputs and Live's embedded Python
@@ -55,7 +57,7 @@ document wins.
   change, external clip scale change, or selecting another scale.
 - Periodic polling re-reads clip scale, loop length, and playback state.
   Informational feedback uses `F1: ...` in Live's status bar; errors and blocked
-  actions use `F1Main: ...` in the legacy `F1Main` script and `F1HidMain: ...`
+  actions use `F1HidMain: ...` in the legacy `F1Main` script and `F1HidMain: ...`
   in `F1HidMain` (see section 9).
 
 ## 3. Control map
@@ -131,7 +133,7 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   0-127 on the display while it changes; status shows
   `F1: <parameter name> — <value>` (e.g. `F1: LP Res — 78`). Write failures
   leave display/status unchanged by the write and report
-  `F1Main: failed to set device parameter`.
+  `F1HidMain: failed to set device parameter`.
 - Bank feedback: display shows the bank number `1`-`N`; status shows
   `F1: Parameter bank N/M — <bank name> — K: <names>; F: <names>`, e.g.
   `F1: Parameter bank 2/5 — Filter + Filter Env — K: ...; F: ...` or
@@ -174,7 +176,7 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
     (bottom-left = 1, top-right = 16).
   - Empty pads are selectable by the encoder: selection has no notes, pad
     color stays off, pressing/auditioning reports
-    `F1Main: drum pad is empty`. Existing populated pad presses select and
+    `F1HidMain: drum pad is empty`. Existing populated pad presses select and
     audition; active populated pad bright green, other populated pads dim blue
     / dim green presence hint.
   - **Page jump**: hold `S3` or `S4` and turn the encoder to jump 16 notes
@@ -294,7 +296,7 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
     the session as interacted; releasing then keeps/commits the event.
   - A failed release-time update, external note change, missing clip identity,
     or context change keeps the original clip notes intact and reports
-    `F1Main: failed to edit the selected clip` (context/mode changes simply
+    `F1HidMain: failed to edit the selected clip` (context/mode changes simply
     discard the draft). Pitch-follow active selection changes only after a
     successful commit.
   - **Multi-step toggle**: pressing additional step pads before any encoder,
@@ -468,11 +470,11 @@ Held-step encoder and presets:
 - After a successful copy, the current loop length becomes the baseline for the
   next extension. Immediate `REVERSE` restores the old target notes and the
   pending-copy state, validated by the copy's note signature.
-- Failure: reports `F1Main: failed to copy step pages`, attempts to restore
+- Failure: reports `F1HidMain: failed to copy step pages`, attempts to restore
   original target notes, and keeps pending for retry. Rollback occurs inside
   the same undo group.
 - Recording guard: refuses while the selected clip slot is recording with
-  `F1Main: cannot copy pages while the selected clip slot is recording`.
+  `F1HidMain: cannot copy pages while the selected clip slot is recording`.
 - Success status: `F1: Copied P1 into P2` / `F1: Copied P1 into P2, P3` /
   `F1: Copied P1-P2 into P3, P4`.
 - Status reminders:
@@ -514,8 +516,7 @@ Held-step encoder and presets:
   1-N; continuous device parameter value 0-127; quantized device parameter
   option number 1-N; Settings Menu codes `VE`/`Sr`/`tL` with values
   `VEL 0-15`, `STRM 0-25`, `TILT -12…+12`.
-- Informational status uses `F1: ...`; errors use `F1Main: ...` in the legacy
-  `F1Main` script and `F1HidMain: ...` in `F1HidMain` (for example
+- Informational status uses `F1: ...`; errors use `F1HidMain: ...` in `F1HidMain` (for example
   `F1HidMain: failed to save settings`, section 9).
 - `SIZE` status:
   `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Ratchet/Nudge`.
@@ -636,7 +637,7 @@ beside `TraktorKontrolF1.ncs`.
   stopping a clip already playing on the track, and immediately targets it for
   Keys/Steps; in `F1HidMain` it also arms that track exclusively (disarming
   other armed tracks). Empty slots on non-MIDI tracks report
-  `F1Main: failed to create a clip in the selected clip slot`; missing window cells report
+  `F1HidMain: failed to create a clip in the selected clip slot`; missing window cells report
   `F1: no clip slot at this position`; other clips are never deleted/edited.
   Status examples: `F1: Launched Track 1 / Scene 1 — ClipName`,
   `Relaunched ...`, `F1: Created 1-bar clip — Track 1 / Scene 2`.
@@ -647,7 +648,7 @@ beside `TraktorKontrolF1.ncs`.
     toggle stop. Does not change Basic selected track or highlighted clip
     target. Display shows the 1-based scene index; status
     `F1: Launched scene N — <name>` or `F1: Launched scene N`; missing scene
-    `F1: no scene at this position`; failure `F1Main: failed to launch scene`.
+    `F1: no scene at this position`; failure `F1HidMain: failed to launch scene`.
   - Hold `CAPTURE` + populated Clip Pad: duplicates the clip to the first
     empty same-track slot scanning forward from source scene + 1 and wrapping
     once to scene 0; never creates scenes. Copies notes/loop/color in one undo
@@ -658,13 +659,13 @@ beside `TraktorKontrolF1.ncs`.
     source (`F1: clip slot is empty`), recording/queued-to-record source
     (`F1: cannot change a recording clip`), no empty slot
     (`F1: no empty clip slot on this track`), and failure
-    (`F1Main: failed to duplicate clip`).
+    (`F1HidMain: failed to duplicate clip`).
   - Hold `REVERSE` + populated Clip Pad: deletes the clip in one undo group
     (also refused while recording/queued to record); allowed for stopped,
     playing, or triggered clips. Playing deletion stops playback; Basic target
     context refreshes and an empty highlighted slot stays empty. Status
     `F1: Deleted clip — Track 1 / Scene 2 — Name`; empty source
-    `F1: clip slot is empty`; failure `F1Main: failed to delete clip`.
+    `F1: clip slot is empty`; failure `F1HidMain: failed to delete clip`.
   - Consumed modifiers suppress their normal release action even when the
     clip action fails (`BROWSE` layer toggle, `CAPTURE` record toggle,
     `REVERSE` detail-view toggle). Multiple held clip modifiers show
@@ -762,7 +763,7 @@ Vertical lane columns, bottom -> top pads:
   Pan changes never stop clips; all held S buttons are marked as encoder-used.
 - Horizontal navigation changes which tracks occupy lanes 1-4; faders, knobs,
   S pan buttons, and stop LEDs follow the new visible tracks.
-- Write failures report `F1Main: failed to set mixer control` / `failed to set
+- Write failures report `F1HidMain: failed to set mixer control` / `failed to set
   track pan`.
 
 ### 7.8 S1-S4 stop buttons and Stop All
@@ -790,7 +791,7 @@ Vertical lane columns, bottom -> top pads:
   modifier press suppresses the detail-view toggle.
 - Reverse LED: off hidden, dim Clip View, bright Device View.
 - Status `F1: Detail view — Clip View` / `Device View`; backend failure reports
-  `F1Main: failed to toggle Clip/Device view`.
+  `F1HidMain: failed to toggle Clip/Device view`.
 - Basic page `REVERSE` still performs undo.
 
 ### 7.10 Shift global buttons and edge behavior
@@ -857,12 +858,12 @@ Vertical lane columns, bottom -> top pads:
   display/MIDI translation, recording/transport, frame shells, page copy,
   gate sub-steps, and step editing robustness.
 - Hardware verification is still required for the current features; see the
-  appended checklist section in `docs/manual-verification-checklist.md`.
+  checklist in `docs/f1hidmain-verification-checklist.md`.
 
 ## 9. Humanization and Settings Menu (F1HidMain)
 
-This section documents the `F1HidMain` Humanization feature set; the legacy
-`F1Main` package is untouched. Full details and rationale are in
+This section documents the `F1HidMain` Humanization feature set (the legacy
+`F1Main` package never had these features). Full details and rationale are in
 [f1hidmain-humanization.md](f1hidmain-humanization.md). Vocabulary follows
 `GLOSSARY.md` (Keys mode, Steps mode, Notes layer, Chords layer, Velocity
 Variation, Strum, Voicing Tilt, Settings Menu).
