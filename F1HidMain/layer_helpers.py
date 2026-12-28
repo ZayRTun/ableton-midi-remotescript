@@ -25,6 +25,7 @@ TRACK_VOLUME_FADER_MAX_NORM = (
 WINDOW_WIDTH = 4
 WINDOW_HEIGHT = 4
 SESSION_WINDOW_EMPTY_MESSAGE = "F1: Session window — no tracks or scenes"
+MODIFIER_NOOP_MESSAGE_TEMPLATE = "F1: %s + %s has no action"
 
 
 def value_scaling_norm(parameter_norm, previous_norm, delta):
@@ -151,6 +152,13 @@ def effective_held_modifier(held_buttons, modifier, modifier_buttons):
     if modifier is not None:
         return modifier
     return held[0] if held else None
+
+
+def show_modifier_noop(context, modifier, control_label):
+    """Report an undefined modifier combo on the throttled status path."""
+    context.show_control_info(
+        MODIFIER_NOOP_MESSAGE_TEMPLATE % (modifier, control_label)
+    )
 
 
 def live_object_identity(obj):

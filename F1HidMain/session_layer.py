@@ -29,6 +29,7 @@ from .layer_helpers import (
     read_session_window_state,
     scaled_absolute_target as _scaled_absolute_target,
     session_window_message,
+    show_modifier_noop,
     track_volume_display_code,
     value_scaling_norm as _value_scaling_norm,
 )
@@ -41,6 +42,7 @@ from .layers import (
     ACTION_TRANSPORT_TOGGLE,
     ACTION_UNDO,
     RESERVED,
+    LaneMixingMixin,
     LayerDeclaration,
     LayerHandler,
     fader_control,
@@ -139,7 +141,7 @@ DECLARATION = LayerDeclaration(
 )
 
 
-class SessionLayerHandler(LayerHandler):
+class SessionLayerHandler(LaneMixingMixin, LayerHandler):
     """Renders and drives the 4x4 Session Clip Grid window."""
 
     __module__ = __name__
@@ -207,17 +209,9 @@ class SessionLayerHandler(LayerHandler):
         # never jumps a lane send or volume.
         self._reset_mixer_scaling(faders=True, knobs=True)
 
-    def reset_knob_scaling(self):
-        self._reset_mixer_scaling(faders=False, knobs=True)
-
     def invalidate_feedback_cache(self):
         """Controller cleared helper pulses or reset the surface."""
         self._blink.invalidate()
-
-    def button_led_state(self, name):
-        if name == "BROWSE" and self._context.device_control_engaged():
-            return LedState.BRIGHT
-        return None
 
     # -- input -------------------------------------------------------------
 
@@ -239,7 +233,7 @@ class SessionLayerHandler(LayerHandler):
             elif effective == "REVERSE":
                 self._delete_clip_for_pad(index)
             else:
-                self._show_modifier_noop(effective, "pad")
+                show_modifier_noop(self._context, effective, "pad")
             return True
         self._press_clip_pad(index)
         return True
@@ -251,7 +245,7 @@ class SessionLayerHandler(LayerHandler):
             return True
         if effective is not None:
             # Modifier + S/SIZE combos have no action in Session.
-            self._show_modifier_noop(effective, name)
+            show_modifier_noop(self._context, effective, name)
             return True
         if action == ACTION_SEND_SLOT_CYCLE:
             self._cycle_send_slot(1)
@@ -273,7 +267,7 @@ class SessionLayerHandler(LayerHandler):
             self._move_scene(delta)
             return True
         if effective is not None:
-            self._show_modifier_noop(effective, "the encoder")
+            show_modifier_noop(self._context, effective, "the encoder")
             return True
         self._move_track(delta)
         return True
@@ -290,7 +284,7 @@ class SessionLayerHandler(LayerHandler):
             ):
                 self._handle_send_knob(index, self._cc_from_14bit(value))
                 return True
-            self._show_modifier_noop(effective, "K%d" % (index + 1))
+            show_modifier_noop(self._context, effective, "K%d" % (index + 1))
             return True
         self._handle_send_knob(index, self._cc_from_14bit(value))
         return True
@@ -300,7 +294,7 @@ class SessionLayerHandler(LayerHandler):
             return False
         effective, _multiple = self._clip_modifier_state(modifier)
         if effective is not None:
-            self._show_modifier_noop(effective, "F%d" % (index + 1))
+            show_modifier_noop(self._context, effective, "F%d" % (index + 1))
             return True
         self._handle_volume_fader(index, self._cc_from_14bit(value))
         return True
@@ -704,14 +698,6 @@ class SessionLayerHandler(LayerHandler):
 
     # -- mixer helpers --------------------------------------------------------
 
-    def _reset_mixer_scaling(self, faders=True, knobs=True):
-        if faders:
-            self._fader_positions = [None] * WINDOW_WIDTH
-            self._fader_engaged = [False] * WINDOW_WIDTH
-        if knobs:
-            self._knob_positions = [None] * WINDOW_WIDTH
-            self._knob_engaged = [False] * WINDOW_WIDTH
-
     def _send_count(self):
         count = safe_call(self._context.backend.send_count, default=0)
         try:
@@ -796,11 +782,6 @@ class SessionLayerHandler(LayerHandler):
             held[0] if held else None
         )
         return effective, multiple
-
-    def _show_modifier_noop(self, modifier, control_label):
-        self._context.show_info(
-            "F1: %s + %s has no action" % (modifier, control_label)
-        )
 
     @staticmethod
     def _cc_from_14bit(value):

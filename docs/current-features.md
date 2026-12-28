@@ -947,17 +947,17 @@ Variation, Strum, Voicing Tilt, Settings Menu).
   drive the active target/current device's parameter bank positions 1-4 and
   F1-F4 stay **Lane Volume**; holding `BROWSE` + knob gives the layer's
   default knob job (Session: lane send for the active Send Slot;
-  Mixer/Track: lane pan). Banks are effectively 4-wide in layer device mode
+  Mixer/Track: lane pan). Banks are effectively 4-wide in device-control mode
   (the Device layer keeps its 8-parameter K/F mapping). In these two layers
   the BROWSE LED is the mode lamp (bright while engaged, off at rest
   otherwise, with the existing bright-while-held modifier rendering), and
   overlay layer pads show which layers have device-control mode engaged
   while SHIFT is held. `SIZE`
-  send-slot cycling, `BROWSE`+pad scene launch, `CAPTURE`/`REVERSE` pad
+  send-slot cycling in Session, `BROWSE`+pad scene launch, `CAPTURE`/`REVERSE` pad
   modifiers, target-pad semantics, and Sequencer/Device-layer target
-  redirection are unchanged; value-scaling takeover re-seeds after a layer
-  switch. Fast in-layer target switching is deferred (TYPE+encoder is the
-  reserved candidate).
+  redirection are unchanged; value-scaling takeover re-seeds when entering
+  Session/Mixer or switching device-control mode. Fast in-layer target
+  switching is deferred (TYPE+encoder is the reserved candidate).
 - **SHIFT overlay track select (`S1`–`S4`):** while `SHIFT` is held, `S1`–`S4`
   select the four lane tracks of the active layer's Session/Mixer track window
   (or the Session window when the active layer has none). Selecting a track

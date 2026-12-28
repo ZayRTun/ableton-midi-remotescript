@@ -189,10 +189,10 @@ class DeviceControls:
             return ""
         return self._banks[self._bank_index].name
 
-    def reset_value_scaling(self) -> None:
+    def clear_engagement(self) -> None:
         self._engaged = [False] * CONTROL_COUNT
 
-    def reseed_value_scaling(self) -> None:
+    def clear_positions_and_engagement(self) -> None:
         """Re-seed takeover after a layer switch or mode change."""
         self._positions = [None] * CONTROL_COUNT
         self._engaged = [False] * CONTROL_COUNT
@@ -291,12 +291,12 @@ class DeviceControls:
         if context_changed:
             self._context_key = key
             self._structure_signature = structure
-            self.reset_value_scaling()
+            self.clear_engagement()
             self._bank_index = self._remembered_bank(key, len(banks))
             return
         if structure_changed:
             self._structure_signature = structure
-            self.reset_value_scaling()
+            self.clear_engagement()
             previous = self._bank_index
             self._clamp_bank()
             if self._bank_index != previous:
@@ -327,7 +327,7 @@ class DeviceControls:
         previous = self._bank_index
         self._bank_index = (previous + direction) % count
         if self._bank_index != previous:
-            self.reset_value_scaling()
+            self.clear_engagement()
             self._store_bank()
         return self._bank_info()
 
@@ -362,7 +362,7 @@ class DeviceControls:
         previous = self._bank_index
         self._bank_index = bank_index
         if self._bank_index != previous:
-            self.reset_value_scaling()
+            self.clear_engagement()
             self._store_bank()
         return self._bank_info()
 
