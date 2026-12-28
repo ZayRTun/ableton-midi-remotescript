@@ -309,15 +309,25 @@ the Scale/Key overlay keeps its existing rendering.
 
 ### Steps playback and feedback updates
 
-The Steps playhead now uses the same monotonic `ClipPlaybackTracker` as Keys:
+The Steps playhead uses the same monotonic `ClipPlaybackTracker` as Keys:
 between coarse or frozen `clip.playing_position` observations it advances
 from the clock at song tempo, resyncs on seeks and loop/clip changes, and
-still drives auto-follow page turns. Clip note edits made outside the F1
-(overdub/external edits) are detected by a bounded 1 s content poll and
-refresh the grid and Keys caches. Pad rendering uses a shared step-cell
-index and per-pad repaint cache; SHIFT overlay, layer/mode changes, Settings
-Menu, and helper restarts invalidate the cache so every pad repaints
-correctly. Long-note breathing computes its level once per render.
+still drives auto-follow page turns. The moving yellow playhead itself is
+delivered as helper pulses (one pulse per upcoming step boundary, lit for
+exactly one 16th step) with a ~0.75 s lookahead, so its timing follows the
+helper's 60 Hz clock with immediate edge writes instead of Live's ~10 Hz
+Python paint loop — the playhead no longer looks laggy at any tempo. The
+Python base frame keeps content colours only; the pulse overlays recording
+red exactly like the old precedence, and a held white step stays white (the
+helper never overrides white). Pulses are requeued on page jumps, seeks,
+loop/clip changes, tempo drift above 15 ms, SHIFT round-trips, Settings
+Menu open/close, and helper restarts; stopped playback clears them. Clip
+note edits made outside the F1 (overdub/external edits) are detected by a
+bounded 1 s content poll and refresh the grid and Keys caches. Pad rendering
+uses a shared step-cell index and per-pad repaint cache; SHIFT overlay,
+layer/mode changes, Settings Menu, and helper restarts invalidate the cache
+so every pad repaints correctly. Long-note breathing computes its level
+once per render.
 
 ### Settings Menu and humanization
 

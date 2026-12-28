@@ -238,6 +238,14 @@ class StepsTestCase(unittest.TestCase):
         self.clock.advance(2.1)
         self.controller.tick()
 
+    def playhead_pulses(self):
+        """Helper playhead pulses (yellow) currently recorded by the fake."""
+        return [
+            pulse
+            for pulse in self.surface.flash_pulses
+            if tuple(pulse[3:6]) == PadColour.STEP_PLAYHEAD.rgb
+        ]
+
     def clip_notes(self, track, slot_index=0):
         slot = track.clip_slots[slot_index]
         return list(slot.clip.notes) if slot.has_clip else []
@@ -548,9 +556,8 @@ class StepsAutoFollowPlayheadTests(StepsTestCase):
             self.surface.bottom_leds[2],
             (LedState.BRIGHT, LedState.BRIGHT),
         )
-        self.assertEqual(
-            self.surface.pad_colours[1], PadColour.STEP_PLAYHEAD
-        )
+        # Step 18 is local pad 1 on page 2; its yellow pulse is scheduled.
+        self.assertIn(1, {pulse[0] for pulse in self.playhead_pulses()})
 
         clip.playing_position = 8.25  # step 34 -> page 3
         self.controller.tick()
@@ -650,9 +657,7 @@ class StepsAutoFollowPlayheadTests(StepsTestCase):
         self.controller.tick()
         self.assertEqual(self.steps.playhead_step, 2)
         self.assertEqual(self.steps.sequence_steps, 16)
-        self.assertEqual(
-            self.surface.pad_colours[1], PadColour.STEP_PLAYHEAD
-        )
+        self.assertIn(1, {pulse[0] for pulse in self.playhead_pulses()})
         self.assertEqual(
             self.surface.bottom_leds[1],
             (LedState.BRIGHT, LedState.BRIGHT),
@@ -660,9 +665,8 @@ class StepsAutoFollowPlayheadTests(StepsTestCase):
         song.stop_playing()
         self.controller.tick()
         self.assertIsNone(self.steps.playhead_step)
-        self.assertNotEqual(
-            self.surface.pad_colours[1], PadColour.STEP_PLAYHEAD
-        )
+        self.assertEqual(self.playhead_pulses(), [])
+        self.assertGreaterEqual(self.surface.flash_pulse_clears, 1)
         for index in (1, 2, 3, 4):
             self.assertEqual(
                 self.surface.bottom_leds[index],
@@ -679,18 +683,22 @@ class StepsAutoFollowPlayheadTests(StepsTestCase):
         self.settle_display()
         self.start_playback(song, track, clip, 0.0)
         self.controller.tick()
+        # Step 1 pulses yellow on pad 0; the base frame keeps the content
+        # colour and the display shows the page, never the playhead.
+        self.assertIn(0, {pulse[0] for pulse in self.playhead_pulses()})
         self.assertEqual(
-            self.surface.pad_colours[0], PadColour.STEP_PLAYHEAD
+            self.surface.pad_colours[0], PadColour.STEP_MATCHED
         )
         self.assertEqual(self.display_pair(), ("0", "1"))
 
-        # Playhead on page 2 is not drawn on page 1's pads.
+        # Playhead on page 2 pulses pad 1 there; page 1 pads get nothing.
         self.tap("S2")
         clip.playing_position = 4.25
         self.controller.tick()
         self.assertEqual(self.steps.step_page, 2)
-        self.assertEqual(
-            self.surface.pad_colours[1], PadColour.STEP_PLAYHEAD
+        self.assertIn(1, {pulse[0] for pulse in self.playhead_pulses()})
+        self.assertNotIn(
+            0, {pulse[0] for pulse in self.playhead_pulses()}
         )
         self.assertEqual(self.last_display()[:2], ("0", "2"))
 
@@ -703,21 +711,26 @@ class StepsAutoFollowPlayheadTests(StepsTestCase):
         self.enter_steps()
         self.start_playback(song, track, clip, 0.0)
         self.controller.tick()
-        # Yellow playhead overrides occupied active green.
+        # The yellow playhead pulse overlays the occupied active-green pad.
+        self.assertIn(0, {pulse[0] for pulse in self.playhead_pulses()})
         self.assertEqual(
-            self.surface.pad_colours[0], PadColour.STEP_PLAYHEAD
+            self.surface.pad_colours[0], PadColour.STEP_MATCHED
         )
-        # Holding the step shows white over yellow.
+        # Holding the step shows white; the pulse stays queued and the
+        # helper's white guard keeps the pad white while it is active.
         self.pad_press(0)
         self.assertEqual(self.surface.pad_colours[0], PadColour.WHITE)
+        self.assertIn(0, {pulse[0] for pulse in self.playhead_pulses()})
         self.knob(0, 64)  # seed counts as interaction (no jump/clear)
         self.pad_release(0)
         self.assertEqual(
-            self.surface.pad_colours[0], PadColour.STEP_PLAYHEAD
+            self.surface.pad_colours[0], PadColour.STEP_MATCHED
         )
-        # After moving the playhead, occupied matching step is green.
+        # After moving the playhead, the pulse targets the next pad and
+        # the vacated pad keeps its content colour.
         clip.playing_position = 0.25
         self.controller.tick()
+        self.assertIn(1, {pulse[0] for pulse in self.playhead_pulses()})
         self.assertEqual(
             self.surface.pad_colours[0], PadColour.STEP_MATCHED
         )
@@ -2021,17 +2034,17 @@ class StepsColoursOutsideLoopTests(StepsTestCase):
             self.surface.pad_colours[0], PadColour.WHITE
         )
         self.pad_release(0)
-        # Playhead yellow overrides red.
+        # Playhead yellow overlays red: every base pad stays red while
+        # the playhead pulse targets the current step's pad.
         song.is_playing = True
         track.clip_slots[0].is_playing = True
         clip.playing_position = 0.25
         self.controller.tick()
-        self.assertEqual(
-            self.surface.pad_colours[1], PadColour.STEP_PLAYHEAD
-        )
-        self.assertEqual(
-            self.surface.pad_colours[2], PadColour.STEP_RECORD
-        )
+        self.assertIn(1, {pulse[0] for pulse in self.playhead_pulses()})
+        for index in range(16):
+            self.assertEqual(
+                self.surface.pad_colours[index], PadColour.STEP_RECORD
+            )
 
         # Queued-to-record slot also renders red.
         track.clip_slots[0].is_recording = False
@@ -2293,9 +2306,7 @@ class StepsExtraSeamTests(StepsTestCase):
         self.assertEqual(self.steps.playhead_step, 18)
         self.tap("S2")
         self.assertEqual(self.steps.step_page, 2)
-        self.assertEqual(
-            self.surface.pad_colours[1], PadColour.STEP_PLAYHEAD
-        )
+        self.assertIn(1, {pulse[0] for pulse in self.playhead_pulses()})
 
 
 if __name__ == "__main__":

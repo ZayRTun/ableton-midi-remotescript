@@ -249,7 +249,12 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   OFF. Auto-follow follows the playing page only on a page transition and is
   locked while a step pad is held, so the draft step and visible pad remain
   stable until release.
-- The playhead is a global step 1-64, wrapping at the current loop length. The
+- The playhead is a global step 1-64, wrapping at the current loop length. In
+  `F1HidMain` the running yellow playhead is scheduled as helper pulses (one
+  per step boundary, lit for one full 16th step, ~0.75 s lookahead, tempo
+  drift rebase above 15 ms) so it moves at the helper's 60 Hz clock instead
+  of Live's ~10 Hz Python tick; recording red stays underneath it and a held
+  white step stays white. The
   7-segment display never counts running steps.
 - **Clip Grid launch sets the Step/Keys target**: Keys/Steps normally
   target Live's highlighted clip slot. Successfully launching (or relaunching)

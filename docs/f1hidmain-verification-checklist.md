@@ -559,13 +559,18 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
 - [ ] `SIZE` tap toggles auto-follow with status `F1: Auto-follow ON/OFF`;
   when ON the visible page follows the playing clip's page transitions,
   locks while a step is held, and manual page tap turns auto-follow OFF.
-- [ ] Playhead pad is bright solid yellow on the playing selected clip's
-  current step; it follows the clip loop/wrap correctly and takes priority
-  over continuation/white; a recording/armed selected clip shows red; no
-  idle animation appears when nothing is playing. Between coarse/frozen
+- [ ] Playhead is bright solid yellow on the playing selected clip's
+  current step for exactly one 16th step, delivered by helper pulses at the
+  60 Hz clock: at 120-174 BPM watch the playhead move step to step — it must
+  look evenly timed with no visible lag or skipped steps (this was laggy
+  when painted from the Python tick). It follows the clip loop/wrap
+  correctly, overlays recording red, and a held white step stays white while
+  the playhead passes. A recording/armed selected clip shows red underneath;
+  no idle animation appears when nothing is playing. Between coarse/frozen
   clip position updates the playhead advances from the monotonic clock at
-  song tempo; manual seeks and loop changes resync it. Auto-follow page
-  turns use the same predicted playhead.
+  song tempo; manual seeks, loop changes, page jumps, and tempo drift resync
+  or requeue the pulses. Auto-follow page turns use the same predicted
+  playhead and the playhead follows onto the new page immediately.
 - [ ] Editing the selected clip externally (for example adding a note in
   Live while on Keys or Steps) refreshes the grid/Keypad content within about
   one second via the bounded content poll, without waiting for a track/slot

@@ -44,6 +44,7 @@ pick activates an occupied step's notes/voicing without editing the clip
 Drum voices), and keeps the step on release.
 """
 
+import math
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -123,6 +124,13 @@ STEPS_S_BUTTONS = ("S1", "S2", "S3", "S4")
 # Steps playhead tolerates normal coarse-position jitter but resyncs quickly
 # on manual jumps/tests; the monotonic clock fills gaps between observations.
 STEP_PLAYHEAD_RESYNC_BEATS = STEP_BEATS / 2.0
+# The playhead is rendered as helper pulses (60 Hz clock, immediate edge
+# writes) instead of Python base-frame painting, because Live's Python tick
+# runs at ~10 Hz and visibly quantized the moving yellow step.
+PLAYHEAD_LOOKAHEAD_SECONDS = 0.75
+PLAYHEAD_MIN_LOOKAHEAD_SECONDS = 0.25
+PLAYHEAD_TEMPO_REBASE_SECONDS = 0.015
+PLAYHEAD_MAX_PULSES = 64
 
 AUDIO_CLIP_MESSAGE = (
     "F1HidMain: selected clip is an audio clip; Steps mode edits are disabled"
@@ -259,6 +267,12 @@ class StepsSubMode(LayerHandler):
         self._playhead_tracker = ClipPlaybackTracker(
             resync_beats=STEP_PLAYHEAD_RESYNC_BEATS
         )
+        self._playhead_timeline = None
+        self._playhead_pulse_key = None
+        self._playhead_scheduled = {}
+        self._playhead_horizon_beats = None
+        self._playhead_pending = ()
+        self._playhead_tempo = None
         self._rendered_pad_colours = [None] * 16
         self._render_breath_level = None
         self._sequence_steps = STEPS_PER_BAR
@@ -423,16 +437,25 @@ class StepsSubMode(LayerHandler):
         ):
             self._context.refresh_feedback()
 
-    def invalidate_feedback_cache(self):
-        """Controller repainted pads or reset the surface; repaint all next."""
+    def _invalidate_render_cache(self):
+        """Repaint every pad on the next render (base frame was overwritten)."""
         self._rendered_pad_colours = [None] * 16
+
+    def invalidate_feedback_cache(self):
+        """Controller cleared helper pulses or reset the surface."""
+        self._invalidate_render_cache()
+        self._forget_playhead_pulses()
+
+    def clear_playhead_pulses(self):
+        """Clear helper playhead pulses (leaving Steps view or opening menus)."""
+        self._clear_playhead_pulses()
 
     def release_holds(self):
         self._reset_held_step_state()
         self._suppressed_actions.clear()
         self._step_knob_cc = [None] * 4
         self._model.clear_drum_page_display_override()
-        self.invalidate_feedback_cache()
+        self._invalidate_render_cache()
 
     def has_held_state(self):
         return bool(
@@ -702,6 +725,7 @@ class StepsSubMode(LayerHandler):
         )
         step = None
         clip_playing = False
+        self._playhead_timeline = None
         if song_playing:
             if safe_bool(
                 getattr(backend, "selected_clip_is_playing", lambda: False)
@@ -783,6 +807,14 @@ class StepsSubMode(LayerHandler):
                         loop_beats=sequence_beats,
                         step_count=max(1, self._sequence_steps),
                     )
+                    if (
+                        self._model.track_mode is not TrackMode.NONE
+                        and self._model.clip_kind is ClipKind.MIDI
+                    ):
+                        self._playhead_timeline = (
+                            sequence_beats,
+                            tempo,
+                        )
             else:
                 self._playhead_tracker.reset()
         else:
@@ -815,6 +847,240 @@ class StepsSubMode(LayerHandler):
             ):
                 self._playhead_tracker.reset()
             self._auto_follow_playing_page = None
+        self._update_playhead_pulses()
+
+    # -- playhead pulse scheduling -----------------------------------------
+
+    def _visible_playhead_step_pads(self):
+        page_start = self._step_page * STEPS_PER_PAGE
+        pads = []
+        for local in range(STEPS_PER_PAGE):
+            global_index = page_start + local
+            if 0 <= global_index < self._sequence_steps:
+                pads.append((global_index, local))
+        return pads
+
+    def _playhead_pulse_schedule_key(self, sequence_beats, step_pads):
+        tracker = self._playhead_tracker
+        return (
+            self._model.clip_identity,
+            round(sequence_beats, 6),
+            tracker.epoch,
+            tracker.revision,
+            self._step_page,
+            self._model.clip_revision,
+            tuple(global_index for global_index, _pad in step_pads),
+        )
+
+    def _playhead_pulse_events(
+        self, sequence_beats, tempo, step_pads
+    ):
+        unwrapped = self._playhead_tracker.unwrapped
+        seconds_per_beat = 60.0 / tempo
+        lookahead_beats = (
+            PLAYHEAD_LOOKAHEAD_SECONDS / seconds_per_beat
+        )
+        low = unwrapped
+        high = unwrapped + lookahead_beats
+        duration_ms = max(
+            1,
+            min(
+                2000,
+                int(
+                    round(
+                        STEP_BEATS
+                        * seconds_per_beat
+                        * 1000.0
+                    )
+                ),
+            ),
+        )
+        red, green, blue = PadColour.STEP_PLAYHEAD.rgb
+        epoch = self._playhead_tracker.epoch
+        events = []
+        for global_index, pad in step_pads:
+            boundary = global_index * STEP_BEATS
+            k_min = int(
+                math.ceil((low - boundary) / sequence_beats)
+            )
+            k_max = int(
+                math.floor((high - boundary) / sequence_beats)
+            )
+            for loop_index in range(k_min, k_max + 1):
+                occurrence = boundary + loop_index * sequence_beats
+                if occurrence < low - 1e-9:
+                    continue
+                if occurrence > high + 1e-9:
+                    continue
+                delay_beats = max(0.0, occurrence - unwrapped)
+                delay_ms = int(
+                    round(
+                        delay_beats * seconds_per_beat * 1000.0
+                    )
+                )
+                event_id = (epoch, global_index, loop_index)
+                pulse = (
+                    pad,
+                    delay_ms,
+                    duration_ms,
+                    red,
+                    green,
+                    blue,
+                )
+                events.append((event_id, pulse, occurrence))
+        events.sort(key=lambda item: (item[2], item[1][0], item[0]))
+        return events
+
+    def _forget_playhead_pulses(self):
+        self._playhead_pulse_key = None
+        self._playhead_scheduled.clear()
+        self._playhead_horizon_beats = None
+        self._playhead_pending = ()
+        self._playhead_tempo = None
+
+    def _clear_playhead_pulses(self, force=False):
+        had_schedule = bool(
+            self._playhead_pulse_key is not None
+            or self._playhead_pending
+        )
+        if not had_schedule and not force:
+            return
+        surface = getattr(self._context, "surface", None)
+        clearer = getattr(surface, "clear_flash_pulses", None)
+        if callable(clearer):
+            clearer()
+        self._forget_playhead_pulses()
+
+    def _queued_playhead_drift_seconds(self, tempo, unwrapped):
+        scheduled_tempo = self._playhead_tempo
+        if scheduled_tempo is None or scheduled_tempo <= 0.0:
+            return 0.0
+        highest = unwrapped
+        for occurrence in self._playhead_scheduled.values():
+            if occurrence > highest:
+                highest = occurrence
+        for _event_id, _pulse, occurrence in self._playhead_pending:
+            if occurrence > highest:
+                highest = occurrence
+        remaining_beats = max(0.0, highest - unwrapped)
+        old_seconds_per_beat = 60.0 / scheduled_tempo
+        new_seconds_per_beat = 60.0 / tempo
+        return remaining_beats * abs(
+            new_seconds_per_beat - old_seconds_per_beat
+        )
+
+    def _drain_playhead_pending(self, surface, unwrapped, tempo):
+        pending = self._playhead_pending
+        if not pending:
+            return
+        appender = getattr(surface, "append_flash_pulses", None)
+        if not callable(appender):
+            self._playhead_pending = ()
+            return
+        seconds_per_beat = 60.0 / tempo
+        batch = pending[:PLAYHEAD_MAX_PULSES]
+        remainder = pending[PLAYHEAD_MAX_PULSES:]
+        timed = []
+        for event_id, pulse, occurrence in batch:
+            pad, _old_delay, duration_ms, red, green, blue = pulse
+            delay_ms = int(
+                round(
+                    max(0.0, occurrence - unwrapped)
+                    * seconds_per_beat
+                    * 1000.0
+                )
+            )
+            timed.append((
+                event_id,
+                (pad, delay_ms, duration_ms, red, green, blue),
+                occurrence,
+            ))
+        sent = appender([pulse for _id, pulse, _occ in timed])
+        if not sent:
+            return
+        for event_id, _pulse, occurrence in timed:
+            self._playhead_scheduled[event_id] = occurrence
+        self._playhead_pending = tuple(remainder)
+
+    def _update_playhead_pulses(self):
+        surface = getattr(self._context, "surface", None)
+        if surface is None:
+            return
+        timeline = self._playhead_timeline
+        if timeline is None:
+            self._clear_playhead_pulses()
+            return
+        sequence_beats, tempo = timeline
+        tracker = self._playhead_tracker
+        unwrapped = tracker.unwrapped
+        step_pads = self._visible_playhead_step_pads()
+        key = self._playhead_pulse_schedule_key(
+            sequence_beats, step_pads
+        )
+        if key != self._playhead_pulse_key:
+            self._clear_playhead_pulses(force=True)
+            self._playhead_pulse_key = key
+        else:
+            prune_before = unwrapped - sequence_beats * 2.0
+            self._playhead_scheduled = {
+                event_id: occurrence
+                for event_id, occurrence
+                in self._playhead_scheduled.items()
+                if occurrence >= prune_before
+            }
+            if (
+                self._queued_playhead_drift_seconds(tempo, unwrapped)
+                > PLAYHEAD_TEMPO_REBASE_SECONDS
+            ):
+                self._clear_playhead_pulses(force=True)
+                self._playhead_pulse_key = key
+        if self._playhead_pending:
+            self._drain_playhead_pending(surface, unwrapped, tempo)
+            if self._playhead_pending:
+                return
+        horizon = self._playhead_horizon_beats
+        remaining_seconds = 0.0
+        if horizon is not None:
+            remaining_seconds = (
+                horizon - unwrapped
+            ) * (60.0 / tempo)
+        if (
+            self._playhead_pulse_key is not None
+            and horizon is not None
+            and remaining_seconds >= PLAYHEAD_MIN_LOOKAHEAD_SECONDS
+        ):
+            return
+        events = self._playhead_pulse_events(
+            sequence_beats, tempo, step_pads
+        )
+        seconds_per_beat = 60.0 / tempo
+        self._playhead_horizon_beats = (
+            unwrapped
+            + PLAYHEAD_LOOKAHEAD_SECONDS / seconds_per_beat
+        )
+        self._playhead_tempo = tempo
+        scheduled = self._playhead_scheduled
+        new_events = [
+            (event_id, pulse, occurrence)
+            for event_id, pulse, occurrence in events
+            if event_id not in scheduled
+        ]
+        if not new_events:
+            return
+        send_events = new_events[:PLAYHEAD_MAX_PULSES]
+        self._playhead_pending = tuple(
+            new_events[PLAYHEAD_MAX_PULSES:]
+        )
+        appender = getattr(surface, "append_flash_pulses", None)
+        if callable(appender):
+            sent = appender(
+                [pulse for _event_id, pulse, _occ in send_events]
+            )
+            if sent:
+                for event_id, _pulse, occurrence in send_events:
+                    scheduled[event_id] = occurrence
+            else:
+                self._playhead_pending = tuple(new_events)
 
     # -- pad input ---------------------------------------------------------
 
@@ -1286,6 +1552,7 @@ class StepsSubMode(LayerHandler):
             self._auto_follow_playing_page = playing_page
         else:
             self._auto_follow_playing_page = None
+        self._refresh_playback_state()
         self._context.refresh_feedback()
         self._context.display.show(self._step_page + 1)
         self._context.show_info(
@@ -1300,6 +1567,8 @@ class StepsSubMode(LayerHandler):
             self._auto_follow = False
             self._auto_follow_playing_page = None
         self._step_page = page
+        # Re-schedule playhead pulses for the newly visible page pads.
+        self._refresh_playback_state()
         self._context.refresh_feedback()
         self._context.display.show(page + 1)
         start = page * STEPS_PER_PAGE + 1
@@ -2611,11 +2880,6 @@ class StepsSubMode(LayerHandler):
             global_index = self._global_step_index(pad_index)
             if global_index >= self._sequence_steps:
                 continue
-            if (
-                self._playhead_step is not None
-                and global_index == self._playhead_step - 1
-            ):
-                continue
             if self._step_event_notes(notes, global_index):
                 continue
             if self._continuation_source(notes, global_index) is not None:
@@ -2640,18 +2904,17 @@ class StepsSubMode(LayerHandler):
 
     def _step_pad_colour(self, pad_index, recording=None):
         global_index = self._global_step_index(pad_index)
-        # Priority: held white -> playhead yellow -> recording red ->
-        # outside-loop/occupied content colours -> off. Long-note
-        # continuation lives inside the content branch.
+        # Base-frame priority: held white -> recording red ->
+        # outside-loop/occupied content colours -> off. The running
+        # playhead is not painted here: it is delivered as helper pulses
+        # (yellow overlay for exactly one step) so its timing follows the
+        # helper's 60 Hz clock instead of the ~10 Hz Python paint loop.
+        # The pulse overlays recording red exactly like the old paint
+        # precedence (playhead over red), and the helper's white guard
+        # keeps a held pad white while its playhead pulse is active.
         if pad_index in self._held_step_indices:
             return PadColour.WHITE
         inactive = global_index >= self._sequence_steps
-        if (
-            not inactive
-            and self._playhead_step is not None
-            and global_index == self._playhead_step - 1
-        ):
-            return PadColour.STEP_PLAYHEAD
         if recording is None:
             recording = self._record_state_active()
         if recording:

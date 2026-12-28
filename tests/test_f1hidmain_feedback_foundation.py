@@ -503,6 +503,120 @@ class StepsFeedbackFoundationTests(FeedbackTestCase):
             self.surface.pad_colours[1], PadColour.STEP_OTHER
         )
 
+    def test_playhead_pulse_timing_covers_full_step_at_60hz_helper(self):
+        self.make_controller(
+            notes=[note(60, 0.0), note(64, 1.0)]
+        )
+        self.enter_steps()
+        self.start_clip(0.0)
+        self.controller.tick()
+        by_pad = {
+            pulse[0]: pulse
+            for pulse in self.surface.flash_pulses
+            if tuple(pulse[3:6]) == PadColour.STEP_PLAYHEAD.rgb
+        }
+        # Step 1 on pad 0 fires immediately and stays lit for one full
+        # 16th step (125 ms at 120 BPM); step 2 follows 125 ms later.
+        self.assertIn(0, by_pad)
+        self.assertIn(1, by_pad)
+        self.assertEqual(by_pad[0][1], 0)
+        self.assertEqual(by_pad[0][2], 125)
+        self.assertEqual(by_pad[1][1], 125)
+        self.assertEqual(by_pad[1][2], 125)
+
+    def test_playhead_pulses_refill_without_duplicates_and_clear_on_stop(self):
+        self.make_controller(notes=[note(60, 0.0)])
+        self.enter_steps()
+        self.start_clip(0.0)
+        self.controller.tick()
+        first = [
+            pulse
+            for pulse in self.surface.flash_pulses
+            if tuple(pulse[3:6]) == PadColour.STEP_PLAYHEAD.rgb
+        ]
+        self.assertTrue(first)
+        self.clock.advance(0.3)
+        self.clip.playing_position = 0.6
+        self.controller.tick()
+        appended = [
+            pulse
+            for batch in self.surface.flash_pulse_appends
+            for pulse in batch
+            if tuple(pulse[3:6]) == PadColour.STEP_PLAYHEAD.rgb
+        ]
+        # Every step occurrence was queued exactly once across refills.
+        occurrences = [
+            (pulse[0], pulse[1]) for pulse in appended
+        ]
+        self.assertEqual(len(occurrences), len(set(occurrences)))
+        # Stopping playback clears scheduled and active pulses.
+        self.song.stop_playing()
+        self.track.clip_slots[0].is_playing = False
+        self.controller.tick()
+        self.assertEqual(self.surface.flash_pulses, [])
+        self.assertGreaterEqual(self.surface.flash_pulse_clears, 1)
+
+    def test_playhead_seek_rebases_pulse_timing(self):
+        self.make_controller(notes=[note(60, 0.0)])
+        self.enter_steps()
+        self.start_clip(0.0)
+        self.controller.tick()
+        self.clock.advance(0.5)
+        # A two-beat seek past the resync threshold re-anchors the
+        # timeline; pulses are cleared and requeued from the new position.
+        self.clip.playing_position = 2.0
+        self.controller.tick()
+        by_pad = {
+            pulse[0]: pulse
+            for pulse in self.surface.flash_pulses
+            if tuple(pulse[3:6]) == PadColour.STEP_PLAYHEAD.rgb
+        }
+        self.assertIn(8, by_pad)  # beat 2.0 = step 9
+        self.assertEqual(by_pad[8][1], 0)
+
+    def test_playhead_pulses_retarget_on_manual_page_jump(self):
+        self.make_controller(notes=[note(60, 0.0)])
+        self.clip.loop_end = 16.0
+        self.clip.end_marker = 16.0
+        self.enter_steps()
+        self.assertEqual(self.steps.sequence_steps, 64)
+        self.start_clip(0.0)
+        self.controller.tick()
+        pads = {
+            pulse[0]
+            for pulse in self.surface.flash_pulses
+            if tuple(pulse[3:6]) == PadColour.STEP_PLAYHEAD.rgb
+        }
+        self.assertTrue(pads)
+        self.assertTrue(pads <= set(range(16)))
+        # Move the playhead to step 17 (page 2) with page 1 still shown:
+        # no yellow pulses target the visible page-1 pads.
+        self.clip.playing_position = 4.0
+        self.controller.tick()
+        self.assertEqual(self.steps.playhead_step, 17)
+        self.assertEqual(
+            {
+                pulse[0]
+                for pulse in self.surface.flash_pulses
+                if tuple(pulse[3:6]) == PadColour.STEP_PLAYHEAD.rgb
+            },
+            set(),
+        )
+        # Jump to page 2: the schedule rebuilds for the page-2 pads and
+        # step 17 (local pad 0) pulses immediately.
+        self.tap("S2")
+        pulses = [
+            pulse
+            for pulse in self.surface.flash_pulses
+            if tuple(pulse[3:6]) == PadColour.STEP_PLAYHEAD.rgb
+        ]
+        self.assertEqual(
+            {pulse[0] for pulse in pulses}, set(range(7))
+        )
+        for pulse in pulses:
+            self.assertEqual(pulse[1], pulse[0] * 125)
+            self.assertEqual(pulse[2], 125)
+
     def test_external_clip_note_edit_refreshes_on_content_poll(self):
         self.make_controller(notes=[note(60, 0.0)])
         self.enter_steps()

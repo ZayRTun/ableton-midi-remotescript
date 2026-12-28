@@ -40,7 +40,9 @@ macOS.
   third-role pads (no cyan/green mix on pads). Keys clip-playback flashes
   use a monotonic playback tracker, selection-independent one-shot
   helper-queued pulses with immediate start/end frame writes, and shared
-  clip-note indexing/render caches for Keys and Steps. See
+  clip-note indexing/render caches for Keys and Steps; the Steps playhead
+  itself is helper-pulsed at 60 Hz so it stays evenly timed at any tempo.
+  See
   [F1HidMain setup](docs/f1hidmain-setup.md),
   [Humanization and Settings Menu](docs/f1hidmain-humanization.md) and the
   [verification checklist](docs/f1hidmain-verification-checklist.md).

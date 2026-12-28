@@ -178,6 +178,7 @@ class SequencerLayerHandler(LayerHandler):
         self._keys = KeysSubMode(context, self._model)
         self._steps = StepsSubMode(context, self._model)
         self._mode = KEYS_MODE
+        self._rendered_steps_view = False
         self._announce_activation = False
 
     @property
@@ -287,6 +288,11 @@ class SequencerLayerHandler(LayerHandler):
             )
             if callable(invalidate):
                 invalidate()
+            invalidate = getattr(
+                self._steps, "invalidate_feedback_cache", None
+            )
+            if callable(invalidate):
+                invalidate()
             self._steps.refresh()
             self._announce_steps()
             hint = self._steps.pending_copy_hint()
@@ -295,6 +301,14 @@ class SequencerLayerHandler(LayerHandler):
                     PENDING_COPY_REMINDER_PREFIX + hint
                 )
         else:
+            # Leaving Steps must drop helper playhead pulses so they cannot
+            # fire over the Keys pad layout; the controller-level clear also
+            # resets the Steps render cache.
+            clear_pulses = getattr(
+                self._steps, "clear_playhead_pulses", None
+            )
+            if callable(clear_pulses):
+                clear_pulses()
             self._steps.release_holds()
             self._mode = KEYS_MODE
             self._keys.refresh()
@@ -342,6 +356,11 @@ class SequencerLayerHandler(LayerHandler):
 
     def _open_settings_menu(self):
         self._keys.release_holds()
+        clear_pulses = getattr(
+            self._steps, "clear_playhead_pulses", None
+        )
+        if callable(clear_pulses):
+            clear_pulses()
         self._steps.release_holds()
         self._settings_menu.open()
 
@@ -440,12 +459,15 @@ class SequencerLayerHandler(LayerHandler):
 
     def render_pads(self, surface):
         view = self._active_view()
-        if view is not self._steps:
+        if view is not self._steps and self._rendered_steps_view:
+            # Only invalidate when the previous render came from Steps;
+            # the Steps base frame was overwritten by another view.
             invalidate = getattr(
                 self._steps, "invalidate_feedback_cache", None
             )
             if callable(invalidate):
                 invalidate()
+        self._rendered_steps_view = view is self._steps
         view.render_pads(surface)
 
     def render_bottom_leds(self, surface):

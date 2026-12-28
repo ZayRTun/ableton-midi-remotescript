@@ -274,6 +274,29 @@ Live API/serial I/O rather than Python note scanning.
 
 Python suite: 1598 tests OK; Rust helper: 22 tests OK.
 
+## 3e. Helper-pulsed Steps playhead (2026-12-27)
+
+Manual testing showed the running Steps playhead looked laggy: it was painted
+from the Python base frame, and Live's embedded framework runs
+`update_display()` at `Defaults.TIMER_DELAY = 0.1` (~10 Hz), while a 16th
+step lasts 125 ms at 120 BPM — each step lit 25-100 ms late with drifting
+phase, and faster tempos skipped steps visually.
+
+Fix: the playhead is now scheduled through the same helper pulse pipeline as
+Keys clip flashes. `StepsSubMode` tracks the playhead on its monotonic
+`ClipPlaybackTracker` and queues one yellow `(127,127,0)` pulse per upcoming
+step boundary (duration = one full 16th step) with a ~0.75 s lookahead,
+0.25 s refill horizon, 15 ms tempo-drift rebase, and the same
+retention/invalidation lifecycle as Keys pulses (page jumps, seeks, loop and
+clip changes, SHIFT round-trips, Settings Menu, helper restarts, stop). The
+Python render no longer paints `STEP_PLAYHEAD`; the base frame keeps content
+colours, so playhead movement causes no Python pad writes at all. The pulse
+overlays recording red like the old precedence, and the helper's white guard
+keeps a held step white. Auto-follow and the running-page S LED still use the
+Python-side predicted step.
+
+Python suite: 1602 tests OK; Rust helper: 22 tests OK.
+
 ## 4. What is not measured automatically
 
 - Physical input -> IAC MIDI -> Live -> feedback latency. The worktree helper

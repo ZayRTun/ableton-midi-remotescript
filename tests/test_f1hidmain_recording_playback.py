@@ -239,6 +239,14 @@ class RecordingPlaybackTestCase(unittest.TestCase):
             self.clock.advance(seconds)
         self.controller.tick()
 
+    def playhead_pulse_pads(self):
+        """Pads targeted by yellow helper playhead pulses right now."""
+        return {
+            pulse[0]
+            for pulse in self.surface.flash_pulses
+            if tuple(pulse[3:6]) == PadColour.STEP_PLAYHEAD.rgb
+        }
+
     def last_status(self):
         return self.surface.statuses[-1] if self.surface.statuses else None
 
@@ -1337,7 +1345,7 @@ class PlaybackPlayheadParityTests(RecordingPlaybackTestCase):
         self.start_playback(song, track, clip, 0.0)
         self.tick()
         self.assertEqual(self.steps.playhead_step, 1)
-        self.assertEqual(self.surface.pad_colours[0], PadColour.STEP_PLAYHEAD)
+        self.assertIn(0, self.playhead_pulse_pads())
         clip.playing_position = 4.25  # step 18 page 2
         self.controller.handle(Refresh())
         self.assertEqual(self.steps.playhead_step, 18)
@@ -1347,6 +1355,7 @@ class PlaybackPlayheadParityTests(RecordingPlaybackTestCase):
         song.stop_playing()
         self.tick()
         self.assertIsNone(self.steps.playhead_step)
+        self.assertEqual(self.playhead_pulse_pads(), set())
         self.assertNotIn(
             PadColour.STEP_PLAYHEAD,
             [self.surface.pad_colours[i] for i in range(16)],
@@ -1356,6 +1365,7 @@ class PlaybackPlayheadParityTests(RecordingPlaybackTestCase):
         track.clip_slots[0].is_playing = False
         self.tick()
         self.assertIsNone(self.steps.playhead_step)
+        self.assertEqual(self.playhead_pulse_pads(), set())
         self.assertNotIn(
             PadColour.STEP_PLAYHEAD,
             [self.surface.pad_colours[i] for i in range(16)],
@@ -1379,7 +1389,7 @@ class PlaybackPlayheadParityTests(RecordingPlaybackTestCase):
         self.tick()
         self.assertEqual(self.steps.step_page, 2)
         self.assertEqual(self.steps.playhead_step, 18)
-        self.assertEqual(self.surface.pad_colours[1], PadColour.STEP_PLAYHEAD)
+        self.assertIn(1, self.playhead_pulse_pads())
         # While a step pad is held, auto-follow locks and the draft remains
         # at its original global step.
         self.tap("S2")  # manual page tap turns auto-follow off
@@ -1420,6 +1430,7 @@ class PlaybackPlayheadParityTests(RecordingPlaybackTestCase):
         song.select_track(other, clip_slot_index=0)
         self.controller.handle(Refresh())
         self.assertIsNone(self.steps.playhead_step)
+        self.assertEqual(self.playhead_pulse_pads(), set())
         self.assertNotIn(
             PadColour.STEP_PLAYHEAD,
             [self.surface.pad_colours[i] for i in range(16)],
@@ -1960,7 +1971,16 @@ class F1BridgeShellParityTests(unittest.TestCase):
         slot.is_playing = True
         slot.clip.playing_position = 0.25
         self.song.current_song_time = 0.25
-        self.assertIn("pad 1 127 127 0", helper.lines)
+        # The playhead reaches the helper as a scheduled pulse (60 Hz
+        # clock), not as a Python base-frame pad write.
+        self.assertTrue(
+            any(
+                line.startswith("pulse 1 ")
+                and line.endswith(" 127 127 0")
+                for line in helper.lines
+            ),
+            helper.lines,
+        )
         playhead_rgb = STEP_PLAYHEAD_RGB
         self.assertEqual(playhead_rgb, (127, 127, 0))
         main.disconnect()
@@ -1982,6 +2002,13 @@ class F1BridgeShellParityTests(unittest.TestCase):
         self.song.current_song_time = 0.25
         self.assertIsNone(steps.playhead_step)
         self.assertNotIn("pad 0 127 127 0", helper.lines)
+        self.assertFalse(
+            any(
+                line.startswith("pulse 0 ")
+                and line.endswith(" 127 127 0")
+                for line in helper.lines
+            )
+        )
         main.disconnect()
 
 

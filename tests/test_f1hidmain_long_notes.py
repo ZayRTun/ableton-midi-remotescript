@@ -921,13 +921,23 @@ class LongNoteContinuationTests(LongNotesTestCase):
         # Slow tempo keeps the predicted playhead on step 2 while the clock
         # advances half a second for the breathing continuation levels.
         song.tempo = 20.0
-        # Playhead on continuation cell 2 (step index 1).
+        # Playhead on continuation cell 2 (step index 1): the yellow
+        # playhead pulse targets pad 1 while the base frame keeps the
+        # breathing continuation colour underneath it.
         song.is_playing = True
         track.clip_slots[0].is_playing = True
         clip.playing_position = 0.25
         self.controller.tick()
+        self.assertTrue(
+            any(
+                pulse[0] == 1
+                for pulse in self.surface.flash_pulses
+                if tuple(pulse[3:6]) == PadColour.STEP_PLAYHEAD.rgb
+            )
+        )
         self.assertEqual(
-            self.surface.pad_colours[1], PadColour.STEP_PLAYHEAD
+            self.surface.pad_colours[1],
+            PadColour.STEP_CONT_MATCHED_LOW,
         )
         self.assertEqual(
             self.surface.pad_colours[2],
@@ -935,8 +945,16 @@ class LongNoteContinuationTests(LongNotesTestCase):
         )
         self.clock.advance(0.5)
         self.controller.tick()
+        self.assertTrue(
+            any(
+                pulse[0] == 1
+                for pulse in self.surface.flash_pulses
+                if tuple(pulse[3:6]) == PadColour.STEP_PLAYHEAD.rgb
+            )
+        )
         self.assertEqual(
-            self.surface.pad_colours[1], PadColour.STEP_PLAYHEAD
+            self.surface.pad_colours[1],
+            PadColour.STEP_CONT_MATCHED_MID,
         )
         self.assertEqual(
             self.surface.pad_colours[2],
