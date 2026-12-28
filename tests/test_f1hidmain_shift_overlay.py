@@ -57,12 +57,18 @@ def make_track(name, device_name, parameter_count=8):
 
 
 class ShiftOverlayTestCase(unittest.TestCase):
-    def make_controller(self, tracks, selected_track=None):
+    def make_controller(self, tracks, selected_track=None, send_count=0):
         self.tracks = list(tracks)
         for track in self.tracks:
             if track.view.selected_device is None and track.devices:
                 track.view.selected_device = track.devices[0]
-        self.song = FakeSong(tracks=self.tracks)
+        return_tracks = [
+            FakeTrack(name="Return %d" % (index + 1), clip_slots_count=0)
+            for index in range(send_count)
+        ]
+        self.song = FakeSong(
+            tracks=self.tracks, return_tracks=return_tracks
+        )
         if selected_track is not None:
             self.song.select_track(selected_track)
         elif self.tracks:
@@ -104,6 +110,12 @@ class ShiftOverlayTestCase(unittest.TestCase):
 
     def fader(self, index, value):
         self.controller.handle(FaderValue(index=index, value=value))
+
+    def knob_cc(self, index, cc):
+        self.knob(index, cc << 7)
+
+    def fader_cc(self, index, cc):
+        self.fader(index, cc << 7)
 
     def tick(self, seconds=0.0):
         if seconds:
@@ -438,17 +450,16 @@ class DeviceTargetTests(ShiftOverlayTestCase):
         self.release("SHIFT")
 
     def test_clearing_target_in_session_device_mode_uses_current_device(self):
-        track_a, device_a, _params_a = make_track(
+        track_a, _device_a, params_a = make_track(
             "Track A", "Device A", parameter_count=8
         )
-        track_b, device_b, _params_b = make_track(
+        track_b, _device_b, params_b = make_track(
             "Track B", "Device B", parameter_count=8
         )
         self.make_controller([track_a, track_b], selected_track=track_a)
         self.press("SHIFT")
         self.pad_press(4)
         self.pad_release(4)
-        self.assertTrue(self.controller.device_control_mode)
         self.release("SHIFT")
         self.song.select_track(track_b)
         # Clearing active target while in Session device mode keeps device
@@ -458,9 +469,14 @@ class DeviceTargetTests(ShiftOverlayTestCase):
         self.tick(TARGET_CLEAR_HOLD_SECONDS + 0.1)
         self.pad_release(4)
         self.assertIsNone(self.controller.device_targets.active_index)
-        self.assertTrue(self.controller.device_control_mode)
+        self.assertIsNone(self.controller.device_targets.slot(0))
         self.release("SHIFT")
-        self.assertIs(self.controller._device_controls.context_device, device_b)
+        params_a[0].value = 0.5
+        params_b[0].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(params_b[0].value, 0.95)
+        self.assertAlmostEqual(params_a[0].value, 0.5)
 
     def test_stale_target_clears_with_error_status(self):
         track_a, _device_a, _params_a = make_track(
@@ -540,61 +556,397 @@ class DeviceTargetTests(ShiftOverlayTestCase):
 
 
 class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
-    def test_session_target_selection_enters_and_layer_pad_exits_device_mode(self):
+    def test_session_target_selection_enters_and_layer_pad_toggles_device_mode(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=16
         )
-        self.make_controller([track], selected_track=track)
+        self.make_controller([track], selected_track=track, send_count=2)
+        send = track.mixer_device.sends[0]
         self.assertEqual(self.controller.active_layer, "SESSION")
-        self.assertFalse(self.controller.device_control_mode)
-        # Default Session K1 does not change device parameters.
-        self.knob(0, 8191)
-        self.knob(0, 16383)
+        # Default Session K1 rides the lane send, not a device parameter.
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(send.value, 0.95)
         self.assertAlmostEqual(params[0].value, 0.5)
+        send.value = 0.0
         # Selecting a target in SHIFT overlay enters device control mode.
         self.press("SHIFT")
         self.pad_press(4)
         self.pad_release(4)
-        self.assertTrue(self.controller.device_control_mode)
         self.assertIn("F1: Device controls", self.last_status())
         self.release("SHIFT")
-        self.knob(0, 8191)
-        self.knob(0, 16383)
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
         self.assertGreater(params[0].value, 0.95)
-        # Pressing the active Session layer pad again returns track controls.
+        self.assertAlmostEqual(send.value, 0.0)
+        # Pressing the active Session layer pad returns track controls.
         self.press("SHIFT")
         self.pad_press(0)
         self.pad_release(0)
-        self.assertFalse(self.controller.device_control_mode)
         self.assertEqual(self.last_status(), "F1: Track controls — Session")
         self.release("SHIFT")
+        params[0].value = 0.5
+        send.value = 0.0
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(send.value, 0.95)
+        self.assertAlmostEqual(params[0].value, 0.5)
+        # Pressing the same layer pad again re-engages device mode.
+        self.press("SHIFT")
+        self.pad_press(0)
+        self.pad_release(0)
+        self.assertIn("F1: Device controls", self.last_status())
+        self.release("SHIFT")
+        params[0].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(params[0].value, 0.95)
 
-    def test_mixer_bank_selection_enters_device_mode_and_layer_leave_resets(self):
+    def test_same_layer_pad_without_active_target_does_not_engage(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track, send_count=1)
+        send = track.mixer_device.sends[0]
+        self.press("SHIFT")
+        self.pad_press(0)
+        self.pad_release(0)
+        self.assertEqual(self.last_status(), "F1: Layer — Session")
+        self.release("SHIFT")
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(send.value, 0.95)
+        self.assertAlmostEqual(params[0].value, 0.5)
+
+    def test_mixer_bank_selection_enters_device_mode_and_layer_leave_restores(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=16
         )
         self.make_controller([track], selected_track=track)
         self.select_layer(1)  # Mixer/Track
-        self.assertFalse(self.controller.device_control_mode)
+        pan = track.mixer_device.panning
+        # Default Mixer K1 rides lane pan, not a device parameter.
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(pan.value, 0.9)
+        self.assertAlmostEqual(params[0].value, 0.5)
         self.press("SHIFT")
         self.pad_press(9)  # bank 2
         self.pad_release(9)
-        self.assertTrue(self.controller.device_control_mode)
         self.assertTrue(
             self.last_status().startswith("F1: Device controls — ")
         )
         self.assertIn("Parameter bank 2/2", self.last_status())
         self.release("SHIFT")
-        self.knob(0, 8191)
-        self.knob(0, 16383)
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
         self.assertGreater(params[8].value, 0.95)
-        # Leaving Mixer resets device-control mode; returning starts default.
+        # Leaving Mixer and returning restores device-control mode on bank 2.
+        pan_before = pan.value
         self.select_layer(2)
         self.select_layer(1)
-        self.assertFalse(self.controller.device_control_mode)
-        self.knob(0, 8191)
-        self.knob(0, 16383)
-        self.assertAlmostEqual(params[8].value, 1.0)
+        params[8].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(params[8].value, 0.95)
+        self.assertAlmostEqual(pan.value, pan_before)
+        self.assertAlmostEqual(params[0].value, 0.5)
+
+    def test_layer_round_trip_restores_session_device_mode_and_active_target(self):
+        track_a, _device_a, params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, params_b = make_track(
+            "Track B", "Device B", parameter_count=16
+        )
+        self.make_controller([track_a, track_b], selected_track=track_a)
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        self.select_layer(3)  # Sequencer
+        self.song.select_track(track_b)
+        self.controller.handle(Refresh())
+        self.select_layer(0)  # Session
+        params_a[0].value = 0.5
+        params_b[0].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(params_a[0].value, 0.95)
+        self.assertAlmostEqual(params_b[0].value, 0.5)
+
+    def test_session_and_mixer_remember_their_own_active_target(self):
+        track_a, _device_a, params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        self.make_controller([track_a, track_b], selected_track=track_a)
+        # Session locks Target A.
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        # Mixer locks Target B separately.
+        self.select_layer(1)
+        self.song.select_track(track_b)
+        self.controller.handle(Refresh())
+        self.press("SHIFT")
+        self.pad_press(5)
+        self.pad_release(5)
+        self.release("SHIFT")
+        params_a[0].value = 0.5
+        params_b[0].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(params_b[0].value, 0.95)
+        self.assertAlmostEqual(params_a[0].value, 0.5)
+        # Session restores its own Target A.
+        self.select_layer(0)
+        params_a[0].value = 0.5
+        params_b[0].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(params_a[0].value, 0.95)
+        self.assertAlmostEqual(params_b[0].value, 0.5)
+        # Mixer restores its own Target B.
+        self.select_layer(1)
+        params_a[0].value = 0.5
+        params_b[0].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(params_b[0].value, 0.95)
+        self.assertAlmostEqual(params_a[0].value, 0.5)
+
+    def test_session_fader_stays_lane_volume_while_device_mode_engaged(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=16
+        )
+        self.make_controller([track], selected_track=track)
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        volume = track.mixer_device.volume
+        volume.value = 0.75
+        params[4].value = 0.5
+        self.fader_cc(0, 64)
+        self.fader_cc(0, 127)
+        self.assertGreater(volume.value, 0.84)
+        self.assertAlmostEqual(params[4].value, 0.5)
+
+    def test_mixer_fader_stays_lane_volume_while_device_mode_engaged(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=16
+        )
+        self.make_controller([track], selected_track=track)
+        self.select_layer(1)
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        volume = track.mixer_device.volume
+        volume.value = 0.75
+        params[4].value = 0.5
+        self.fader_cc(0, 64)
+        self.fader_cc(0, 127)
+        self.assertGreater(volume.value, 0.84)
+        self.assertAlmostEqual(params[4].value, 0.5)
+
+    def test_session_browse_plus_knob_rides_send_while_device_engaged(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track, send_count=2)
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        send = track.mixer_device.sends[0]
+        send.value = 0.0
+        params[0].value = 0.5
+        self.press("BROWSE")
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.release("BROWSE")
+        self.assertGreater(send.value, 0.95)
+        self.assertAlmostEqual(params[0].value, 0.5)
+        self.assertTrue(
+            self.last_status().startswith("F1: Track Send A")
+        )
+
+    def test_mixer_browse_plus_knob_rides_pan_while_device_engaged(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track)
+        self.select_layer(1)
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        pan = track.mixer_device.panning
+        pan.value = 0.0
+        params[0].value = 0.5
+        self.press("BROWSE")
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.release("BROWSE")
+        self.assertGreater(pan.value, 0.9)
+        self.assertAlmostEqual(params[0].value, 0.5)
+
+    def test_session_browse_plus_fader_is_safe_no_op_while_device_engaged(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track)
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        volume = track.mixer_device.volume
+        volume.value = 0.75
+        params[4].value = 0.5
+        self.press("BROWSE")
+        self.fader_cc(0, 64)
+        self.fader_cc(0, 127)
+        self.release("BROWSE")
+        self.assertAlmostEqual(volume.value, 0.75)
+        self.assertAlmostEqual(params[4].value, 0.5)
+        self.assertIn(
+            "F1: BROWSE + F1 has no action", self.surface.statuses
+        )
+
+    def test_mixer_browse_plus_fader_is_safe_no_op_while_device_engaged(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track)
+        self.select_layer(1)
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        volume = track.mixer_device.volume
+        volume.value = 0.75
+        params[4].value = 0.5
+        self.press("BROWSE")
+        self.fader_cc(0, 64)
+        self.fader_cc(0, 127)
+        self.release("BROWSE")
+        self.assertAlmostEqual(volume.value, 0.75)
+        self.assertAlmostEqual(params[4].value, 0.5)
+        self.assertIn(
+            "F1: BROWSE + F1 has no action", self.surface.statuses
+        )
+
+    def test_session_size_cycles_send_slot_while_device_engaged(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track, send_count=2)
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        send_a, send_b = track.mixer_device.sends
+        send_a.value = 0.0
+        send_b.value = 0.0
+        self.tap("SIZE")
+        self.assertEqual(self.controller.display_value, 2)
+        self.assertEqual(self.last_status(), "F1: Send slot 2/2 — Send B")
+        params[0].value = 0.5
+        self.press("BROWSE")
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.release("BROWSE")
+        self.assertGreater(send_b.value, 0.95)
+        self.assertAlmostEqual(send_a.value, 0.0)
+        self.assertAlmostEqual(params[0].value, 0.5)
+        # Wrapping forward returns to Send A while staying engaged.
+        self.tap("SIZE")
+        self.assertEqual(self.controller.display_value, 1)
+        self.assertEqual(self.last_status(), "F1: Send slot 1/2 — Send A")
+
+    def test_device_mode_value_scaling_reseeds_after_layer_switch(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track)
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        params[0].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(params[0].value, 0.95)
+        self.select_layer(3)
+        params[0].value = 0.5
+        self.select_layer(0)
+        # First touch after the layer switch only seeds takeover.
+        self.knob_cc(0, 0)
+        self.assertAlmostEqual(params[0].value, 0.5)
+        self.knob_cc(0, 127)
+        self.assertGreater(params[0].value, 0.95)
+
+    def test_session_fader_scaling_reseeds_after_layer_switch(self):
+        track, _device, _params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track)
+        volume = track.mixer_device.volume
+        volume.value = 0.5
+        self.fader_cc(0, 64)
+        self.fader_cc(0, 127)
+        self.assertGreater(volume.value, 0.84)
+        self.select_layer(3)
+        self.select_layer(0)
+        volume.value = 0.5
+        self.fader_cc(0, 0)
+        self.assertAlmostEqual(volume.value, 0.5)
+        self.fader_cc(0, 127)
+        self.assertGreater(volume.value, 0.8)
+
+    def test_target_unselect_is_remembered_across_layer_round_trip(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track)
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        # Short press on the active target unselects it but keeps the slot.
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.assertIn("unselected", self.last_status())
+        self.assertEqual(
+            self.surface.pad_colours[4], PadColour.DEVICE_SLOT_DIM
+        )
+        self.release("SHIFT")
+        self.select_layer(3)
+        self.select_layer(0)
+        self.press("SHIFT")
+        self.assertEqual(
+            self.surface.pad_colours[4], PadColour.DEVICE_SLOT_DIM
+        )
+        # Toggle off, then pressing again without an active target stays off.
+        self.pad_press(0)
+        self.pad_release(0)
+        self.assertEqual(self.last_status(), "F1: Track controls — Session")
+        self.pad_press(0)
+        self.pad_release(0)
+        self.assertFalse(
+            (self.last_status() or "").startswith("F1: Device controls")
+        )
+        self.release("SHIFT")
+        params[0].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertAlmostEqual(params[0].value, 0.5)
 
 
 class ShiftPriorityTests(ShiftOverlayTestCase):

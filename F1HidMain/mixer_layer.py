@@ -165,6 +165,9 @@ class MixerLayerHandler(LayerHandler):
         # never jumps a lane volume or pan.
         self._reset_mixer_scaling(faders=True, knobs=True)
 
+    def reset_knob_scaling(self):
+        self._reset_mixer_scaling(faders=False, knobs=True)
+
     def invalidate_feedback_cache(self):
         """Controller cleared helper pulses or reset the surface."""
         self._blink.invalidate()
@@ -217,6 +220,12 @@ class MixerLayerHandler(LayerHandler):
 
     def handle_fader(self, index, value, modifier):
         if not 0 <= index < LANE_COUNT:
+            return
+        effective = self._effective_modifier(modifier)
+        if effective is not None:
+            self._context.show_info(
+                "F1: %s + F%d has no action" % (effective, index + 1)
+            )
             return
         try:
             cc = max(0, min(MIDI_CC_MAX, int(value) >> 7))

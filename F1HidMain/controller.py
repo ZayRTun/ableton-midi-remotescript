@@ -167,7 +167,10 @@ class HidController:
         self._display = DisplayState(surface, clock=self._clock)
         self._layer = LAYERS[0]
         self._shift_held = False
-        self._device_control_mode = False
+        self._layer_device_memory = {
+            layer: {"engaged": False, "active_target": None}
+            for layer in DEVICE_CONTROL_MODE_LAYERS
+        }
         self._targets = DeviceTargets()
         self._target_press_started = {}
         self._target_press_cleared = set()
@@ -207,6 +210,9 @@ class HidController:
         self._context.session_highlight = session_highlight
         self._context.held_buttons = lambda: frozenset(
             self._held_buttons
+        )
+        self._context.device_control_engaged = (
+            lambda: self.device_control_mode
         )
         self._context.bridge = self._available_bridge
         self._context.log_message = self._log_message
@@ -253,7 +259,8 @@ class HidController:
 
     @property
     def device_control_mode(self):
-        return self._device_control_mode
+        memory = self._memory_for_layer()
+        return bool(memory is not None and memory["engaged"])
 
     @property
     def display_value(self):
@@ -535,49 +542,42 @@ class HidController:
 
     def _dispatch_knob(self, index, value):
         if self._device_mode_control_active():
-            self._handle_device_mode_control(index, value, False)
+            self._handle_device_mode_control(index, value)
             return
         self._dispatch_analog(index, value, knob_control, "handle_knob")
 
     def _dispatch_fader(self, index, value):
-        if self._device_mode_control_active():
-            self._handle_device_mode_control(index, value, True)
-            return
         self._dispatch_analog(index, value, fader_control, "handle_fader")
 
     def _device_mode_control_active(self):
-        return (
-            not self._shift_held
-            and self._device_control_mode
-            and self._layer in DEVICE_CONTROL_MODE_LAYERS
-            and self._active_modifier is None
-        )
+        if (
+            self._shift_held
+            or self._active_modifier is not None
+            or self._layer not in DEVICE_CONTROL_MODE_LAYERS
+            or not self.device_control_mode
+        ):
+            return False
+        declaration = self._active_declaration()
+        for name in declaration.modifier_buttons:
+            if name in self._held_buttons:
+                return False
+        return True
 
-    def _handle_device_mode_control(self, index, value, is_fader):
+    def _handle_device_mode_control(self, index, value):
         if not 0 <= index < 4:
             return
         try:
             cc = max(0, min(127, int(value) >> 7))
         except (TypeError, ValueError):
             return
-        if is_fader:
-            feedback = self._device_controls.handle_fader(
-                TrackMode.NONE,
-                None,
-                index,
-                cc,
-                self._report_status,
-                selected_device_only=True,
-            )
-        else:
-            feedback = self._device_controls.handle_knob(
-                TrackMode.NONE,
-                None,
-                index,
-                cc,
-                self._report_status,
-                selected_device_only=True,
-            )
+        feedback = self._device_controls.handle_knob(
+            TrackMode.NONE,
+            None,
+            index,
+            cc,
+            self._report_status,
+            selected_device_only=True,
+        )
         if feedback is None:
             return
         self._display.show(feedback.display_value)
@@ -750,22 +750,7 @@ class HidController:
 
     def _select_layer(self, layer):
         if layer == self._layer:
-            if (
-                layer in DEVICE_CONTROL_MODE_LAYERS
-                and self._device_control_mode
-            ):
-                self._device_control_mode = False
-                self._device_controls.reset_value_scaling()
-                self._show_layer_number()
-                self._show_info(
-                    "F1: Track controls — %s"
-                    % LAYER_DISPLAY_NAMES[layer]
-                )
-                self._render_feedback()
-                self._refresh_display()
-                return
-            self._show_layer_number()
-            self._render_feedback()
+            self._toggle_current_layer_device_mode(layer)
             return
         previous = self._handlers[self._layer]
         # A layer change cancels uncommitted holds and drafts, releases
@@ -777,11 +762,11 @@ class HidController:
         self._clear_flash_pulses()
         self._release_bridge_notes()
         self._clear_held_input_state()
-        self._device_control_mode = False
-        self._device_controls.reset_value_scaling()
+        self._device_controls.reseed_value_scaling()
         self._target_press_started.clear()
         self._target_press_cleared.clear()
         self._layer = layer
+        self._restore_layer_device_memory()
         handler = self._handlers[layer]
         handler.on_layer_activated()
         self._refresh_overlay_device_context()
@@ -790,13 +775,81 @@ class HidController:
         self._render_feedback()
         self._refresh_display()
 
+    def _toggle_current_layer_device_mode(self, layer):
+        memory = self._memory_for_layer(layer)
+        if memory is None:
+            self._show_layer_number()
+            self._render_feedback()
+            return
+        if memory["engaged"]:
+            memory["engaged"] = False
+            self._device_controls.reseed_value_scaling()
+            self._reset_active_lane_knob_scaling()
+            self._show_layer_number()
+            self._show_info(
+                "F1: Track controls — %s" % LAYER_DISPLAY_NAMES[layer]
+            )
+            self._render_feedback()
+            self._refresh_display()
+            return
+        stored = memory["active_target"]
+        if stored is not None and self._targets.slot(stored) is not None:
+            self._targets.select(stored)
+            memory["engaged"] = True
+            self._device_controls.reseed_value_scaling()
+            self._sync_device_target_override()
+            self._show_layer_number()
+            self._show_info(
+                "F1: Device controls — %s" % LAYER_DISPLAY_NAMES[layer]
+            )
+            self._render_feedback()
+            self._refresh_display()
+            return
+        self._show_layer_number()
+        self._render_feedback()
+
+    def _reset_active_lane_knob_scaling(self):
+        resetter = getattr(
+            self._active_handler(), "reset_knob_scaling", None
+        )
+        if callable(resetter):
+            safe_call(resetter)
+
+    def _memory_for_layer(self, layer=None):
+        layer = self._layer if layer is None else layer
+        return self._layer_device_memory.get(layer)
+
+    def _remember_current_layer_target(self):
+        memory = self._memory_for_layer()
+        if memory is not None:
+            memory["active_target"] = self._targets.active_index
+
+    def _forget_target_slot(self, slot):
+        for memory in self._layer_device_memory.values():
+            if memory["active_target"] == slot:
+                memory["active_target"] = None
+
+    def _restore_layer_device_memory(self):
+        memory = self._memory_for_layer()
+        if memory is None:
+            return
+        stored = memory["active_target"]
+        if stored is not None and self._targets.slot(stored) is not None:
+            self._targets.select(stored)
+        else:
+            self._targets.deactivate()
+            memory["active_target"] = None
+
     def _show_layer_number(self):
         self._display.show(LAYERS.index(self._layer) + 1)
 
     # -- SHIFT overlay: device targets and parameter banks ----------------
 
     def _clear_device_target_from_layer(self):
+        slot = self._targets.active_index
         if self._targets.clear_active():
+            if slot is not None:
+                self._forget_target_slot(slot)
             self._sync_device_target_override()
 
     def _device_target_available(self, target):
@@ -817,6 +870,7 @@ class HidController:
             if not self._device_target_available(target):
                 was_active = self._targets.active_index == slot
                 self._targets.clear(slot)
+                self._forget_target_slot(slot)
                 cleared.append((slot, was_active))
         if not cleared:
             return False
@@ -989,11 +1043,13 @@ class HidController:
         return True
 
     def _enter_device_control_mode_if_needed(self):
-        if self._layer not in DEVICE_CONTROL_MODE_LAYERS:
+        memory = self._memory_for_layer()
+        if memory is None:
             return
-        if not self._device_control_mode:
-            self._device_control_mode = True
-            self._device_controls.reset_value_scaling()
+        if not memory["engaged"]:
+            memory["engaged"] = True
+            self._device_controls.reseed_value_scaling()
+        self._remember_current_layer_target()
 
     def _current_live_context_device(self):
         """Resolve the current layer's Live device, ignoring target locks."""
@@ -1096,6 +1152,7 @@ class HidController:
             # Short press on the active target toggles it off while keeping
             # the slot stored, returning control to the current device.
             self._targets.deactivate()
+            self._remember_current_layer_target()
             self._sync_device_target_override()
             self._refresh_overlay_device_context()
             if not self._show_track_number_for(
@@ -1111,6 +1168,7 @@ class HidController:
             return
         if not self._targets.select(slot):
             return
+        self._remember_current_layer_target()
         self._sync_device_target_override()
         self._refresh_overlay_device_context()
         target = self._targets.slot(slot)
@@ -1137,6 +1195,7 @@ class HidController:
         if target is None:
             return
         self._targets.clear(slot)
+        self._forget_target_slot(slot)
         self._sync_device_target_override()
         self._refresh_overlay_device_context()
         active = self._targets.active_target
@@ -1495,10 +1554,7 @@ class HidController:
             safe_call(handler.display_hold, default=False)
         )
         self._display.set_hold(hold)
-        if (
-            self._device_control_mode
-            and self._layer in DEVICE_CONTROL_MODE_LAYERS
-        ):
+        if self.device_control_mode:
             idle = self._device_controls.bank_number or None
         else:
             idle = safe_call(handler.display_idle_value, default=None)
@@ -1521,7 +1577,8 @@ class HidController:
         """Drop held state and clear output (disconnect cleanup)."""
         self._active_handler().on_layer_deactivated()
         self._shift_held = False
-        self._device_control_mode = False
+        for memory in self._layer_device_memory.values():
+            memory["engaged"] = False
         self._target_press_started.clear()
         self._target_press_cleared.clear()
         self._display.set_hold(False)
@@ -1585,10 +1642,7 @@ class HidController:
         # The SHIFT overlay is exclusive: layer ticks must not repaint their
         # pads over it while SHIFT is held.
         self._active_handler().tick()
-        if (
-            self._device_control_mode
-            and self._layer in DEVICE_CONTROL_MODE_LAYERS
-        ):
+        if self.device_control_mode:
             self._validate_device_targets()
             self._refresh_device_mode_context(force=False)
         self._refresh_display()

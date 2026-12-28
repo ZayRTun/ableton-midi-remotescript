@@ -276,6 +276,8 @@ class LayerContext:
         # Currently held button names (layers detect how many modifier
         # buttons are held for combo gestures).
         self.held_buttons: Callable[[], frozenset] = frozenset
+        # Whether the active layer's device-control mode is engaged.
+        self.device_control_engaged: Callable[[], bool] = lambda: False
         # F1Bridge access for Sequencer audition notes; returns the
         # available F1Bridge or None. Log callback for diagnostics.
         self.bridge: Callable[[], object] = lambda: None
