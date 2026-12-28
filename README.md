@@ -21,9 +21,14 @@ macOS.
   parameter-bank pads 1–8, and S1–S4 lane track selection: selecting a track
   focuses its playing MIDI clip (so Keys/Steps follows it after SHIFT
   release), arms that track exclusively, and shows only the selected lane's
-  S LED while SHIFT is held. Selecting a target or bank in Session/Mixer
-  switches K/F into device-control mode until the active layer pad is
-  pressed again. Drum voice pick cycles all voices at a held unedited step
+  S LED while SHIFT is held. Session and Mixer/Track each remember their own
+  device-control mode and active target in-session: selecting a target or
+  bank enters it, pressing the current layer pad in the overlay toggles it
+  off or on, and the BROWSE LED is the mode lamp. While engaged, knobs drive
+  the locked device's bank positions 1–4, faders stay lane volume, and
+  BROWSE+knob keeps the layer's default knob job (send or pan); overlay
+  layer pads show which layers will restore device-control mode. Drum voice
+  pick cycles all voices at a held unedited step
   starting from the active voice and auditions only the selected voice.
   Empty MIDI slot creation in Session also arms that track exclusively.
   Install it as a separate Control Surface row with Input

@@ -8,11 +8,11 @@ Session mode, Track/Device mode) are history only.
 ## Controller Layers
 
 **Session layer**:
-The layer whose pads are the **Clip Grid** and whose knobs and faders mix the lanes: knobs control lane sends for the active **Send Slot**, faders control **Lane Volume**. With a **Device Target** engaged, the knobs and faders drive that device instead.
+The layer whose pads are the **Clip Grid** and whose knobs and faders mix the lanes: by default knobs control lane sends for the active **Send Slot** and faders control **Lane Volume**. In **Device-control mode**, knobs drive the active **Device Target**'s **Parameter Bank** positions 1-4, faders stay **Lane Volume**, and holding BROWSE returns the knobs to lane sends; the BROWSE LED is the mode lamp. The layer remembers its own device-control engagement and active target in-session.
 _Avoid_: Session mode, Session page
 
 **Mixer/Track layer**:
-The layer whose pads are the **Track Controls** columns and whose knobs and faders mix the lanes: knobs control **Lane Pan**, faders control **Lane Volume**. The hardware display shows "Mixer/Track".
+The layer whose pads are the **Track Controls** columns and whose knobs and faders mix the lanes: by default knobs control **Lane Pan** and faders control **Lane Volume**. In **Device-control mode**, knobs drive the active **Device Target**'s **Parameter Bank** positions 1-4, faders stay **Lane Volume**, and holding BROWSE returns the knobs to lane pan; the BROWSE LED is the mode lamp. The layer remembers its own device-control engagement and active target in-session. The hardware display shows "Mixer/Track".
 _Avoid_: Mixer layer, Track/Device mode
 
 **Device layer**:
@@ -24,8 +24,12 @@ The layer hosting **Keys mode** and **Steps mode**.
 _Avoid_: Keys page, Steps page
 
 **SHIFT overlay**:
-The layer menu shown while SHIFT is held: the top pad row selects the layer, the second row holds the four **Device Targets**, the bottom two rows select **Parameter Banks**, and S1-S4 select window tracks.
+The layer menu shown while SHIFT is held: the top pad row selects the layer (its pads show each layer's **Device-control mode** engagement), the second row holds the four **Device Targets**, the bottom two rows select **Parameter Banks**, and S1-S4 select window tracks.
 _Avoid_: session overlay, layer menu overlay
+
+**Device-control mode**:
+A per-layer mode of the Session and Mixer/Track layers in which the knobs drive the active **Device Target**'s **Parameter Bank** positions 1-4 instead of lane knobs, while faders stay **Lane Volume** and holding BROWSE restores the layer's default knob job (lane send in Session, lane pan in Mixer/Track). Selecting a target or bank in the **SHIFT overlay** engages it, and pressing the current layer's pad there toggles it on (when a target is active) or off. The BROWSE LED is bright while engaged, and overlay layer pads show which layers will restore it. Each layer remembers its own engagement and active target in-session only (reset on script reload).
+_Avoid_: device mode, device controls mode, track-controls override
 
 **Lane**:
 One of the four vertical track columns of the Session window, aligned across the pads, knobs, faders, and stop buttons.
@@ -41,7 +45,7 @@ The Mixer/Track layer pad layout: four lane columns of Arm, Solo, **Track Activa
 _Avoid_: Track Controls layer
 
 **Device Target**:
-A locked track/device pair, captured from the current context device into a SHIFT overlay slot. While a target is the active one, the Sequencer and Device layer knobs and faders follow its device.
+A locked track/device pair, captured from the current context device into a SHIFT overlay slot. While a target is the active one, the Sequencer and Device layer knobs and faders follow its device, and **Device-control mode** in Session and Mixer/Track drives its parameter banks.
 
 ## Session Window
 
