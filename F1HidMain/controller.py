@@ -259,8 +259,7 @@ class HidController:
 
     @property
     def device_control_mode(self):
-        memory = self._memory_for_layer()
-        return bool(memory is not None and memory["engaged"])
+        return self._layer_device_mode_engaged()
 
     @property
     def display_value(self):
@@ -818,6 +817,10 @@ class HidController:
     def _memory_for_layer(self, layer=None):
         layer = self._layer if layer is None else layer
         return self._layer_device_memory.get(layer)
+
+    def _layer_device_mode_engaged(self, layer=None):
+        memory = self._memory_for_layer(layer)
+        return bool(memory is not None and memory["engaged"])
 
     def _remember_current_layer_target(self):
         memory = self._memory_for_layer()
@@ -1418,13 +1421,12 @@ class HidController:
             # Global SHIFT overlay: layer row, device-target row, bank rows.
             for index, layer in enumerate(LAYERS):
                 if layer == self._layer:
-                    self._surface.set_pad_colour(
-                        index, LAYER_PAD_COLOURS[layer]
-                    )
+                    colour = LAYER_PAD_COLOURS[layer]
+                elif self._layer_device_mode_engaged(layer):
+                    colour = PadColour.WHITE
                 else:
-                    self._surface.set_pad_colour(
-                        index, LAYER_PAD_DIM_COLOURS[layer]
-                    )
+                    colour = LAYER_PAD_DIM_COLOURS[layer]
+                self._surface.set_pad_colour(index, colour)
             target_base = len(LAYERS)
             for slot in range(TARGET_COUNT):
                 target = self._targets.slot(slot)

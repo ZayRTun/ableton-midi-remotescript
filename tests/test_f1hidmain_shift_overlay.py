@@ -949,6 +949,124 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertAlmostEqual(params[0].value, 0.5)
 
 
+class DeviceModeVisibilityTests(ShiftOverlayTestCase):
+    def engage_current_layer_with_target(self):
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+
+    def test_browse_lamp_follows_active_layer_device_mode_memory(self):
+        track, _device, _params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track, send_count=1)
+        self.assertTrue(self.surface.is_off("BROWSE"))
+        self.engage_current_layer_with_target()
+        self.assertTrue(self.surface.is_bright("BROWSE"))
+        # Switching to the default Mixer/Track layer turns the lamp off,
+        # and returning restores Session's engaged lamp.
+        self.select_layer(1)
+        self.assertTrue(self.surface.is_off("BROWSE"))
+        self.select_layer(0)
+        self.assertTrue(self.surface.is_bright("BROWSE"))
+        # Mixer/Track remembers its own engagement independently.
+        self.select_layer(1)
+        self.engage_current_layer_with_target()
+        self.assertTrue(self.surface.is_bright("BROWSE"))
+        # Toggling Session device mode off turns the lamp off while
+        # Mixer/Track's memory keeps its own lamp bright when restored.
+        self.select_layer(0)
+        self.press("SHIFT")
+        self.pad_press(0)
+        self.pad_release(0)
+        self.release("SHIFT")
+        self.assertTrue(self.surface.is_off("BROWSE"))
+        self.select_layer(1)
+        self.assertTrue(self.surface.is_bright("BROWSE"))
+
+    def test_browse_lamp_held_modifier_override_with_device_mode(self):
+        track, _device, _params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track, send_count=1)
+        # Default mode: bright only while the modifier is held.
+        self.press("BROWSE")
+        self.assertTrue(self.surface.is_bright("BROWSE"))
+        self.release("BROWSE")
+        self.assertTrue(self.surface.is_off("BROWSE"))
+        # Engaged mode: bright at rest, and stays bright through a held
+        # and consumed BROWSE gesture.
+        self.engage_current_layer_with_target()
+        self.assertTrue(self.surface.is_bright("BROWSE"))
+        self.press("BROWSE")
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertTrue(self.surface.is_bright("BROWSE"))
+        self.release("BROWSE")
+        self.assertTrue(self.surface.is_bright("BROWSE"))
+
+    def test_overlay_layer_pads_indicate_engaged_layers_while_shift_held(self):
+        track, _device, _params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track, send_count=1)
+        self.engage_current_layer_with_target()
+        # Session active and engaged: its pad stays the normal active
+        # colour; unengaged layers stay dim.
+        self.press("SHIFT")
+        self.assertEqual(
+            self.surface.pad_colours[0], PadColour.LAYER_SESSION
+        )
+        self.assertEqual(
+            self.surface.pad_colours[1], PadColour.LAYER_MIXER_DIM
+        )
+        self.release("SHIFT")
+        # With Mixer/Track active and default, Session's engaged state
+        # shows a distinct pad state while Mixer/Track stays active.
+        self.select_layer(1)
+        self.press("SHIFT")
+        self.assertEqual(
+            self.surface.pad_colours[0], PadColour.WHITE
+        )
+        self.assertEqual(
+            self.surface.pad_colours[1], PadColour.LAYER_MIXER
+        )
+        self.assertEqual(
+            self.surface.pad_colours[2], PadColour.LAYER_DEVICE_DIM
+        )
+        self.assertEqual(
+            self.surface.pad_colours[3], PadColour.LAYER_SEQUENCER_DIM
+        )
+        # Engaging Mixer/Track from the open overlay keeps its active pad
+        # colour while Session remains indicated as engaged.
+        self.pad_press(4)
+        self.pad_release(4)
+        self.assertEqual(
+            self.surface.pad_colours[0], PadColour.WHITE
+        )
+        self.assertEqual(
+            self.surface.pad_colours[1], PadColour.LAYER_MIXER
+        )
+        self.release("SHIFT")
+        # With Device active, both engaged layers are indicated.
+        self.select_layer(2)
+        self.press("SHIFT")
+        self.assertEqual(
+            self.surface.pad_colours[0], PadColour.WHITE
+        )
+        self.assertEqual(
+            self.surface.pad_colours[1], PadColour.WHITE
+        )
+        self.assertEqual(
+            self.surface.pad_colours[2], PadColour.LAYER_DEVICE
+        )
+        self.assertEqual(
+            self.surface.pad_colours[3], PadColour.LAYER_SEQUENCER_DIM
+        )
+        self.release("SHIFT")
+
+
 class ShiftPriorityTests(ShiftOverlayTestCase):
     def test_shift_cancels_held_step_draft_without_writing_clip(self):
         track, _device, _params = make_track(
