@@ -434,6 +434,9 @@ class LiveBackend(Protocol):
 
     def song_is_playing(self) -> bool: ...
 
+    def song_set_key(self) -> str:
+        """Per-Set persistence identity: file path, else Set name."""
+
     def song_tempo(self) -> float: ...
 
     def song_current_time(self) -> float: ...
@@ -1634,6 +1637,15 @@ class LomLiveBackend:
         except Exception:
             return False
         return True
+
+    def song_set_key(self) -> str:
+        """Per-Set persistence identity: the Set's file path, else its
+        name, else "" (unsaved Sets share one bucket)."""
+        path = _safe_attribute(self._song, "file_path", "")
+        if path:
+            return str(path)
+        name = _safe_attribute(self._song, "name", "")
+        return "" if name is None else str(name)
 
     def song_is_playing(self) -> bool:
         try:

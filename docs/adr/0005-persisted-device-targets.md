@@ -10,12 +10,17 @@ per lock after the set itself is already reloaded.
 
 ## Decision
 
-Device targets and device-control memory persist to a small JSON file
-(`device_targets.json`) next to the script, written through on every
-target or engagement mutation and resolved by NAME at startup: the first
-regular track whose name matches, then the first device with that name
-in the track's device tree (depth-first, matching the overlay's device
-cycling). Unresolvable slots, and the engagement that referenced them,
+Device targets and device-control memory persist per Live Set to a
+small JSON file (`device_targets.json`) next to the script, written
+through on every target or engagement mutation. The Set identity is
+the Set's file path, falling back to its name, falling back to one
+shared bucket for unsaved Sets (`Song.file_path`/`Song.name`, both
+read-only and empty while unsaved). A Set's state resolves by NAME at
+startup: the first regular track whose name matches, then the first
+device with that name in the track's device tree (depth-first,
+matching the overlay's device cycling). Version 1 files held one
+global state; the Set that first loads one inherits it and the next
+save rewrites the file per-Set. Unresolvable slots, and the engagement that referenced them,
 drop silently on restore (same semantics as an explicit unselect); the
 stale-target cleanup governs the rest of the session. Corrupt or
 version-mismatched files start clean. Each slot also persists the
@@ -29,6 +34,11 @@ persist together, so a restart restores the whole jam setup.
 
 - Two tracks or devices with identical names resolve to the first match;
   renaming a track or device drops its lock on the next restart.
+- The store grows one small entry per Set that ever locked a target;
+  deleting the file while Live is closed resets everything.
+- "Save As" starts a new Set identity: the copy keeps working from the
+  in-memory state and its next lock change persists under the new file
+  path; the old Set keeps its own entry.
 - Saves are best-effort and never raise into the control-surface loop
   (same policy as the settings store, ADR 0002).
 - This supersedes the "Memory is in-session only and resets on script

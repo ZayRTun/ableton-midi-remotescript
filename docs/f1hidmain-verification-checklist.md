@@ -384,7 +384,11 @@ headless tests.
   come back (renamed or deleted tracks drop their locks silently;
   corrupt files start clean). The locked target's parameter bank rides
   the lock: after a restart the knobs grab the same bank parameters as
-  before (unlocked devices keep in-session bank memory only).
+  before (unlocked devices keep in-session bank memory only). Locks are
+  per Live Set (Set file path, else Set name): open a different project
+  with the same track names and it starts with no inherited locks;
+  reopen the first Set and its locks return (unsaved Sets share one
+  bucket).
 - [ ] **Hardware-only (real F1):** control split and mode lamp in the overlay
   layers. While Session or Mixer/Track device-control mode is engaged, plain
   K1-K4 drive the active target/current device bank positions 1-4, F1-F4

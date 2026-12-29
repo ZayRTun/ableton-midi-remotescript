@@ -38,7 +38,6 @@ from .device_controls import (
     parameter_bank_status_message,
 )
 from .device_targets import DeviceTarget, DeviceTargets, TARGET_COUNT
-from .target_store import STORE_VERSION
 from .recording import (
     DEFAULT_RECORD_QUANTIZATION,
     RECORD_FAILED_MESSAGE,
@@ -913,7 +912,11 @@ class HidController:
         """
         if self._target_store is None:
             return
-        data = safe_call(self._target_store.load, default=None)
+        data = safe_call(
+            self._target_store.load_set,
+            self._target_set_key(),
+            default=None,
+        )
         if not isinstance(data, dict):
             return
         slots = data.get("targets")
@@ -994,6 +997,11 @@ class HidController:
             return index
         return None
 
+    def _target_set_key(self):
+        """Per-Set persistence identity (backend Song.file_path/name)."""
+        key = safe_call(self._backend.song_set_key, default="")
+        return "" if key is None else str(key)
+
     def _persist_device_target_state(self):
         """Write-through of slots, shared lock and layer memory."""
         if self._target_store is None:
@@ -1022,9 +1030,9 @@ class HidController:
                 "active_target": memory.active_target,
             }
         safe_call(
-            self._target_store.save,
+            self._target_store.save_set,
+            self._target_set_key(),
             {
-                "version": STORE_VERSION,
                 "targets": slots,
                 "shared_active_target": self._shared_active_target,
                 "layers": layers,

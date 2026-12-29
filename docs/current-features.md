@@ -942,9 +942,11 @@ Variation, Strum, Voicing Tilt, Settings Menu).
 
 - **Session/Mixer device-control mode (ADR 0004, ADR 0005):** the Session
   and Mixer/Track layers each remember their own device-control engagement
-  and active **Device Target**, and both persist across Live restarts by
-  track/device name (`device_targets.json` next to the script; renamed or
-  deleted tracks drop their locks silently, corrupt files start clean).
+  and active **Device Target**, and both persist per Live Set across
+  restarts by track/device name (`device_targets.json` next to the
+  script, keyed by the Set's file path or name; renamed or deleted
+  tracks drop their locks silently, corrupt files start clean, other
+  Sets never inherit a Set's locks).
   Selecting a target or bank pad in the SHIFT overlay enters
   device-control mode for the active layer; pressing the current layer's
   pad in the overlay toggles it off, or on again when a target is active;

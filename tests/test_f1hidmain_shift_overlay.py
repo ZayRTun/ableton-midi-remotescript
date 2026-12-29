@@ -6,6 +6,7 @@ Miss key/fader device-control mode in Session/Mixer, SHIFT priority over a
 held step, and stale target cleanup.
 """
 
+import json
 import os
 import tempfile
 import unittest
@@ -61,7 +62,12 @@ def make_track(name, device_name, parameter_count=8):
 
 class ShiftOverlayTestCase(unittest.TestCase):
     def make_controller(
-        self, tracks, selected_track=None, send_count=0, target_store=None
+        self,
+        tracks,
+        selected_track=None,
+        send_count=0,
+        target_store=None,
+        set_name="",
     ):
         self.tracks = list(tracks)
         for track in self.tracks:
@@ -72,7 +78,9 @@ class ShiftOverlayTestCase(unittest.TestCase):
             for index in range(send_count)
         ]
         self.song = FakeSong(
-            tracks=self.tracks, return_tracks=return_tracks
+            tracks=self.tracks,
+            return_tracks=return_tracks,
+            set_name=set_name,
         )
         if selected_track is not None:
             self.song.select_track(selected_track)
@@ -1394,6 +1402,106 @@ class DeviceTargetPersistenceTests(ShiftOverlayTestCase):
                 "the locked target's bank did not survive the restart",
             )
             self.assertAlmostEqual(fresh_params_b[0].value, 0.5)
+
+    def test_targets_are_persisted_per_set(self):
+        track_a, _device_a, _params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, _params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            # Set A: lock Track B's device.
+            self.make_controller(
+                [track_a, track_b],
+                selected_track=track_b,
+                target_store=self.make_store(directory),
+                set_name="Set A",
+            )
+            self.press("SHIFT")
+            self.pad_tap(4)
+            self.release("SHIFT")
+            # A different project with the same track names must not
+            # inherit Set A's locks.
+            other_a, _other_device_a, _other_params_a = make_track(
+                "Track A", "Device A", parameter_count=8
+            )
+            other_b, _other_device_b, _other_params_b = make_track(
+                "Track B", "Device B", parameter_count=8
+            )
+            self.make_controller(
+                [other_a, other_b],
+                selected_track=other_a,
+                target_store=self.make_store(directory),
+                set_name="Set B",
+            )
+            self.assertIsNone(self.controller.device_targets.slot(0))
+            # Reopening Set A restores its own locks.
+            fresh_a, _fresh_device_a, _fresh_params_a = make_track(
+                "Track A", "Device A", parameter_count=8
+            )
+            fresh_b, fresh_device_b, _fresh_params_b = make_track(
+                "Track B", "Device B", parameter_count=8
+            )
+            self.make_controller(
+                [fresh_a, fresh_b],
+                selected_track=fresh_a,
+                target_store=self.make_store(directory),
+                set_name="Set A",
+            )
+            restored = self.controller.device_targets.slot(0)
+            self.assertIsNotNone(restored)
+            self.assertEqual(restored.track_name, "Track B")
+            self.assertIs(restored.device, fresh_device_b)
+
+    def test_v1_store_migrates_into_the_loading_set(self):
+        track_a, _device_a, _params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, _params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            # A v1 file held one global state; the Set that first loads
+            # it inherits it, and the next save rewrites the file in v2.
+            path = os.path.join(directory, "device_targets.json")
+            with open(path, "w") as handle:
+                json.dump(
+                    {
+                        "version": 1,
+                        "targets": [
+                            {
+                                "track": "Track B",
+                                "device": "Device B",
+                                "bank": 0,
+                            },
+                            None,
+                            None,
+                            None,
+                        ],
+                        "shared_active_target": 0,
+                        "layers": {
+                            "SESSION": {
+                                "engaged": False,
+                                "active_target": None,
+                            },
+                            "MIXER": {
+                                "engaged": False,
+                                "active_target": None,
+                            },
+                        },
+                    },
+                    handle,
+                )
+            self.make_controller(
+                [track_a, track_b],
+                selected_track=track_a,
+                target_store=self.make_store(directory),
+                set_name="Set A",
+            )
+            restored = self.controller.device_targets.slot(0)
+            self.assertIsNotNone(restored)
+            self.assertEqual(restored.track_name, "Track B")
 
     def test_stale_persisted_target_drops_on_restart(self):
         track_a, _device_a, _params_a = make_track(
