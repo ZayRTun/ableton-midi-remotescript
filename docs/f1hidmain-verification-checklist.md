@@ -401,9 +401,10 @@ headless tests.
   device-control mode never jumps a device parameter or lane value on first
   touch. `SIZE` keeps cycling the Send Slot in Session (default and
   device-control mode); BROWSE+pad scene launch and CAPTURE/REVERSE pad
-  modifiers stay unchanged; BROWSE+fader is a safe no-op with status in both
-  Session and Mixer/Track (Mixer/Track BROWSE+fader previously moved lane
-  volume), as are other undefined modifier combos.
+  modifiers stay unchanged; BROWSE+fader is a safe no-op (best-effort status
+  on the 40 ms control-status floor) in both Session and Mixer/Track
+  (Mixer/Track BROWSE+fader previously moved lane volume), as are other
+  undefined modifier combos.
 - [ ] Pressing SHIFT while a step pad is held cancels/discards the uncommitted
   step draft/audition and shows the overlay; releasing the held step while
   SHIFT is held does not write to the clip; after release, the step is not
@@ -447,7 +448,7 @@ headless tests.
   live. Holding `BROWSE` + knob rides the lane send to the active Send Slot,
   and `SIZE` tap still cycles Send Slots (aim the slot, then BROWSE+knob).
   `BROWSE`+pad scene launch and `CAPTURE`/`REVERSE` clip-grid modifiers keep
-  working; `BROWSE`+fader stays a safe no-op with status.
+  working; `BROWSE`+fader stays a safe no-op (best-effort status).
 - [ ] **Hardware-only (real F1):** Session device-control memory and BROWSE
   mode lamp. With Session device-control mode engaged, the BROWSE LED is
   bright at rest (off at rest when default; bright while held as a modifier)

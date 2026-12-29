@@ -204,11 +204,6 @@ class SessionLayerHandler(LaneMixingMixin, LayerHandler):
         self.render_pads(self._context.surface)
         self.render_bottom_leds(self._context.surface)
 
-    def release_holds(self):
-        # A layer change drops the value-scaling positions so re-entry
-        # never jumps a lane send or volume.
-        self._reset_mixer_scaling(faders=True, knobs=True)
-
     def invalidate_feedback_cache(self):
         """Controller cleared helper pulses or reset the surface."""
         self._blink.invalidate()

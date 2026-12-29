@@ -162,11 +162,6 @@ class MixerLayerHandler(LaneMixingMixin, LayerHandler):
         # the beat, so re-render from a fresh snapshot on every tick.
         self.refresh()
 
-    def release_holds(self):
-        # A layer change drops the value-scaling positions so re-entry
-        # never jumps a lane volume or pan.
-        self._reset_mixer_scaling(faders=True, knobs=True)
-
     def invalidate_feedback_cache(self):
         """Controller cleared helper pulses or reset the surface."""
         self._blink.invalidate()

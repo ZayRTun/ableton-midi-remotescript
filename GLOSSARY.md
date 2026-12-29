@@ -86,7 +86,7 @@ The Track Controls pad that selects its lane's track in Live and makes it the cu
 One send bus of Live's return tracks selected in the Session layer for K1-K4 to control on the visible lane tracks.
 
 **Lane Pan**:
-The panning position of a lane's visible track, adjusted by holding that lane's S button and turning the encoder in the Mixer/Track layer.
+The panning position of a lane's visible track, controlled by that lane's knob in the Mixer/Track layer.
 _Avoid_: Pan knob
 
 **Lane Volume**:

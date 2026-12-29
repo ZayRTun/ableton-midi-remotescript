@@ -556,7 +556,7 @@ class DeviceTargetTests(ShiftOverlayTestCase):
 
 
 class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
-    def test_session_target_selection_enters_and_layer_pad_toggles_device_mode(self):
+    def test_session_target_selection_enters_and_layer_pad_toggles_device_control_mode(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=16
         )
@@ -618,7 +618,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertGreater(send.value, 0.95)
         self.assertAlmostEqual(params[0].value, 0.5)
 
-    def test_mixer_bank_selection_enters_device_mode_and_layer_leave_restores(self):
+    def test_mixer_bank_selection_enters_device_control_mode_and_layer_leave_restores(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=16
         )
@@ -674,12 +674,12 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
             params_b[0].value = 0.5
             params_a[4].value = 0.5
             params_b[4].value = 0.5
-            self.knob(0, 8191)
-            self.knob(0, 16383)
+            self.knob_cc(0, 64)
+            self.knob_cc(0, 127)
             self.assertGreater(params_a[0].value, 0.95)
             self.assertAlmostEqual(params_b[0].value, 0.5)
-            self.fader(0, 8191)
-            self.fader(0, 16383)
+            self.fader_cc(0, 64)
+            self.fader_cc(0, 127)
             self.assertGreater(params_a[4].value, 0.95)
             self.assertAlmostEqual(params_b[4].value, 0.5)
 
@@ -713,6 +713,39 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertGreater(params_a[4].value, 0.95)
         self.assertAlmostEqual(params_b[4].value, 0.5)
 
+    def test_device_target_lock_survives_session_bank_pad_selection(self):
+        track_a, _device_a, params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        self.make_controller([track_a, track_b], selected_track=track_a)
+        self.select_layer(2)  # Device
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        # A Session visit that selects a parameter bank must not
+        # discard the Device-layer target lock.
+        self.press("SHIFT")
+        self.pad_tap(0)  # Session
+        self.pad_tap(8)  # parameter bank 1
+        self.release("SHIFT")
+        self.select_layer(2)  # Device
+        self.song.select_track(track_b)
+        self.controller.handle(Refresh())
+        params_a[0].value = 0.5
+        params_b[0].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(
+            params_a[0].value,
+            0.95,
+            "bank-pad selection dropped the Device-layer target lock",
+        )
+        self.assertAlmostEqual(params_b[0].value, 0.5)
+
     def test_session_browse_knob_takeover_reseeds_on_same_layer_entry(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=8
@@ -733,10 +766,17 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.knob_cc(0, 64)
         self.knob_cc(0, 127)
         self.assertGreater(params[0].value, 0.95)
+        # The lane send was ridden high before the mode switch; an
+        # external Live-side change drops it back to zero. The re-seed
+        # must clear the stale lane takeover position so BROWSE+K can
+        # pick the send up again instead of ignoring the knob.
+        send.value = 0.0
         self.press("BROWSE")
-        self.knob_cc(0, 10)
-        self.assertGreater(send.value, 0.95)
+        self.knob_cc(0, 64)
+        self.assertAlmostEqual(send.value, 0.0)
+        self.knob_cc(0, 127)
         self.release("BROWSE")
+        self.assertGreater(send.value, 0.9)
 
     def test_mixer_browse_knob_takeover_reseeds_on_layer_pad_reengage(self):
         track, _device, params = make_track(
@@ -767,10 +807,16 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.knob_cc(0, 64)
         self.knob_cc(0, 127)
         self.assertGreater(params[0].value, 0.95)
+        # The default-mode pan ride left the lane takeover latched high;
+        # the layer-pad re-engage must re-seed it so BROWSE+K can pick
+        # the pan up from an externally reset value.
+        pan.value = 0.0
         self.press("BROWSE")
-        self.knob_cc(0, 10)
-        self.assertGreater(pan.value, 0.9)
+        self.knob_cc(0, 64)
+        self.assertAlmostEqual(pan.value, 0.0)
+        self.knob_cc(0, 127)
         self.release("BROWSE")
+        self.assertGreater(pan.value, 0.9)
 
     def test_device_layer_takeover_keeps_positions_across_layer_switch(self):
         track, _device, params = make_track(
@@ -788,7 +834,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.knob_cc(0, 0)
         self.assertAlmostEqual(params[0].value, 0.0)
 
-    def test_layer_round_trip_restores_session_device_mode_and_active_target(self):
+    def test_layer_round_trip_restores_session_device_control_mode_and_active_target(self):
         track_a, _device_a, params_a = make_track(
             "Track A", "Device A", parameter_count=8
         )
@@ -855,7 +901,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertGreater(params_b[0].value, 0.95)
         self.assertAlmostEqual(params_a[0].value, 0.5)
 
-    def test_session_fader_stays_lane_volume_while_device_mode_engaged(self):
+    def test_session_fader_stays_lane_volume_while_device_control_mode_engaged(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=16
         )
@@ -872,7 +918,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertGreater(volume.value, 0.84)
         self.assertAlmostEqual(params[4].value, 0.5)
 
-    def test_mixer_fader_stays_lane_volume_while_device_mode_engaged(self):
+    def test_mixer_fader_stays_lane_volume_while_device_control_mode_engaged(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=16
         )
@@ -953,9 +999,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertIn(
             "F1: BROWSE + F1 has no action", self.surface.statuses
         )
-        self.assertIn(
-            "F1: BROWSE + F1 has no action", self.surface.control_statuses
-        )
+
 
     def test_mixer_browse_plus_fader_is_safe_no_op_while_device_engaged(self):
         track, _device, params = make_track(
@@ -979,9 +1023,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertIn(
             "F1: BROWSE + F1 has no action", self.surface.statuses
         )
-        self.assertIn(
-            "F1: BROWSE + F1 has no action", self.surface.control_statuses
-        )
+
 
     def test_session_size_cycles_send_slot_while_device_engaged(self):
         track, _device, params = make_track(
@@ -1011,7 +1053,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertEqual(self.controller.display_value, 1)
         self.assertEqual(self.last_status(), "F1: Send slot 1/2 — Send A")
 
-    def test_device_mode_value_scaling_reseeds_after_layer_switch(self):
+    def test_device_control_mode_value_scaling_reseeds_after_layer_switch(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=8
         )
@@ -1098,7 +1140,7 @@ class DeviceModeVisibilityTests(ShiftOverlayTestCase):
         self.pad_release(4)
         self.release("SHIFT")
 
-    def test_browse_lamp_follows_active_layer_device_mode_memory(self):
+    def test_browse_lamp_follows_active_layer_device_control_mode_memory(self):
         track, _device, _params = make_track(
             "Track", "Device", parameter_count=8
         )
@@ -1127,7 +1169,7 @@ class DeviceModeVisibilityTests(ShiftOverlayTestCase):
         self.select_layer(1)
         self.assertTrue(self.surface.is_bright("BROWSE"))
 
-    def test_browse_lamp_held_modifier_override_with_device_mode(self):
+    def test_browse_lamp_held_modifier_override_with_device_control_mode(self):
         track, _device, _params = make_track(
             "Track", "Device", parameter_count=8
         )

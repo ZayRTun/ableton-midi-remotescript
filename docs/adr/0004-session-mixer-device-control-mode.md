@@ -16,13 +16,17 @@ We decided to make a locked Device Target a stable jam setup:
   remember their own device-control engagement and active target. Choosing a
   layer in the SHIFT overlay restores exactly what was left instead of
   resetting to defaults. Deliberate exits (layer-pad toggle, target unselect)
-  update the stored state rather than discarding it. Memory is in-session only
-  and resets on script reload.
+  update the stored state rather than discarding it. Layer entries, bank
+  selections, and mode toggles never erase the shared Device/Sequencer target
+  redirection; only an explicit target unselect or a slot clear does. Memory
+  is in-session only and resets on script reload.
 - **Layer-pad toggle**: pressing the current layer's pad in the SHIFT overlay
   is a symmetric toggle: engaged to default, default to engaged. Engaging
   requires a stored active target; without one the press shows the current
   layer info as before. Target pads keep their assign/select/unselect/
-  2-second-clear semantics.
+  2-second-clear semantics; unselecting the active target clears the target
+  association but does not exit device-control mode, so knobs then drive the
+  current Live device until the layer-pad toggle turns the mode off.
 - **Control split while engaged**: plain knobs K1-K4 drive the active
   target/current device parameter bank positions 1-4; faders F1-F4 stay lane
   volume; holding BROWSE plus a knob gives the knob's default lane job
@@ -31,7 +35,8 @@ We decided to make a locked Device Target a stable jam setup:
   Mixer/Track SIZE stays reserved. Banks are effectively 4-wide in
   device-control mode (fader positions 5-8 are unreachable there); the Device
   layer keeps its full 8-parameter K/F mapping. BROWSE+fader and other
-  undefined modifier combos stay safe no-ops with status.
+  undefined modifier combos stay safe no-ops; their status is best-effort
+  because it rides the 40 ms control-status floor.
 - **Mode visibility**: in Session and Mixer/Track the BROWSE LED is the mode
   lamp — bright while that layer's device-control mode is engaged and off
   otherwise, with the existing active-modifier bright-while-held rendering
