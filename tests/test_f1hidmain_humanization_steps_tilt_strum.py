@@ -127,8 +127,7 @@ class StepsTiltTests(HumanizationStepsTestCase):
         self.enter_chord_steps()
         self.pad_tap(0)
         self.pad_press(0)
-        self.knob(0, 64)  # seed
-        self.knob(0, 74)  # +10 from first-note velocity 99 -> exact 109
+        self.knob(0, 109)  # absolute K1 position -> exact 109
         self.assertEqual(
             sorted(n.velocity for n in self.steps.held_step_notes),
             [109, 109, 109],
@@ -371,8 +370,10 @@ class StepsStrumTests(HumanizationStepsTestCase):
     def test_gate_and_pitch_edits_preserve_strum_offsets(self):
         _song, track = self._place_chord_step(tempo=120.0, strum_ms=12)
         self.pad_press(0)
-        self.knob(1, 100)  # Gate seed
-        self.knob(1, 101)  # Gate 2 steps
+        self.knob(1, 73)  # absolute K2 position -> Gate 2 steps
+        self.assertAlmostEqual(
+            self.steps.held_step_notes[0].duration, 0.5
+        )
         self.assertEqual(
             [round(n.start_time, 6) for n in sorted(
                 self.steps.held_step_notes, key=lambda n: n.pitch

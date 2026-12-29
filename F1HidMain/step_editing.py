@@ -747,3 +747,104 @@ def edit_held_step(
     if spec is None:
         return None
     return _edit_numeric(target, delta, spec)
+
+
+def set_held_step_value(
+    parameter: StepParameter,
+    target: HeldStepTarget,
+    value: int,
+    allow_slide: bool = False,
+) -> HeldStepEdit | None:
+    """Compute the held-step edit that sets ``parameter`` to ``value``."""
+    try:
+        value_int = int(value)
+    except (TypeError, ValueError):
+        return None
+    if parameter is StepParameter.PITCH:
+        return None
+    if parameter is StepParameter.GATE:
+        values = list(GATE_VALUE_ORDER)
+        if allow_slide:
+            values.append(GATE_SLIDE_VALUE)
+        if value_int not in values:
+            return None
+        current = _read_gate(target)
+        notes = _write_gate(target, value_int)
+        return HeldStepEdit(
+            notes=notes,
+            root_pitch=target.root_pitch,
+            value=value_int,
+            previous_value=current,
+            changed=notes != target.notes,
+        )
+    spec = NUMERIC_STEP_EDITORS.get(parameter)
+    if spec is None:
+        return None
+    current = spec.read(target)
+    clamped = _clamp_spec_value(spec, target, value_int)
+    notes = spec.write(target, clamped)
+    return HeldStepEdit(
+        notes=notes,
+        root_pitch=target.root_pitch,
+        value=clamped,
+        previous_value=current,
+        changed=notes != target.notes,
+    )
+
+
+# Absolute held-step knob layout. The 14-bit knob value's 7-bit CC position
+# drives the parameter, so the same knob position always selects the same
+# value. Gate uses the physical center detent for 1 step: the left 45% holds
+# the short sub-steps 25/50/75, the band around the detent (45%-57%) holds
+# 1 step, and the right side holds whole steps 2-16 plus Slide.
+KNOB_CC_MAX = 127
+GATE_KNOB_LEFT_END = 0.45
+GATE_KNOB_CENTER_END = 0.57
+
+
+def knob_cc_position(raw):
+    """Map a 14-bit knob value to its 0-127 physical CC position."""
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return max(0, min(KNOB_CC_MAX, value >> 7))
+
+
+def knob_absolute_value(parameter, raw, allow_slide: bool = False):
+    """Map a knob's physical position to an absolute held-step value.
+
+    Returns ``None`` when the knob position cannot be read or the parameter
+    has no knob mapping (Pitch uses the encoder).
+    """
+    cc = knob_cc_position(raw)
+    if cc is None:
+        return None
+    position = cc / float(KNOB_CC_MAX)
+    if parameter is StepParameter.VELOCITY:
+        return cc
+    if parameter is StepParameter.NUDGE:
+        return int(position * NUDGE_MAX + 0.5)
+    if parameter is StepParameter.RATCHET:
+        span = RATCHET_MAX - RATCHET_MIN + 1
+        return RATCHET_MIN + min(span - 1, int(position * span))
+    if parameter is StepParameter.GATE:
+        if position < GATE_KNOB_LEFT_END:
+            left_values = GATE_VALUE_ORDER[:3]
+            bucket = int(
+                position / GATE_KNOB_LEFT_END * len(left_values)
+            )
+            return left_values[min(len(left_values) - 1, bucket)]
+        if position < GATE_KNOB_CENTER_END:
+            return GATE_DEFAULT
+        right_values = list(range(GATE_MIN + 1, GATE_MAX + 1))
+        if allow_slide:
+            right_values.append(GATE_SLIDE_VALUE)
+        span = 1.0 - GATE_KNOB_CENTER_END
+        offset = (position - GATE_KNOB_CENTER_END) / span
+        index = min(
+            len(right_values) - 1,
+            int(offset * len(right_values)),
+        )
+        return right_values[index]
+    return None

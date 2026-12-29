@@ -599,8 +599,7 @@ class StepsAutoFollowPlayheadTests(StepsTestCase):
         self.assertEqual(self.steps.held_step_index, 0)
 
         # Draft remains editable at its original global step.
-        self.knob(0, 64)  # seed
-        self.knob(0, 69)  # +5 velocity
+        self.knob(0, 105)  # K1 position -> velocity 105
         self.assertEqual(
             [n.velocity for n in self.steps.held_step_notes], [105]
         )
@@ -721,7 +720,7 @@ class StepsAutoFollowPlayheadTests(StepsTestCase):
         self.pad_press(0)
         self.assertEqual(self.surface.pad_colours[0], PadColour.WHITE)
         self.assertIn(0, {pulse[0] for pulse in self.playhead_pulses()})
-        self.knob(0, 64)  # seed counts as interaction (no jump/clear)
+        self.knob(0, 100)  # knob movement counts as interaction (no clear)
         self.pad_release(0)
         self.assertEqual(
             self.surface.pad_colours[0], PadColour.STEP_MATCHED
@@ -840,8 +839,7 @@ class StepsDraftCommitTests(StepsTestCase):
         self.backend.update_clip_notes = spy
 
         self.pad_press(0)
-        self.knob(0, 64)  # seed physical position, no jump
-        self.knob(0, 65)  # +1 CC -> velocity 101
+        self.knob(0, 101)  # absolute K1 position -> velocity 101
         self.assertEqual([n.velocity for n in self.steps.held_step_notes], [101])
         self.assertEqual([n.velocity for n in clip.notes], [100])
         self.assertEqual(update_calls, [])
@@ -866,10 +864,8 @@ class StepsDraftCommitTests(StepsTestCase):
         song.clear_undo_log()
 
         self.pad_press(0)
-        self.knob(0, 64)
-        self.knob(0, 68)  # +4 -> velocity 104
-        self.knob(1, 64)
-        self.knob(1, 65)  # gate +1 -> 2 steps
+        self.knob(0, 104)  # K1 position -> velocity 104
+        self.knob(1, 73)  # K2 position -> gate 2 steps
         self.assertFalse(slot.has_clip)
         self.assertEqual(
             [(n.velocity, n.duration) for n in self.steps.held_step_notes],
@@ -966,8 +962,7 @@ class StepsDraftCommitTests(StepsTestCase):
         clip = track.clip_slots[0].clip
 
         self.pad_press(0)
-        self.knob(0, 64)
-        self.knob(0, 70)  # draft velocity 106
+        self.knob(0, 106)  # draft velocity 106
         self.assertEqual(
             [n.velocity for n in self.steps.held_step_notes], [106]
         )
@@ -982,8 +977,7 @@ class StepsDraftCommitTests(StepsTestCase):
         song.select_track(track)
         self.controller.handle(Refresh())
         self.pad_press(0)
-        self.knob(0, 64)
-        self.knob(0, 70)
+        self.knob(0, 106)
         song.select_track(other)
         self.controller.tick()
         self.assertIsNone(self.steps.held_step_index)
@@ -1011,12 +1005,12 @@ class StepsDraftCommitTests(StepsTestCase):
 
 
 # ---------------------------------------------------------------------------
-# Direct K1-K4 parameters, relative movement, presets
+# Direct K1-K4 parameters, absolute knob positions, presets
 # ---------------------------------------------------------------------------
 
 
 class StepsDirectParameterTests(StepsTestCase):
-    def test_k1_to_k4_edit_velocity_gate_nudge_ratchet_relative_no_jump(self):
+    def test_k1_to_k4_edit_velocity_gate_nudge_ratchet_absolute(self):
         song, track, device, params = make_melodic_song(
             clip_length=4.0, notes=[note(60, 0.0)]
         )
@@ -1024,26 +1018,23 @@ class StepsDirectParameterTests(StepsTestCase):
         self.enter_steps()
         clip = track.clip_slots[0].clip
 
-        # K1 Velocity: first touch seeds arbitrary physical value (no jump).
+        # K1 Velocity: knob position directly selects velocity.
         self.pad_press(0)
-        self.knob(0, 125)
-        self.assertEqual([n.velocity for n in self.steps.held_step_notes], [100])
-        self.assertEqual([n.velocity for n in clip.notes], [100])
-        self.surface.statuses.clear()
-        self.knob(0, 126)  # +1 CC -> +1 velocity
+        self.knob(0, 101)
         self.assertEqual([n.velocity for n in self.steps.held_step_notes], [101])
+        self.assertEqual([n.velocity for n in clip.notes], [100])
         self.assertEqual(self.last_display()[:4], ("0", "1", False, True))
         self.assertIn("Step 1 Velocity 101", self.last_status())
         self.pad_release(0)
         self.assertEqual([n.velocity for n in clip.notes], [101])
 
-        # K2 Gate: seed then +1 -> 2 steps (0.5 beat).
+        # K2 Gate: absolute position, 1 step at the center detent.
         self.pad_press(0)
-        self.knob(1, 100)
+        self.knob(1, 64)
         self.assertEqual(
             [n.duration for n in self.steps.held_step_notes], [0.25]
         )
-        self.knob(1, 101)
+        self.knob(1, 73)  # right-side 2-step bucket
         self.assertEqual(
             [n.duration for n in self.steps.held_step_notes], [0.5]
         )
@@ -1052,14 +1043,9 @@ class StepsDirectParameterTests(StepsTestCase):
         self.pad_release(0)
         self.assertEqual([n.duration for n in clip.notes], [0.5])
 
-        # K3 Nudge: seed then +33 CC -> 33%.
+        # K3 Nudge: knob position selects 0-99% across the full turn.
         self.pad_press(0)
-        self.knob(2, 20)
-        self.assertEqual(
-            [round(n.start_time, 4) for n in self.steps.held_step_notes],
-            [0.0],
-        )
-        self.knob(2, 53)
+        self.knob(2, 42)  # 33%
         self.assertAlmostEqual(
             self.steps.held_step_notes[0].start_time, 0.25 * 0.33, places=4
         )
@@ -1068,14 +1054,9 @@ class StepsDirectParameterTests(StepsTestCase):
         self.pad_release(0)
         self.assertAlmostEqual(clip.notes[0].start_time, 0.25 * 0.33, places=4)
 
-        # K4 Ratchet: seed then +1 -> 2 hits with V2 velocity ramp.
+        # K4 Ratchet: knob position selects 1-4 across the full turn.
         self.pad_press(0)
-        before = list(self.steps.held_step_notes)
-        self.knob(3, 50)
-        self.assertEqual(
-            list(self.steps.held_step_notes), before
-        )
-        self.knob(3, 51)
+        self.knob(3, 50)  # second quarter -> 2 hits
         carried = self.steps.held_step_notes
         self.assertEqual(len(carried), 2)
         self.assertEqual(self.last_display()[:2], ("0", "2"))
@@ -1083,11 +1064,80 @@ class StepsDirectParameterTests(StepsTestCase):
         self.pad_release(0)
         self.assertEqual(len(clip.notes), 2)
         self.assertEqual([n.pitch for n in clip.notes], [60, 60])
-        # Velocity ramp: base 101 -> 101, 51? base read from note first hit 101;
-        # clamped round(101*0.5)=50 -> actually int(round(50.5)) = 50? env.
         self.assertGreater(clip.notes[0].velocity, clip.notes[1].velocity)
 
-    def test_gate_substeps_25_50_75_and_clamps(self):
+    def test_held_step_knobs_are_absolute_by_knob_position(self):
+        # Regression: the knob position itself selects the value. The same
+        # K2 position gives the same gate on steps with different starting
+        # gates, and holding a pad changes nothing until the knob moves.
+        song, track, device, params = make_melodic_song(
+            clip_length=4.0,
+            notes=[
+                note(60, 0.0, duration=0.25),
+                note(64, 0.25, duration=1.0),
+            ],
+        )
+        self.make_controller(song=song)
+        self.enter_steps()
+        clip = track.clip_slots[0].clip
+
+        # Holding a step does not change it before the knob moves.
+        self.pad_press(0)
+        self.assertEqual(
+            [n.duration for n in self.steps.held_step_notes], [0.25]
+        )
+        self.knob(1, 73)  # absolute 2-step position
+        self.assertEqual(
+            [n.duration for n in self.steps.held_step_notes], [0.5]
+        )
+        self.pad_release(0)
+
+        self.pad_press(1)
+        self.assertEqual(
+            [n.duration for n in self.steps.held_step_notes], [1.0]
+        )
+        self.knob(1, 73)  # same position -> 2 steps, not 4 + 1
+        self.assertEqual(
+            [n.duration for n in self.steps.held_step_notes], [0.5]
+        )
+        self.pad_release(1)
+        self.assertEqual(
+            [round(n.duration, 6) for n in clip.notes], [0.5, 0.5]
+        )
+
+        # K2 layout: left end 25, center detent 1 step, right end Slide.
+        self.pad_press(0)
+        self.knob(1, 0)
+        self.assertAlmostEqual(
+            self.steps.held_step_notes[0].duration, 0.0625
+        )
+        self.assertEqual(self.last_display()[:2], ("2", "5"))
+        self.assertIn("Gate 1/64", self.last_status())
+        self.knob(1, 64)
+        self.assertEqual(self.steps.held_step_notes[0].duration, 0.25)
+        self.knob(1, 65)  # still inside the 1-step detent band
+        self.assertEqual(self.steps.held_step_notes[0].duration, 0.25)
+        self.knob(1, 127)
+        self.assertAlmostEqual(
+            self.steps.held_step_notes[0].duration, 0.375
+        )
+        self.assertEqual(self.last_display()[:4], ("2", "7", False, True))
+        self.assertIn("Gate Slide", self.last_status())
+        self.pad_release(0)
+
+        # K4 Ratchet spreads 1-4 evenly across the full turn.
+        self.pad_press(0)
+        self.knob(3, 0)
+        self.assertEqual(len(self.steps.held_step_notes), 1)
+        self.knob(3, 50)
+        self.assertEqual(len(self.steps.held_step_notes), 2)
+        self.knob(3, 80)
+        self.assertEqual(len(self.steps.held_step_notes), 3)
+        self.knob(3, 127)
+        self.assertEqual(len(self.steps.held_step_notes), 4)
+        self.pad_release(0)
+
+    def test_gate_substeps_25_50_75_and_center_detent(self):
         song, track, device, params = make_melodic_song(
             clip_length=4.0, notes=[note(60, 0.0)]
         )
@@ -1096,57 +1146,53 @@ class StepsDirectParameterTests(StepsTestCase):
         clip = track.clip_slots[0].clip
 
         self.pad_press(0)
-        self.knob(1, 64)
-        self.knob(1, 63)  # 1 -> 75
-        self.assertAlmostEqual(
-            self.steps.held_step_notes[0].duration, 0.1875
-        )
-        self.assertEqual(self.last_display()[:2], ("7", "5"))
-        self.assertIn("Gate 3/4 step", self.last_status())
-        self.knob(1, 62)  # -> 50
-        self.assertAlmostEqual(
-            self.steps.held_step_notes[0].duration, 0.125
-        )
-        self.assertEqual(self.last_display()[:2], ("5", "0"))
-        self.assertIn("Gate 1/32", self.last_status())
-        self.knob(1, 61)  # -> 25
+        self.knob(1, 0)  # left end -> 25
         self.assertAlmostEqual(
             self.steps.held_step_notes[0].duration, 0.0625
         )
         self.assertEqual(self.last_display()[:2], ("2", "5"))
         self.assertIn("Gate 1/64", self.last_status())
-        self.knob(1, 0)  # clamp at 25 (delta -61)
+        self.knob(1, 30)  # left middle -> 50
         self.assertAlmostEqual(
-            self.steps.held_step_notes[0].duration, 0.0625
+            self.steps.held_step_notes[0].duration, 0.125
         )
-        self.knob(1, 18)  # +18 gate positions from 25 -> 16 steps
+        self.assertEqual(self.last_display()[:2], ("5", "0"))
+        self.assertIn("Gate 1/32", self.last_status())
+        self.knob(1, 50)  # left side -> 75
+        self.assertAlmostEqual(
+            self.steps.held_step_notes[0].duration, 0.1875
+        )
+        self.assertEqual(self.last_display()[:2], ("7", "5"))
+        self.assertIn("Gate 3/4 step", self.last_status())
+        self.knob(1, 64)  # center detent -> 1 step
+        self.assertEqual(self.steps.held_step_notes[0].duration, 0.25)
+        self.knob(1, 122)  # right side -> 16 steps
         self.assertAlmostEqual(
             self.steps.held_step_notes[0].duration, 4.0
         )
         self.assertEqual(self.last_display()[:2], ("1", "6"))
-        self.knob(1, 127)  # +109 more clamps at Slide (Melodic Notes)
+        self.knob(1, 127)  # right end -> Slide (Melodic Notes)
         self.assertAlmostEqual(
             self.steps.held_step_notes[0].duration, 0.375
         )
         self.assertEqual(self.last_display()[:4], ("2", "7", False, True))
-        self.knob(1, 127)  # repeated clamp stays Slide
-        self.assertAlmostEqual(
-            self.steps.held_step_notes[0].duration, 0.375
-        )
         self.pad_release(0)
         self.assertAlmostEqual(clip.notes[0].duration, 0.375)
 
     def test_gate_slide_only_melodic_notes_chords_and_drum_clamp_16(self):
-        # Melodic Notes allows Slide 127.
+        # Melodic Notes allows Slide at K2's right end.
         song, track, device, params = make_melodic_song(
             clip_length=4.0, notes=[note(60, 0.0)]
         )
         self.make_controller(song=song)
         self.enter_steps()
         self.pad_press(0)
-        self.knob(1, 64)
-        self.knob(1, 64 + 16)  # 1 -> 16
-        self.knob(1, 64 + 17)  # 16 -> Slide
+        self.knob(1, 122)  # right side -> 16 steps
+        self.assertAlmostEqual(
+            self.steps.held_step_notes[0].duration, 4.0
+        )
+        self.assertEqual(self.last_display()[:2], ("1", "6"))
+        self.knob(1, 127)  # right end -> Slide
         self.assertAlmostEqual(
             self.steps.held_step_notes[0].duration, 0.375
         )
@@ -1155,7 +1201,7 @@ class StepsDirectParameterTests(StepsTestCase):
         self.pad_release(0)
         self.assertAlmostEqual(track.clip_slots[0].clip.notes[0].duration, 0.375)
 
-        # Chords: keyboard picker Chords then Steps -> Gate clamps at 16.
+        # Chords: keyboard picker Chords then Steps -> Gate stops at 16 steps.
         song, track, device, params = make_melodic_song(
             clip_length=4.0,
             notes=[
@@ -1178,8 +1224,7 @@ class StepsDirectParameterTests(StepsTestCase):
             self.controller._handlers["SEQUENCER"].mode, "STEPS"
         )
         self.pad_press(0)
-        self.knob(1, 10)
-        self.knob(1, 10 + 20)  # clamp at 16
+        self.knob(1, 127)  # right end stops at 16 steps
         self.assertAlmostEqual(
             self.steps.held_step_notes[0].duration, 4.0
         )
@@ -1199,8 +1244,7 @@ class StepsDirectParameterTests(StepsTestCase):
         self.make_controller(song=song)
         self.enter_steps()
         self.pad_press(0)
-        self.knob(1, 10)
-        self.knob(1, 10 + 20)
+        self.knob(1, 127)  # right end stops at 16 steps
         self.assertAlmostEqual(
             self.steps.held_step_notes[0].duration, 4.0
         )
@@ -1842,8 +1886,7 @@ class StepsBatchTests(StepsTestCase):
         clip = track.clip_slots[0].clip
 
         self.pad_press(0)
-        self.knob(0, 64)
-        self.knob(0, 68)  # velocity 104
+        self.knob(0, 104)  # K1 position -> velocity 104
         self.pad_press(2)
         self.pad_release(2)
         self.pad_release(0)

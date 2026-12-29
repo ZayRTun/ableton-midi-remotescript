@@ -16,10 +16,11 @@ undo group. Newly placed steps and Drum voice retarget drafts get Velocity
 Variation values from the engine and VEL setting relative to the pad base
 velocity (100); S1-S4 Velocity presets humanize relative to their preset
 level and re-apply with fresh draws. Empty clip creation happens once inside the same undo group.
-Knobs K1-K4 edit Velocity/Gate/Nudge/Ratchet of the held draft relatively
-(one 7-bit CC step equals one parameter increment/index; the first CC seeds
-the physical position without jumping; manual Velocity edits are exact with
-no humanization), the encoder edits Pitch on Melodic
+Knobs K1-K4 set Velocity/Gate/Nudge/Ratchet of the held draft from their
+absolute knob position when moved: K1 = velocity 0-127, K2 = gate with the
+center detent on 1 step and Slide at the right end, K3 = nudge 0-99, K4 =
+ratchet 1-4; manual Velocity edits are exact with no humanization. The
+encoder edits Pitch on Melodic
 tracks or cycles the active drum voice within its page on Drum tracks, F1-F4
 stay live device controls, and S1-S4 apply presets for the armed parameter.
 TYPE is the preset-parameter modifier (TYPE+S1 Velocity, S2 Gate, S3 Nudge,
@@ -117,6 +118,8 @@ from .step_editing import (
     edit_held_step,
     fit_step_note_duration,
     gate_display_label,
+    knob_absolute_value,
+    set_held_step_value,
 )
 
 STEPS_DISPLAY = "St"
@@ -309,11 +312,8 @@ class StepsSubMode(LayerHandler):
         self._last_breath_level = None
         # Armed S preset parameter (persists in memory; default Velocity).
         self._armed_step_parameter = StepParameter.VELOCITY
-        # Release-action suppression for S/SIZE modifier gestures and
-        # per-control previous 7-bit physical knob positions for relative
-        # step-parameter movement.
+        # Release-action suppression for S/SIZE modifier gestures.
         self._suppressed_actions = set()
-        self._step_knob_cc = [None] * 4
 
     # -- observable state --------------------------------------------------
 
@@ -399,7 +399,6 @@ class StepsSubMode(LayerHandler):
         self._refresh_clip_kind = self._model.clip_kind
         self._refresh_track_identity = track_identity
         self._refresh_slot_identity = slot_identity
-        self._reset_knob_positions()
         self._refresh_playback_state()
         self._observed_record_state = self._record_state_active()
         if selection_changed:
@@ -453,7 +452,6 @@ class StepsSubMode(LayerHandler):
     def release_holds(self):
         self._reset_held_step_state()
         self._suppressed_actions.clear()
-        self._step_knob_cc = [None] * 4
         self._model.clear_drum_page_display_override()
         self._invalidate_render_cache()
 
@@ -488,9 +486,6 @@ class StepsSubMode(LayerHandler):
         self._dim_pick_voices = ()
         self._dim_pick_index = -1
         self._dim_pick_pad_index = None
-
-    def _reset_knob_positions(self):
-        self._step_knob_cc = [None] * 4
 
     def _held_buttons(self):
         getter = getattr(self._context, "held_buttons", None)
@@ -1982,9 +1977,6 @@ class StepsSubMode(LayerHandler):
             raw = int(value)
         except (TypeError, ValueError):
             return False
-        cc = max(0, min(127, raw >> 7))
-        previous = self._step_knob_cc[index]
-        self._step_knob_cc[index] = cc
         if self._held_step_batch_mode:
             self._context.show_info(MULTI_STEP_EDIT_MESSAGE)
             return True
@@ -1998,15 +1990,13 @@ class StepsSubMode(LayerHandler):
             self._held_step_interacted = True
             if modifier is not None:
                 return False
-            if previous is None:
-                # Seed the physical position: first touch never jumps.
-                return True
-            delta = cc - previous
-            if delta == 0:
-                return True
-            self._edit_held_step_parameter(
-                STEP_KNOB_PARAMETERS[index], delta
+            parameter = STEP_KNOB_PARAMETERS[index]
+            value = knob_absolute_value(
+                parameter, raw, allow_slide=self._allow_gate_slide()
             )
+            if value is None:
+                return True
+            self._set_held_step_parameter(parameter, value)
             return True
         if modifier is not None:
             return False
@@ -2048,6 +2038,22 @@ class StepsSubMode(LayerHandler):
             self._model.scale,
             allow_slide=self._allow_gate_slide(),
         )
+        self._apply_held_step_edit(parameter, target, edit)
+
+    def _set_held_step_parameter(self, parameter, value):
+        target = self._held_step_target
+        if target is None:
+            self._context.report_error(STEP_PARAMETER_NO_TARGET_MESSAGE)
+            return
+        edit = set_held_step_value(
+            parameter,
+            target,
+            value,
+            allow_slide=self._allow_gate_slide(),
+        )
+        self._apply_held_step_edit(parameter, target, edit)
+
+    def _apply_held_step_edit(self, parameter, target, edit):
         if edit is None:
             if parameter is StepParameter.PITCH:
                 self._context.show_info(

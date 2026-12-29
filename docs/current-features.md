@@ -355,6 +355,16 @@ Held-step encoder and presets:
   ratcheted steps humanize each ramp hit around its ramp base. Manual `K1`
   Velocity edits are written exactly as dialed. All values are baked into the
   clip notes (ADR 0001).
+- Held-step knobs `K1-K4` are absolute by knob position: moving a knob
+  while a step is held sets that step's value from the knob's physical
+  position, so the same position gives the same value for any held step.
+  Holding a step without moving a knob leaves it unchanged. `K1` maps
+  0-127 to Velocity 0-127, `K3` spreads Nudge 0-99 across the full turn,
+  `K4` spreads Ratchet 1-4 evenly across the full turn, and `K2` uses the
+  center detent for 1 step: the left 45% holds 25/50/75 evenly, the band
+  around the detent holds 1 step, and the right side holds whole steps 2-16
+  with Slide at the right end (Melodic Notes) or 16 (Chords/Drum). The
+  display shows the selected value on every knob move (ADR 0006).
 
 - Pitch transposes the step event diatonically, stays in scale, and updates the
   active selection to the new root pitch/degree (and shifts the melodic window

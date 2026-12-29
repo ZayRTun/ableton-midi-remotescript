@@ -27,3 +27,6 @@ add shared-mechanism behavior that alters their observable interaction.
 - The performer's jam-session confirmation is the human verification
   evidence for the current design; no new checklist entries are needed
   until a frozen behavior changes.
+- Superseded in part by ADR 0006 for held-step knob editing: K1-K4 now set
+  held-step values from their absolute knob position. The rest of the freeze
+  stands.

@@ -1485,8 +1485,7 @@ class ClipNoteFieldPreservationTests(RecordingPlaybackTestCase):
         self.make_controller(song=song)
         self.enter_steps()
         self.pad_press(0)  # hold step 1
-        self.knob(0, 64)  # seed position
-        self.knob(0, 68)  # +4 velocity
+        self.knob(0, 104)  # absolute K1 position -> velocity 104
         self.assertEqual(self.steps.held_step_notes[0].velocity, 104)
         self.pad_release(0)
         first = clip.notes[0]
