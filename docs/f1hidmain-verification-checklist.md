@@ -326,10 +326,13 @@ headless tests.
   device's Live track number (1-based regular track position). Live's
   selected track/clip/step page/Keys/Steps mode does not change.
 - [ ] Press the active target pad again briefly: it unselects while keeping
-  the slot stored (pad turns dim blue; status `F1: Device target N
-  unselected — current device`); display shows the current track number;
-  K/F and bank rows return to the current Live context device. Pressing it
-  again re-selects the stored target.
+  the slot stored (pad turns dim blue). In Device/Keys/Steps the status is
+  `F1: Device target N unselected — current device`, the display shows the
+  current track number and K/F return to the current Live context device.
+  In Session/Mixer/Track it also drops device-control mode (status
+  `F1: Device target N unselected — track controls`, BROWSE lamp off, knobs
+  back on lane sends/pans and volumes). Pressing the pad again re-selects
+  the stored target.
 - [ ] With an active target, K1-K4/F1-F4 in Device, Keys, and Steps control
   that locked device even when Live's selected track is another track; bank
   memory is remembered per target device; MIDI does not jump on switch.
@@ -368,18 +371,24 @@ headless tests.
   and leaves the layer in default mode. Target pads keep their own
   assign/select/unselect/2-second-clear behavior.
 - [ ] **Hardware-only (real F1):** per-layer device-control memory. Session
-  and Mixer/Track each remember their own engagement and active target
-  in-session. Engage device-control mode in Session with a target, leave Session
+  and Mixer/Track each remember their own engagement and active target.
+  Engage device-control mode in Session with a target, leave Session
   through the SHIFT overlay (for example a quick Steps edit), and return via
   the overlay: Session restores device-control mode with the same active target,
   knobs still driving its bank positions 1-4, and the BROWSE lamp bright.
   Engaging or exiting one layer never changes the other layer's remembered
   state. Deliberate exits (layer-pad toggle off, active target unselect) are
-  remembered on return; memory resets only on script/Live reload.
+  remembered on return. Locks and layer memory persist to
+  `device_targets.json` next to the script (ADR 0005): restart Live with
+  the same Set and the targets, the shared lock and both layer memories
+  come back (renamed or deleted tracks drop their locks silently;
+  corrupt files start clean).
 - [ ] **Hardware-only (real F1):** control split and mode lamp in the overlay
   layers. While Session or Mixer/Track device-control mode is engaged, plain
   K1-K4 drive the active target/current device bank positions 1-4, F1-F4
   keep lane volume, and holding BROWSE + knob gives the layer's default knob
+  job (the ride also works in default mode, so a wrong mode guess never
+  blocks a live send or pan move),
   job (Session: lane send to the active Send Slot; Mixer/Track: lane pan).
   Banks are effectively 4-wide in device-control mode (positions 5-8 are
   unreachable); the Device layer keeps its full 8-parameter K/F mapping.
@@ -458,9 +467,12 @@ headless tests.
   mode. Engage again, leave Session through the overlay for another layer (for
   example a Steps edit), and return: Session restores device-control mode with
   the same active target, knobs still drive the device bank, and the lamp is
-  bright. Deliberate exit and target unselect are remembered; Mixer/Track's
-  own device-control state is unaffected; memory resets only on script/Live
-  reload. While SHIFT is held, Session's layer pad shows its engaged state.
+  bright. Deliberate exit and target unselect are remembered (unselect also
+  drops the mode, lamp off); Mixer/Track's own device-control state is
+  unaffected; locks and layer memory persist across Live restarts
+  (ADR 0005). While SHIFT is held,
+  Session's layer pad renders its engaged state: bright white when it is the
+  current engaged layer, dim white when another layer is current.
 - [x] SYNC LED transport heartbeat: while the song plays the SYNC LED is dim
   and beats bright ~100 ms exactly on each beat. VERIFIED 2026-12-27 on
   real F1 hardware after the wrapped-position fix: steady one-pulse-per-beat
@@ -524,7 +536,7 @@ headless tests.
   and active target independent of Session's memory. The BROWSE LED is bright
   at rest while engaged and off at rest otherwise (bright while held as a
   modifier); overlay layer pads show the engaged state while SHIFT is held;
-  memory resets only on script/Live reload.
+  locks and layer memory persist across Live restarts (ADR 0005).
 - [ ] `S1`-`S4` stop lane clips with active/pending LED feedback; encoder
   turn scrolls tracks; `BROWSE`+encoder scrolls scenes; encoder push stops
   all clips; `SYNC`/`QUANT`/`CAPTURE`/`REVERSE`/`TYPE` keep their Session

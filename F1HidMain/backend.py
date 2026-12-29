@@ -382,6 +382,12 @@ class LiveBackend(Protocol):
 
     def regular_track_name(self, track_index: int) -> str | None: ...
 
+    def regular_track_by_name(self, name: str):
+        """First regular track whose name equals ``name`` (None if absent)."""
+
+    def track_device_by_name(self, track, name: str):
+        """First device in the track's device tree with the given name."""
+
     def track_volume_normalized(self, track_index: int) -> float | None: ...
 
     def set_track_volume_normalized(
@@ -2901,6 +2907,27 @@ class LomLiveBackend:
             return None
         name = _safe_attribute(track, "name", "")
         return "" if name is None else str(name)
+
+    def regular_track_by_name(self, name: str):
+        """First regular track whose name equals ``name`` (None if absent)."""
+        wanted = "" if name is None else str(name)
+        for track in self._regular_tracks():
+            current = _safe_attribute(track, "name", "")
+            if ("" if current is None else str(current)) == wanted:
+                return track
+        return None
+
+    def track_device_by_name(self, track, name: str):
+        """First device in the track's device tree with the given name."""
+        if track is None:
+            return None
+        wanted = "" if name is None else str(name)
+        devices = _safe_attribute(track, "devices", None)
+        for device in _iter_device_tree(devices or ()):
+            current = _safe_attribute(device, "name", "")
+            if ("" if current is None else str(current)) == wanted:
+                return device
+        return None
 
     def _track_mixer_parameter(self, track_index, name):
         track = self._regular_track(track_index)

@@ -55,6 +55,15 @@ class DeviceTargets:
         self._active_index = index
         return True
 
+    def load_slot(self, index, target) -> bool:
+        """Fill a slot from persisted state without touching the active
+        target selection."""
+        index = self._valid_index(index)
+        if index is None or target is None:
+            return False
+        self._slots[index] = target
+        return True
+
     def select(self, index) -> bool:
         index = self._valid_index(index)
         if index is None or self._slots[index] is None:

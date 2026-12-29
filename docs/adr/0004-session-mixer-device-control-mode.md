@@ -12,25 +12,30 @@ device.
 
 We decided to make a locked Device Target a stable jam setup:
 
-- **Per-layer in-session memory**: the Session and Mixer/Track layers each
+- **Per-layer memory**: the Session and Mixer/Track layers each
   remember their own device-control engagement and active target. Choosing a
   layer in the SHIFT overlay restores exactly what was left instead of
   resetting to defaults. Deliberate exits (layer-pad toggle, target unselect)
   update the stored state rather than discarding it. Layer entries, bank
   selections, and mode toggles never erase the shared Device/Sequencer target
-  redirection; only an explicit target unselect or a slot clear does. Memory
-  is in-session only and resets on script reload.
+  redirection; only an explicit target unselect or a slot clear does. The
+  targets and both layer memories persist across Live restarts by name
+  identity (ADR 0005).
 - **Layer-pad toggle**: pressing the current layer's pad in the SHIFT overlay
   is a symmetric toggle: engaged to default, default to engaged. Engaging
   requires a stored active target; without one the press shows the current
   layer info as before. Target pads keep their assign/select/unselect/
-  2-second-clear semantics; unselecting the active target clears the target
-  association but does not exit device-control mode, so knobs then drive the
-  current Live device until the layer-pad toggle turns the mode off.
+  2-second-clear semantics; in Session and Mixer/Track, unselecting the
+  active target also drops device-control mode, so the knobs return to the
+  layer's lane controls and the lamp goes off (in Device/Keys/Steps control
+  returns to the current Live device, as before).
 - **Control split while engaged**: plain knobs K1-K4 drive the active
   target/current device parameter bank positions 1-4; faders F1-F4 stay lane
   volume; holding BROWSE plus a knob gives the knob's default lane job
-  (Session: lane send to the active Send Slot; Mixer/Track: lane pan). SIZE
+  (Session: lane send to the active Send Slot; Mixer/Track: lane pan).
+  The BROWSE+knob ride is forgiving: it also works in default mode, so a
+  wrong mode guess never blocks a live send or pan move (the plain knob
+  already does the same job there, so no new meaning is added). SIZE
   keeps cycling Send Slots in Session (default and device-control mode);
   Mixer/Track SIZE stays reserved. Banks are effectively 4-wide in
   device-control mode (fader positions 5-8 are unreachable there); the Device
@@ -40,10 +45,11 @@ We decided to make a locked Device Target a stable jam setup:
 - **Mode visibility**: in Session and Mixer/Track the BROWSE LED is the mode
   lamp — bright while that layer's device-control mode is engaged and off
   otherwise, with the existing active-modifier bright-while-held rendering
-  still applying. While SHIFT is held, overlay layer pads render a distinct
-  white state for layers whose device-control mode is engaged (including the
-  active layer), so the state about to be restored is visible at the moment
-  of layer choice.
+  still applying. While SHIFT is held, overlay layer pads render the mode:
+  bright white for the engaged current layer, dim white for other engaged
+  layers, the solid layer colour for a current layer in default mode, and
+  dim layer colours elsewhere — so both the mode about to be restored and
+  the current layer are readable at the moment of layer choice.
 - **Deferred in-layer target switching**: no in-layer fast target-switching
   gesture is added yet; TYPE+encoder is the reserved candidate if rehearsal
   shows overlay switching is too slow.
