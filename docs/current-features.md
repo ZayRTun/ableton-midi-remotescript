@@ -116,8 +116,10 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   write parameters.
 - Each track + device remembers its last bank. Switching away and back
   restores that bank; first visit and new devices start at bank 1. Device
-  parameter count changes clamp to the last valid bank. Memory is in-session
-  only and resets on script/Live reload.
+  parameter count changes clamp to the last valid bank. Bank memory is
+  in-session only, except for locked Device Targets: a target slot
+  persists its bank with the lock and restores it across Live restarts
+  (ADR 0005).
 - Knob/fader takeover uses value scaling, not pickup. After a bank, device,
   or track change, movement changes the new parameter immediately, scaled
   toward the nearest rail until physical and parameter positions converge;

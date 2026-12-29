@@ -248,7 +248,8 @@ Bottom rows:  Parameter bank 1-8
   target, so returning through the overlay restores what you left;
   deliberate exits and target unselect are remembered too. The targets
   and both layer memories persist to `device_targets.json` next to the
-  script and survive Live restarts by track/device name (ADR 0005).
+  script and survive Live restarts by track/device name, including the
+  parameter bank last used with each locked target (ADR 0005).
   While `SHIFT` is held, overlay layer
   pads show which layers will restore device-control mode: bright white for
   the engaged current layer, dim white for other engaged layers. See

@@ -151,6 +151,9 @@ class DeviceControls:
         self._positions = [None] * CONTROL_COUNT
         self._engaged = [False] * CONTROL_COUNT
         self._target_override = None
+        # Optional write-through hook (controller persistence): fires
+        # whenever a bank is remembered for a track/device pair.
+        self._bank_stored = None
 
     @property
     def bank_number(self) -> int:
@@ -578,6 +581,31 @@ class DeviceControls:
     def _store_bank(self) -> None:
         if self._context_key is not None and self._banks:
             self._bank_by_context[self._context_key] = self._bank_index
+            if callable(self._bank_stored):
+                safe_call(self._bank_stored)
+
+    def remembered_bank_index(self, track, device) -> int:
+        """Last remembered 0-based bank for a track/device pair."""
+        key = self._context_key_for(track, device)
+        if key is None:
+            return 0
+        try:
+            return int(self._bank_by_context.get(key, 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def seed_bank(self, track, device, bank_index) -> None:
+        """Seed the remembered bank for a pair (persisted restore)."""
+        key = self._context_key_for(track, device)
+        if key is None:
+            return
+        try:
+            index = int(bank_index)
+        except (TypeError, ValueError):
+            return
+        if index < 0:
+            return
+        self._bank_by_context[key] = index
 
     def _bank_info(self) -> DeviceParameterBank:
         bank = self._banks[self._bank_index]

@@ -382,7 +382,9 @@ headless tests.
   `device_targets.json` next to the script (ADR 0005): restart Live with
   the same Set and the targets, the shared lock and both layer memories
   come back (renamed or deleted tracks drop their locks silently;
-  corrupt files start clean).
+  corrupt files start clean). The locked target's parameter bank rides
+  the lock: after a restart the knobs grab the same bank parameters as
+  before (unlocked devices keep in-session bank memory only).
 - [ ] **Hardware-only (real F1):** control split and mode lamp in the overlay
   layers. While Session or Mixer/Track device-control mode is engaged, plain
   K1-K4 drive the active target/current device bank positions 1-4, F1-F4

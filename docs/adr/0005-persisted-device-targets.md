@@ -18,9 +18,12 @@ in the track's device tree (depth-first, matching the overlay's device
 cycling). Unresolvable slots, and the engagement that referenced them,
 drop silently on restore (same semantics as an explicit unselect); the
 stale-target cleanup governs the rest of the session. Corrupt or
-version-mismatched files start clean. The shared Device/Sequencer
-target redirection and both layer memories persist together, so a
-restart restores the whole jam setup.
+version-mismatched files start clean. Each slot also persists the
+parameter bank last used with its locked device, restored together
+with the lock, so the knobs grab the same parameters after a restart
+(banks of devices that are not locked targets stay in-session). The
+shared Device/Sequencer target redirection and both layer memories
+persist together, so a restart restores the whole jam setup.
 
 ## Consequences
 
@@ -30,3 +33,5 @@ restart restores the whole jam setup.
   (same policy as the settings store, ADR 0002).
 - This supersedes the "Memory is in-session only and resets on script
   reload" clause of ADR 0004.
+- Bank persistence is scoped to locked targets: a bank picked in the
+  Device layer for an unlocked device does not survive a restart.

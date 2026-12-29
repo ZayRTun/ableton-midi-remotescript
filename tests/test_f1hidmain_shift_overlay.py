@@ -1343,6 +1343,58 @@ class DeviceTargetPersistenceTests(ShiftOverlayTestCase):
             self.assertGreater(fresh_params_b[0].value, 0.95)
             self.assertAlmostEqual(fresh_params_a[0].value, 0.5)
 
+    def test_locked_target_bank_survives_restart(self):
+        track_a, _device_a, _params_a = make_track(
+            "Track A", "Device A", parameter_count=16
+        )
+        track_b, _device_b, params_b = make_track(
+            "Track B", "Device B", parameter_count=16
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            # First session: lock Track B's device and pick its bank 2.
+            self.make_controller(
+                [track_a, track_b],
+                selected_track=track_b,
+                target_store=self.make_store(directory),
+            )
+            self.select_layer(2)  # Device
+            self.press("SHIFT")
+            self.pad_tap(4)
+            self.pad_tap(9)  # parameter bank 2
+            self.release("SHIFT")
+            params_b[8].value = 0.5
+            self.knob_cc(0, 64)
+            self.knob_cc(0, 127)
+            self.assertGreater(params_b[8].value, 0.5)
+            # Engage Session device-control on the same target.
+            self.select_layer(0)
+            self.press("SHIFT")
+            self.pad_tap(4)
+            self.release("SHIFT")
+            # Restart: the lock and its bank come back by name, so the
+            # knobs grab the same parameters as before the restart.
+            fresh_a, _fresh_device_a, _fresh_params_a = make_track(
+                "Track A", "Device A", parameter_count=16
+            )
+            fresh_b, _fresh_device_b, fresh_params_b = make_track(
+                "Track B", "Device B", parameter_count=16
+            )
+            self.make_controller(
+                [fresh_a, fresh_b],
+                selected_track=fresh_a,
+                target_store=self.make_store(directory),
+            )
+            fresh_params_b[0].value = 0.5
+            fresh_params_b[8].value = 0.5
+            self.knob_cc(0, 64)
+            self.knob_cc(0, 127)
+            self.assertGreater(
+                fresh_params_b[8].value,
+                0.5,
+                "the locked target's bank did not survive the restart",
+            )
+            self.assertAlmostEqual(fresh_params_b[0].value, 0.5)
+
     def test_stale_persisted_target_drops_on_restart(self):
         track_a, _device_a, _params_a = make_track(
             "Track A", "Device A", parameter_count=8

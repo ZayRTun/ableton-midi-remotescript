@@ -219,6 +219,11 @@ class HidController:
             backend, surface, self._display, self._clock
         )
         self._device_controls = DeviceControls(backend)
+        # Bank changes write the target store through (the bank rides
+        # its locked target, ADR 0005).
+        self._device_controls._bank_stored = (
+            self._persist_device_target_state
+        )
         self._context.device_controls = self._device_controls
         self._context.clear_device_target = (
             self._clear_device_target_from_layer
@@ -938,6 +943,12 @@ class HidController:
                         device_name=self._live_name(device, "Device"),
                     ),
                 )
+                safe_call(
+                    self._device_controls.seed_bank,
+                    track,
+                    device,
+                    entry.get("bank"),
+                )
         layers = data.get("layers")
         if isinstance(layers, dict):
             for layer in DEVICE_CONTROL_MODE_LAYERS:
@@ -996,6 +1007,12 @@ class HidController:
                     {
                         "track": target.track_name,
                         "device": target.device_name,
+                        "bank": safe_call(
+                            self._device_controls.remembered_bank_index,
+                            target.track,
+                            target.device,
+                            default=0,
+                        ),
                     }
                 )
         layers = {}
