@@ -36,6 +36,7 @@ from .layer_helpers import (
     read_session_window_state,
     scaled_absolute_target as _scaled_absolute_target,
     session_window_message,
+    show_modifier_noop,
     track_volume_display_code,
     value_scaling_norm as _value_scaling_norm,
 )
@@ -48,6 +49,7 @@ from .layers import (
     ACTION_TRANSPORT_TOGGLE,
     ACTION_UNDO,
     RESERVED,
+    LaneMixingMixin,
     LayerDeclaration,
     LayerHandler,
     pad_control,
@@ -114,7 +116,7 @@ DECLARATION = LayerDeclaration(
 )
 
 
-class MixerLayerHandler(LayerHandler):
+class MixerLayerHandler(LaneMixingMixin, LayerHandler):
     """Drives the four lane track-control columns and lane mixing."""
 
     __module__ = __name__
@@ -159,11 +161,6 @@ class MixerLayerHandler(LayerHandler):
         # External track state and pending-stop blink pulses change with
         # the beat, so re-render from a fresh snapshot on every tick.
         self.refresh()
-
-    def release_holds(self):
-        # A layer change drops the value-scaling positions so re-entry
-        # never jumps a lane volume or pan.
-        self._reset_mixer_scaling(faders=True, knobs=True)
 
     def invalidate_feedback_cache(self):
         """Controller cleared helper pulses or reset the surface."""
@@ -217,6 +214,10 @@ class MixerLayerHandler(LayerHandler):
 
     def handle_fader(self, index, value, modifier):
         if not 0 <= index < LANE_COUNT:
+            return
+        effective = self._effective_modifier(modifier)
+        if effective is not None:
+            show_modifier_noop(self._context, effective, "F%d" % (index + 1))
             return
         try:
             cc = max(0, min(MIDI_CC_MAX, int(value) >> 7))
@@ -572,14 +573,6 @@ class MixerLayerHandler(LayerHandler):
         if track_state.name:
             return track_state.name
         return "Track %d" % (track_state.track_index + 1)
-
-    def _reset_mixer_scaling(self, faders=True, knobs=True):
-        if faders:
-            self._fader_positions = [None] * LANE_COUNT
-            self._fader_engaged = [False] * LANE_COUNT
-        if knobs:
-            self._knob_positions = [None] * LANE_COUNT
-            self._knob_engaged = [False] * LANE_COUNT
 
     @staticmethod
     def _safe_bool(callable_, *args):

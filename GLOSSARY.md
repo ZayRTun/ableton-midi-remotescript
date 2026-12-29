@@ -1,40 +1,51 @@
 # Kontrol F1 Remote Script
 
 Terms for the Traktor Kontrol F1 controller workflow in Ableton Live.
+The F1 runs the native HID script: one fixed control map, no Controller
+Editor pages. The legacy V2 template terms (Basic page, Shift page,
+Session mode, Track/Device mode) are history only.
 
-## Controller Pages
+## Controller Layers
 
-**Basic page**:
-The Controller Editor page shown when the F1 starts; in the current template it hosts the Session Window, clip launching, track controls, and the device/mixer layers.
-_Avoid_: Page 1, main page
+**Session layer**:
+The layer whose pads are the **Clip Grid** and whose knobs and faders mix the lanes: by default knobs control lane sends for the active **Send Slot** and faders control **Lane Volume**. In **Device-control mode**, knobs drive the active **Device Target**'s **Parameter Bank** positions 1-4, faders stay **Lane Volume**, and holding BROWSE returns the knobs to lane sends; the BROWSE LED is the mode lamp. The layer remembers its own device-control engagement and active target in-session.
+_Avoid_: Session mode, Session page
 
-**Shift page**:
-The Controller Editor page toggled by the F1 SHIFT button; in the current template it hosts Keys, Steps, scale/overlay, and step sequencer controls.
-_Avoid_: Session page, page 2
+**Mixer/Track layer**:
+The layer whose pads are the **Track Controls** columns and whose knobs and faders mix the lanes: by default knobs control **Lane Pan** and faders control **Lane Volume**. In **Device-control mode**, knobs drive the active **Device Target**'s **Parameter Bank** positions 1-4, faders stay **Lane Volume**, and holding BROWSE returns the knobs to lane pan; the BROWSE LED is the mode lamp. The layer remembers its own device-control engagement and active target in-session. The hardware display shows "Mixer/Track".
+_Avoid_: Mixer layer, Track/Device mode
 
-## Shift Page Modes
+**Device layer**:
+The layer whose knobs and faders control the parameters of the **Device Selection** through **Parameter Banks**.
+_Avoid_: Device Controls layer
 
-**Session mode**:
-The paired Shift page mode with Clip Grid pads and Mixer knobs/faders.
+**Sequencer layer**:
+The layer hosting **Keys mode** and **Steps mode**.
+_Avoid_: Keys page, Steps page
 
-**Track/Device mode**:
-The paired Shift page mode with Track Controls pads and Device Controls knobs/faders.
+**SHIFT overlay**:
+The layer menu shown while SHIFT is held: the top pad row selects the layer (its pads show each layer's **Device-control mode** engagement), the second row holds the four **Device Targets**, the bottom two rows select **Parameter Banks**, and S1-S4 select window tracks.
+_Avoid_: session overlay, layer menu overlay
 
-**Clip Grid layer**:
-The Shift page pad layer where the sixteen pads represent the four-by-four Session Window of clip slots.
-
-**Track Controls layer**:
-The Shift page pad layer where each column represents a visible track and its pads control track state and selection.
-
-**Device Controls layer**:
-The Shift page knob/fader layer where the controls operate on parameters of a device on the selected track.
-
-**Mixer layer**:
-The Shift page knob/fader layer where the faders control visible track volumes, the knobs control a selected send, and the S buttons with the encoder control lane pan.
-_Avoid_: Mixer mode
+**Device-control mode**:
+A per-layer mode of the Session and Mixer/Track layers in which the knobs drive the active **Device Target**'s **Parameter Bank** positions 1-4 instead of lane knobs, while faders stay **Lane Volume** and holding BROWSE restores the layer's default knob job (lane send in Session, lane pan in Mixer/Track). Selecting a target or bank in the **SHIFT overlay** engages it, and pressing the current layer's pad there toggles it on (when a target is active) or off. The BROWSE LED is bright while engaged, and overlay layer pads show which layers will restore it. Each layer remembers its own engagement and active target in-session only (reset on script reload).
+_Avoid_: device mode, device controls mode, track-controls override
 
 **Lane**:
-One of the four vertical track columns shown by the Shift page, aligned across the pads, knobs, faders, and stop buttons.
+One of the four vertical track columns of the Session window, aligned across the pads, knobs, faders, and stop buttons.
+
+## Pad Layouts
+
+**Clip Grid**:
+The Session layer pad layout: sixteen pads as the four-by-four **Session Window** of clip slots.
+_Avoid_: Clip Grid layer
+
+**Track Controls**:
+The Mixer/Track layer pad layout: four lane columns of Arm, Solo, **Track Activator**, and **Select Track** pads, bottom row to top.
+_Avoid_: Track Controls layer
+
+**Device Target**:
+A locked track/device pair, captured from the current context device into a SHIFT overlay slot. While a target is the active one, the Sequencer and Device layer knobs and faders follow its device, and **Device-control mode** in Session and Mixer/Track drives its parameter banks.
 
 ## Session Window
 
@@ -60,7 +71,7 @@ _Avoid_: Mute track, stop all
 The Shift page action that stops every playing clip.
 _Avoid_: Panic, stop transport
 
-## Track Controls
+## Track State
 
 **Track Activator**:
 Live's per-track on/off control; the Track Controls pad that enables or disables a track's output.
@@ -72,10 +83,10 @@ The Track Controls pad that selects its lane's track in Live and makes it the cu
 ## Mixer
 
 **Send Slot**:
-One send bus of Live's return tracks selected in the Mixer layer for K1–K4 to control on the visible lane tracks.
+One send bus of Live's return tracks selected in the Session layer for K1-K4 to control on the visible lane tracks.
 
 **Lane Pan**:
-The panning position of a lane's visible track, adjusted by holding that lane's S button and turning the encoder.
+The panning position of a lane's visible track, controlled by that lane's knob in the Mixer/Track layer.
 _Avoid_: Pan knob
 
 **Lane Volume**:
@@ -85,16 +96,16 @@ _Avoid_: Track gain
 ## Devices
 
 **Parameter Bank**:
-A group of up to eight device parameters controlled by the Shift page knobs and faders.
+A group of up to eight device parameters controlled by the layer knobs and faders.
 _Avoid_: Parameter page
 
 **Device Selection**:
-The active device in the Device Controls layer, which follows Live's selected track and blue-hand device.
+The active device in the Device layer, which follows Live's selected track and blue-hand device.
 
 ## View
 
 **Clip/Device View**:
-Live's bottom detail view, toggled on the Shift page by the REVERSE button between Clip View and Device View.
+Live's bottom detail view, toggled by the TYPE button between Clip View and Device View.
 _Avoid_: Detail panel
 
 ## Sequencer Modes

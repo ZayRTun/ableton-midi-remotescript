@@ -276,6 +276,8 @@ class LayerContext:
         # Currently held button names (layers detect how many modifier
         # buttons are held for combo gestures).
         self.held_buttons: Callable[[], frozenset] = frozenset
+        # Whether the active layer's device-control mode is engaged.
+        self.device_control_engaged: Callable[[], bool] = lambda: False
         # F1Bridge access for Sequencer audition notes; returns the
         # available F1Bridge or None. Log callback for diagnostics.
         self.bridge: Callable[[], object] = lambda: None
@@ -428,6 +430,9 @@ class LayerHandler:
         """Optional layer override for a top button LED (``None`` = default)."""
         return None
 
+    def reset_knob_scaling(self):
+        """Drop knob value-scaling takeover on mode/layer changes."""
+
     # -- shared recording seams --------------------------------------------
 
     def recording_available(self):
@@ -469,6 +474,37 @@ class LayerHandler:
     def invalidate_feedback_cache(self):
         """Surface armed pulses/base frame changed outside this layer."""
         pass
+
+
+class LaneMixingMixin:
+    """Shared lane-mixing scaling reset and BROWSE lamp for Session/Mixer.
+
+    Both device-control mode layers initialize the ``_fader_*`` and
+    ``_knob_*`` lane takeover arrays; the reset and mode-lamp seams stay
+    identical between them.
+    """
+
+    def release_holds(self):
+        # Dropping held state (layer change, SHIFT overlay, panic) also
+        # drops the value-scaling positions so re-entry never jumps a
+        # lane send, volume, or pan.
+        self._reset_mixer_scaling(faders=True, knobs=True)
+
+    def reset_knob_scaling(self):
+        self._reset_mixer_scaling(faders=False, knobs=True)
+
+    def button_led_state(self, name):
+        if name == "BROWSE" and self._context.device_control_engaged():
+            return LedState.BRIGHT
+        return None
+
+    def _reset_mixer_scaling(self, faders=True, knobs=True):
+        if faders:
+            self._fader_positions = [None] * len(self._fader_positions)
+            self._fader_engaged = [False] * len(self._fader_engaged)
+        if knobs:
+            self._knob_positions = [None] * len(self._knob_positions)
+            self._knob_engaged = [False] * len(self._knob_engaged)
 
 
 def declarations_from_modules(modules: Sequence):

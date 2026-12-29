@@ -116,8 +116,10 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   write parameters.
 - Each track + device remembers its last bank. Switching away and back
   restores that bank; first visit and new devices start at bank 1. Device
-  parameter count changes clamp to the last valid bank. Memory is in-session
-  only and resets on script/Live reload.
+  parameter count changes clamp to the last valid bank. Bank memory is
+  in-session only, except for locked Device Targets: a target slot
+  persists its bank with the lock and restores it across Live restarts
+  (ADR 0005).
 - Knob/fader takeover uses value scaling, not pickup. After a bank, device,
   or track change, movement changes the new parameter immediately, scaled
   toward the nearest rail until physical and parameter positions converge;
@@ -938,6 +940,35 @@ Variation, Strum, Voicing Tilt, Settings Menu).
 
 ## 10. Other F1HidMain updates
 
+- **Session/Mixer device-control mode (ADR 0004, ADR 0005):** the Session
+  and Mixer/Track layers each remember their own device-control engagement
+  and active **Device Target**, and both persist per Live Set across
+  restarts by track/device name (`device_targets.json` next to the
+  script, keyed by the Set's file path or name; renamed or deleted
+  tracks drop their locks silently, corrupt files start clean, other
+  Sets never inherit a Set's locks).
+  Selecting a target or bank pad in the SHIFT overlay enters
+  device-control mode for the active layer; pressing the current layer's
+  pad in the overlay toggles it off, or on again when a target is active;
+  unselecting the active target also drops the mode (knobs back on lane
+  controls, lamp off). While engaged, plain K1-K4 drive the active
+  target/current device's parameter bank positions 1-4 and F1-F4 stay
+  **Lane Volume**; holding `BROWSE` + knob gives the layer's default knob
+  job (Session: lane send for the active Send Slot; Mixer/Track: lane
+  pan), and the ride is forgiving — it works in default mode too, so a
+  wrong mode guess never blocks the move. Banks are effectively 4-wide
+  in device-control mode (the Device layer keeps its 8-parameter K/F
+  mapping). In these two layers the BROWSE LED is the mode lamp (bright
+  while engaged, off at rest otherwise, with the existing
+  bright-while-held modifier rendering), and overlay layer pads render
+  the mode while SHIFT is held: bright white for the engaged current
+  layer, dim white for other engaged layers. `SIZE`
+  send-slot cycling in Session, `BROWSE`+pad scene launch, `CAPTURE`/`REVERSE` pad
+  modifiers, target-pad assign/select/clear semantics, and
+  Sequencer/Device-layer target redirection are unchanged;
+  value-scaling takeover re-seeds when entering Session/Mixer, switching
+  device-control mode, or unselecting a target. Fast in-layer target
+  switching is deferred (TYPE+encoder is the reserved candidate).
 - **SHIFT overlay track select (`S1`–`S4`):** while `SHIFT` is held, `S1`–`S4`
   select the four lane tracks of the active layer's Session/Mixer track window
   (or the Session window when the active layer has none). Selecting a track

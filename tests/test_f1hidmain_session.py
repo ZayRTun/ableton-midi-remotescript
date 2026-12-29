@@ -917,16 +917,18 @@ class ModifierSemanticsTests(SessionMixerTestCase):
         self.assertEqual(self.song.undo_calls, 0)
         self.assertEqual(self.error_statuses(), [])
 
-    def test_browse_with_knob_is_safe_no_op(self):
+    def test_browse_with_knob_rides_lane_send(self):
         song = self.make_song(send_count=2)
         self.make_controller(song)
         send = song.tracks[0].mixer_device.sends[0]
+        # BROWSE + knob is forgiving: it rides the lane send even
+        # without a locked device target, so a wrong mode guess never
+        # blocks the move.
         self.press("BROWSE")
-        self.knob(0, 100)
-        self.assertIn(
-            "F1: BROWSE + K1 has no action", self.surface.statuses
-        )
-        self.assertAlmostEqual(send.value, 0.0)
+        self.knob(0, 64)
+        self.knob(0, 127)
+        self.assertIn("Send A", " ".join(self.surface.statuses))
+        self.assertGreater(send.value, 0.5)
         self.release("BROWSE")
 
     def test_browse_with_fader_is_safe_no_op(self):
