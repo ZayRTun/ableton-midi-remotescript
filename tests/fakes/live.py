@@ -777,8 +777,12 @@ class FakeSong:
         scenes=None,
         return_tracks=None,
         application_view=None,
+        set_name="",
     ):
         self.tempo = 120.0
+        # Set identity for per-Set persistence tests (LOM Song.name).
+        self.name = str(set_name)
+        self.file_path = ""
         self._root_note = int(root_note)
         self._scale_name = str(scale_name)
         self.scale_catalog = scale_catalog

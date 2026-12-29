@@ -263,14 +263,15 @@ class ModifierPolicyTests(ControllerTestCase):
         self.assertTrue(self.surface.is_bright("BROWSE"))
         controller.handle(KnobValue(index=0, value=100))
         self.assertIsNone(controller.active_modifier)
-        # BROWSE + knob is a safe no-op status (no send write); the
-        # release must stay silent because the tap is reserved anyway.
+        # BROWSE + knob now rides the lane send; with no sends it
+        # reports that safely and writes nothing. The release must
+        # stay silent because the tap is reserved anyway.
         self.assertEqual(
-            self.surface.statuses, ["F1: BROWSE + K1 has no action"]
+            self.surface.statuses, ["F1: no sends available"]
         )
         self.release("BROWSE")
         self.assertEqual(
-            self.surface.statuses, ["F1: BROWSE + K1 has no action"]
+            self.surface.statuses, ["F1: no sends available"]
         )
 
     def test_only_one_modifier_active_at_a_time(self):

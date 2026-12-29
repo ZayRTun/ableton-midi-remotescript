@@ -32,6 +32,7 @@ from .helper_client import (
     HELPER_FILENAME as HID_HELPER_FILENAME,
 )
 from .settings import SettingsStore
+from .target_store import DeviceTargetStore
 
 POLL_INTERVAL_SECONDS = 0.05
 ANALOG_FLUSH_INTERVAL_SECONDS = 0.016
@@ -97,6 +98,7 @@ class F1HidMain(ControlSurface):
             log_message=self.log_message,
             session_highlight=self._set_native_session_highlight,
             settings=self._settings,
+            target_store=DeviceTargetStore(),
         )
         self._controller.set_bridge(self._find_bridge())
         if not self._controller.bridge_available:

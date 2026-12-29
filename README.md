@@ -22,7 +22,7 @@ macOS.
   focuses its playing MIDI clip (so Keys/Steps follows it after SHIFT
   release), arms that track exclusively, and shows only the selected lane's
   S LED while SHIFT is held. Session and Mixer/Track each remember their own
-  device-control mode and active target in-session: selecting a target or
+  device-control mode and active target: selecting a target or
   bank enters it, pressing the current layer pad in the overlay toggles it
   off or on, and the BROWSE LED is the mode lamp. While engaged, knobs drive
   the locked device's bank positions 1–4, faders stay lane volume, and

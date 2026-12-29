@@ -484,7 +484,11 @@ class LaneMixingMixin:
     identical between them.
     """
 
-    __module__ = __name__
+    def release_holds(self):
+        # Dropping held state (layer change, SHIFT overlay, panic) also
+        # drops the value-scaling positions so re-entry never jumps a
+        # lane send, volume, or pan.
+        self._reset_mixer_scaling(faders=True, knobs=True)
 
     def reset_knob_scaling(self):
         self._reset_mixer_scaling(faders=False, knobs=True)

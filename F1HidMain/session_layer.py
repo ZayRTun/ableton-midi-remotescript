@@ -204,11 +204,6 @@ class SessionLayerHandler(LaneMixingMixin, LayerHandler):
         self.render_pads(self._context.surface)
         self.render_bottom_leds(self._context.surface)
 
-    def release_holds(self):
-        # A layer change drops the value-scaling positions so re-entry
-        # never jumps a lane send or volume.
-        self._reset_mixer_scaling(faders=True, knobs=True)
-
     def invalidate_feedback_cache(self):
         """Controller cleared helper pulses or reset the surface."""
         self._blink.invalidate()
@@ -277,11 +272,11 @@ class SessionLayerHandler(LaneMixingMixin, LayerHandler):
             return False
         effective, multiple = self._clip_modifier_state(modifier)
         if effective is not None:
-            if (
-                effective == "BROWSE"
-                and not multiple
-                and self._context.device_control_engaged()
-            ):
+            if effective == "BROWSE" and not multiple:
+                # Forgiving send ride: with device-control mode engaged
+                # this is the only way to a lane send; without it the
+                # plain knob already does this job, so a wrong mode
+                # guess never blocks the move.
                 self._handle_send_knob(index, self._cc_from_14bit(value))
                 return True
             show_modifier_noop(self._context, effective, "K%d" % (index + 1))

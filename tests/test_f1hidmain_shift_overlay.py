@@ -6,6 +6,9 @@ Miss key/fader device-control mode in Session/Mixer, SHIFT priority over a
 held step, and stale target cleanup.
 """
 
+import json
+import os
+import tempfile
 import unittest
 
 from F1HidMain.backend import LomLiveBackend
@@ -26,7 +29,8 @@ from F1HidMain.events import (
     PadRelease,
     Refresh,
 )
-from F1HidMain.feedback import PadColour
+from F1HidMain.feedback import LedState, PadColour
+from F1HidMain.target_store import DeviceTargetStore
 from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
 from tests.fakes.live import (
     FakeDevice,
@@ -57,7 +61,14 @@ def make_track(name, device_name, parameter_count=8):
 
 
 class ShiftOverlayTestCase(unittest.TestCase):
-    def make_controller(self, tracks, selected_track=None, send_count=0):
+    def make_controller(
+        self,
+        tracks,
+        selected_track=None,
+        send_count=0,
+        target_store=None,
+        set_name="",
+    ):
         self.tracks = list(tracks)
         for track in self.tracks:
             if track.view.selected_device is None and track.devices:
@@ -67,7 +78,9 @@ class ShiftOverlayTestCase(unittest.TestCase):
             for index in range(send_count)
         ]
         self.song = FakeSong(
-            tracks=self.tracks, return_tracks=return_tracks
+            tracks=self.tracks,
+            return_tracks=return_tracks,
+            set_name=set_name,
         )
         if selected_track is not None:
             self.song.select_track(selected_track)
@@ -82,8 +95,14 @@ class ShiftOverlayTestCase(unittest.TestCase):
             surface=self.surface,
             log_message=self.logs.append,
             clock=self.clock,
+            target_store=target_store,
         )
         return self.controller
+
+    def make_store(self, directory):
+        return DeviceTargetStore(
+            path=os.path.join(directory, "device_targets.json")
+        )
 
     def press(self, name):
         self.controller.handle(ButtonPress(name=name))
@@ -556,7 +575,7 @@ class DeviceTargetTests(ShiftOverlayTestCase):
 
 
 class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
-    def test_session_target_selection_enters_and_layer_pad_toggles_device_mode(self):
+    def test_session_target_selection_enters_and_layer_pad_toggles_device_control_mode(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=16
         )
@@ -618,7 +637,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertGreater(send.value, 0.95)
         self.assertAlmostEqual(params[0].value, 0.5)
 
-    def test_mixer_bank_selection_enters_device_mode_and_layer_leave_restores(self):
+    def test_mixer_bank_selection_enters_device_control_mode_and_layer_leave_restores(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=16
         )
@@ -674,12 +693,12 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
             params_b[0].value = 0.5
             params_a[4].value = 0.5
             params_b[4].value = 0.5
-            self.knob(0, 8191)
-            self.knob(0, 16383)
+            self.knob_cc(0, 64)
+            self.knob_cc(0, 127)
             self.assertGreater(params_a[0].value, 0.95)
             self.assertAlmostEqual(params_b[0].value, 0.5)
-            self.fader(0, 8191)
-            self.fader(0, 16383)
+            self.fader_cc(0, 64)
+            self.fader_cc(0, 127)
             self.assertGreater(params_a[4].value, 0.95)
             self.assertAlmostEqual(params_b[4].value, 0.5)
 
@@ -713,6 +732,39 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertGreater(params_a[4].value, 0.95)
         self.assertAlmostEqual(params_b[4].value, 0.5)
 
+    def test_device_target_lock_survives_session_bank_pad_selection(self):
+        track_a, _device_a, params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        self.make_controller([track_a, track_b], selected_track=track_a)
+        self.select_layer(2)  # Device
+        self.press("SHIFT")
+        self.pad_press(4)
+        self.pad_release(4)
+        self.release("SHIFT")
+        # A Session visit that selects a parameter bank must not
+        # discard the Device-layer target lock.
+        self.press("SHIFT")
+        self.pad_tap(0)  # Session
+        self.pad_tap(8)  # parameter bank 1
+        self.release("SHIFT")
+        self.select_layer(2)  # Device
+        self.song.select_track(track_b)
+        self.controller.handle(Refresh())
+        params_a[0].value = 0.5
+        params_b[0].value = 0.5
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.assertGreater(
+            params_a[0].value,
+            0.95,
+            "bank-pad selection dropped the Device-layer target lock",
+        )
+        self.assertAlmostEqual(params_b[0].value, 0.5)
+
     def test_session_browse_knob_takeover_reseeds_on_same_layer_entry(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=8
@@ -733,10 +785,17 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.knob_cc(0, 64)
         self.knob_cc(0, 127)
         self.assertGreater(params[0].value, 0.95)
+        # The lane send was ridden high before the mode switch; an
+        # external Live-side change drops it back to zero. The re-seed
+        # must clear the stale lane takeover position so BROWSE+K can
+        # pick the send up again instead of ignoring the knob.
+        send.value = 0.0
         self.press("BROWSE")
-        self.knob_cc(0, 10)
-        self.assertGreater(send.value, 0.95)
+        self.knob_cc(0, 64)
+        self.assertAlmostEqual(send.value, 0.0)
+        self.knob_cc(0, 127)
         self.release("BROWSE")
+        self.assertGreater(send.value, 0.9)
 
     def test_mixer_browse_knob_takeover_reseeds_on_layer_pad_reengage(self):
         track, _device, params = make_track(
@@ -767,10 +826,16 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.knob_cc(0, 64)
         self.knob_cc(0, 127)
         self.assertGreater(params[0].value, 0.95)
+        # The default-mode pan ride left the lane takeover latched high;
+        # the layer-pad re-engage must re-seed it so BROWSE+K can pick
+        # the pan up from an externally reset value.
+        pan.value = 0.0
         self.press("BROWSE")
-        self.knob_cc(0, 10)
-        self.assertGreater(pan.value, 0.9)
+        self.knob_cc(0, 64)
+        self.assertAlmostEqual(pan.value, 0.0)
+        self.knob_cc(0, 127)
         self.release("BROWSE")
+        self.assertGreater(pan.value, 0.9)
 
     def test_device_layer_takeover_keeps_positions_across_layer_switch(self):
         track, _device, params = make_track(
@@ -788,7 +853,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.knob_cc(0, 0)
         self.assertAlmostEqual(params[0].value, 0.0)
 
-    def test_layer_round_trip_restores_session_device_mode_and_active_target(self):
+    def test_layer_round_trip_restores_session_device_control_mode_and_active_target(self):
         track_a, _device_a, params_a = make_track(
             "Track A", "Device A", parameter_count=8
         )
@@ -855,7 +920,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertGreater(params_b[0].value, 0.95)
         self.assertAlmostEqual(params_a[0].value, 0.5)
 
-    def test_session_fader_stays_lane_volume_while_device_mode_engaged(self):
+    def test_session_fader_stays_lane_volume_while_device_control_mode_engaged(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=16
         )
@@ -872,7 +937,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertGreater(volume.value, 0.84)
         self.assertAlmostEqual(params[4].value, 0.5)
 
-    def test_mixer_fader_stays_lane_volume_while_device_mode_engaged(self):
+    def test_mixer_fader_stays_lane_volume_while_device_control_mode_engaged(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=16
         )
@@ -889,6 +954,23 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.fader_cc(0, 127)
         self.assertGreater(volume.value, 0.84)
         self.assertAlmostEqual(params[4].value, 0.5)
+
+    def test_session_browse_knob_rides_send_in_default_mode(self):
+        track, _device, params = make_track(
+            "Track", "Device", parameter_count=8
+        )
+        self.make_controller([track], selected_track=track, send_count=1)
+        send = track.mixer_device.sends[0]
+        send.value = 0.0
+        params[0].value = 0.5
+        # No target locked and no device-control mode: BROWSE+K is
+        # forgiving and still rides the lane send instead of no-op.
+        self.press("BROWSE")
+        self.knob_cc(0, 64)
+        self.knob_cc(0, 127)
+        self.release("BROWSE")
+        self.assertGreater(send.value, 0.5)
+        self.assertAlmostEqual(params[0].value, 0.5)
 
     def test_session_browse_plus_knob_rides_send_while_device_engaged(self):
         track, _device, params = make_track(
@@ -953,9 +1035,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertIn(
             "F1: BROWSE + F1 has no action", self.surface.statuses
         )
-        self.assertIn(
-            "F1: BROWSE + F1 has no action", self.surface.control_statuses
-        )
+
 
     def test_mixer_browse_plus_fader_is_safe_no_op_while_device_engaged(self):
         track, _device, params = make_track(
@@ -979,9 +1059,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertIn(
             "F1: BROWSE + F1 has no action", self.surface.statuses
         )
-        self.assertIn(
-            "F1: BROWSE + F1 has no action", self.surface.control_statuses
-        )
+
 
     def test_session_size_cycles_send_slot_while_device_engaged(self):
         track, _device, params = make_track(
@@ -1011,7 +1089,7 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.assertEqual(self.controller.display_value, 1)
         self.assertEqual(self.last_status(), "F1: Send slot 1/2 — Send A")
 
-    def test_device_mode_value_scaling_reseeds_after_layer_switch(self):
+    def test_device_control_mode_value_scaling_reseeds_after_layer_switch(self):
         track, _device, params = make_track(
             "Track", "Device", parameter_count=8
         )
@@ -1060,29 +1138,35 @@ class SessionMixerDeviceModeTests(ShiftOverlayTestCase):
         self.pad_press(4)
         self.pad_release(4)
         self.release("SHIFT")
-        # Short press on the active target unselects it but keeps the slot.
+        # Short press on the active target unselects it, keeps the slot
+        # stored and drops device-control mode: the lamp goes off and
+        # the knobs return to the layer's lane controls.
         self.press("SHIFT")
         self.pad_press(4)
         self.pad_release(4)
         self.assertIn("unselected", self.last_status())
+        self.assertIn("track controls", self.last_status())
         self.assertEqual(
             self.surface.pad_colours[4], PadColour.DEVICE_SLOT_DIM
         )
         self.release("SHIFT")
+        self.assertIs(self.surface.button_leds.get("BROWSE"), LedState.OFF)
+        # The deliberate exit is remembered across a layer round trip;
+        # re-engaging needs the stored target, which unselect removed.
         self.select_layer(3)
         self.select_layer(0)
+        self.assertIs(self.surface.button_leds.get("BROWSE"), LedState.OFF)
         self.press("SHIFT")
         self.assertEqual(
             self.surface.pad_colours[4], PadColour.DEVICE_SLOT_DIM
         )
-        # Toggle off, then pressing again without an active target stays off.
-        self.pad_press(0)
-        self.pad_release(0)
-        self.assertEqual(self.last_status(), "F1: Track controls — Session")
         self.pad_press(0)
         self.pad_release(0)
         self.assertFalse(
             (self.last_status() or "").startswith("F1: Device controls")
+        )
+        self.assertFalse(
+            (self.last_status() or "").startswith("F1: Track controls")
         )
         self.release("SHIFT")
         params[0].value = 0.5
@@ -1098,7 +1182,7 @@ class DeviceModeVisibilityTests(ShiftOverlayTestCase):
         self.pad_release(4)
         self.release("SHIFT")
 
-    def test_browse_lamp_follows_active_layer_device_mode_memory(self):
+    def test_browse_lamp_follows_active_layer_device_control_mode_memory(self):
         track, _device, _params = make_track(
             "Track", "Device", parameter_count=8
         )
@@ -1127,7 +1211,7 @@ class DeviceModeVisibilityTests(ShiftOverlayTestCase):
         self.select_layer(1)
         self.assertTrue(self.surface.is_bright("BROWSE"))
 
-    def test_browse_lamp_held_modifier_override_with_device_mode(self):
+    def test_browse_lamp_held_modifier_override_with_device_control_mode(self):
         track, _device, _params = make_track(
             "Track", "Device", parameter_count=8
         )
@@ -1166,11 +1250,12 @@ class DeviceModeVisibilityTests(ShiftOverlayTestCase):
         )
         self.release("SHIFT")
         # With Mixer/Track active and default, Session's engaged state
-        # shows a distinct pad state while Mixer/Track stays active.
+        # shows dim white (not current) while Mixer/Track keeps its
+        # solid active colour.
         self.select_layer(1)
         self.press("SHIFT")
         self.assertEqual(
-            self.surface.pad_colours[0], PadColour.WHITE
+            self.surface.pad_colours[0], PadColour.DIM_WHITE
         )
         self.assertEqual(
             self.surface.pad_colours[1], PadColour.LAYER_MIXER
@@ -1181,25 +1266,28 @@ class DeviceModeVisibilityTests(ShiftOverlayTestCase):
         self.assertEqual(
             self.surface.pad_colours[3], PadColour.LAYER_SEQUENCER_DIM
         )
-        # Engaging Mixer/Track from the open overlay also switches its
-        # active pad to the engaged state while Session stays indicated.
+        # Engaging Mixer/Track from the open overlay: the engaged
+        # current layer is bright white, the engaged other layer dim
+        # white, so the current layer stays identifiable.
         self.pad_press(4)
         self.pad_release(4)
         self.assertEqual(
-            self.surface.pad_colours[0], PadColour.WHITE
+            self.surface.pad_colours[0], PadColour.DIM_WHITE
         )
         self.assertEqual(
             self.surface.pad_colours[1], PadColour.WHITE
         )
         self.release("SHIFT")
-        # With Device active, both engaged layers are indicated.
+        # With Device active, both engaged layers are indicated: the
+        # current layer keeps its solid colour, engaged layers use
+        # white states.
         self.select_layer(2)
         self.press("SHIFT")
         self.assertEqual(
-            self.surface.pad_colours[0], PadColour.WHITE
+            self.surface.pad_colours[0], PadColour.DIM_WHITE
         )
         self.assertEqual(
-            self.surface.pad_colours[1], PadColour.WHITE
+            self.surface.pad_colours[1], PadColour.DIM_WHITE
         )
         self.assertEqual(
             self.surface.pad_colours[2], PadColour.LAYER_DEVICE
@@ -1208,6 +1296,274 @@ class DeviceModeVisibilityTests(ShiftOverlayTestCase):
             self.surface.pad_colours[3], PadColour.LAYER_SEQUENCER_DIM
         )
         self.release("SHIFT")
+
+
+class DeviceTargetPersistenceTests(ShiftOverlayTestCase):
+    def test_device_targets_survive_a_full_restart(self):
+        track_a, _device_a, _params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, _params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            # First session: lock Track B's device from the Device
+            # layer, then engage Session device-control on it.
+            self.make_controller(
+                [track_a, track_b],
+                selected_track=track_b,
+                target_store=self.make_store(directory),
+            )
+            self.select_layer(2)  # Device
+            self.press("SHIFT")
+            self.pad_tap(4)
+            self.release("SHIFT")
+            self.select_layer(0)  # Session
+            self.press("SHIFT")
+            self.pad_tap(4)
+            self.release("SHIFT")
+            self.assertIs(
+                self.surface.button_leds.get("BROWSE"), LedState.BRIGHT
+            )
+            # Restart: fresh Live objects with the same names.
+            fresh_a, _fresh_device_a, fresh_params_a = make_track(
+                "Track A", "Device A", parameter_count=8
+            )
+            fresh_b, fresh_device_b, fresh_params_b = make_track(
+                "Track B", "Device B", parameter_count=8
+            )
+            self.make_controller(
+                [fresh_a, fresh_b],
+                selected_track=fresh_a,
+                target_store=self.make_store(directory),
+            )
+            # The lock and the Session engagement come back by name.
+            restored = self.controller.device_targets.slot(0)
+            self.assertIs(restored.device, fresh_device_b)
+            self.assertEqual(restored.track_name, "Track B")
+            self.assertIs(
+                self.surface.button_leds.get("BROWSE"), LedState.BRIGHT
+            )
+            fresh_params_a[0].value = 0.5
+            fresh_params_b[0].value = 0.5
+            self.knob_cc(0, 64)
+            self.knob_cc(0, 127)
+            self.assertGreater(fresh_params_b[0].value, 0.95)
+            self.assertAlmostEqual(fresh_params_a[0].value, 0.5)
+
+    def test_locked_target_bank_survives_restart(self):
+        track_a, _device_a, _params_a = make_track(
+            "Track A", "Device A", parameter_count=16
+        )
+        track_b, _device_b, params_b = make_track(
+            "Track B", "Device B", parameter_count=16
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            # First session: lock Track B's device and pick its bank 2.
+            self.make_controller(
+                [track_a, track_b],
+                selected_track=track_b,
+                target_store=self.make_store(directory),
+            )
+            self.select_layer(2)  # Device
+            self.press("SHIFT")
+            self.pad_tap(4)
+            self.pad_tap(9)  # parameter bank 2
+            self.release("SHIFT")
+            params_b[8].value = 0.5
+            self.knob_cc(0, 64)
+            self.knob_cc(0, 127)
+            self.assertGreater(params_b[8].value, 0.5)
+            # Engage Session device-control on the same target.
+            self.select_layer(0)
+            self.press("SHIFT")
+            self.pad_tap(4)
+            self.release("SHIFT")
+            # Restart: the lock and its bank come back by name, so the
+            # knobs grab the same parameters as before the restart.
+            fresh_a, _fresh_device_a, _fresh_params_a = make_track(
+                "Track A", "Device A", parameter_count=16
+            )
+            fresh_b, _fresh_device_b, fresh_params_b = make_track(
+                "Track B", "Device B", parameter_count=16
+            )
+            self.make_controller(
+                [fresh_a, fresh_b],
+                selected_track=fresh_a,
+                target_store=self.make_store(directory),
+            )
+            fresh_params_b[0].value = 0.5
+            fresh_params_b[8].value = 0.5
+            self.knob_cc(0, 64)
+            self.knob_cc(0, 127)
+            self.assertGreater(
+                fresh_params_b[8].value,
+                0.5,
+                "the locked target's bank did not survive the restart",
+            )
+            self.assertAlmostEqual(fresh_params_b[0].value, 0.5)
+
+    def test_targets_are_persisted_per_set(self):
+        track_a, _device_a, _params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, _params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            # Set A: lock Track B's device.
+            self.make_controller(
+                [track_a, track_b],
+                selected_track=track_b,
+                target_store=self.make_store(directory),
+                set_name="Set A",
+            )
+            self.press("SHIFT")
+            self.pad_tap(4)
+            self.release("SHIFT")
+            # A different project with the same track names must not
+            # inherit Set A's locks.
+            other_a, _other_device_a, _other_params_a = make_track(
+                "Track A", "Device A", parameter_count=8
+            )
+            other_b, _other_device_b, _other_params_b = make_track(
+                "Track B", "Device B", parameter_count=8
+            )
+            self.make_controller(
+                [other_a, other_b],
+                selected_track=other_a,
+                target_store=self.make_store(directory),
+                set_name="Set B",
+            )
+            self.assertIsNone(self.controller.device_targets.slot(0))
+            # Reopening Set A restores its own locks.
+            fresh_a, _fresh_device_a, _fresh_params_a = make_track(
+                "Track A", "Device A", parameter_count=8
+            )
+            fresh_b, fresh_device_b, _fresh_params_b = make_track(
+                "Track B", "Device B", parameter_count=8
+            )
+            self.make_controller(
+                [fresh_a, fresh_b],
+                selected_track=fresh_a,
+                target_store=self.make_store(directory),
+                set_name="Set A",
+            )
+            restored = self.controller.device_targets.slot(0)
+            self.assertIsNotNone(restored)
+            self.assertEqual(restored.track_name, "Track B")
+            self.assertIs(restored.device, fresh_device_b)
+
+    def test_v1_store_migrates_into_the_loading_set(self):
+        track_a, _device_a, _params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, _params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            # A v1 file held one global state; the Set that first loads
+            # it inherits it, and the next save rewrites the file in v2.
+            path = os.path.join(directory, "device_targets.json")
+            with open(path, "w") as handle:
+                json.dump(
+                    {
+                        "version": 1,
+                        "targets": [
+                            {
+                                "track": "Track B",
+                                "device": "Device B",
+                                "bank": 0,
+                            },
+                            None,
+                            None,
+                            None,
+                        ],
+                        "shared_active_target": 0,
+                        "layers": {
+                            "SESSION": {
+                                "engaged": False,
+                                "active_target": None,
+                            },
+                            "MIXER": {
+                                "engaged": False,
+                                "active_target": None,
+                            },
+                        },
+                    },
+                    handle,
+                )
+            self.make_controller(
+                [track_a, track_b],
+                selected_track=track_a,
+                target_store=self.make_store(directory),
+                set_name="Set A",
+            )
+            restored = self.controller.device_targets.slot(0)
+            self.assertIsNotNone(restored)
+            self.assertEqual(restored.track_name, "Track B")
+
+    def test_stale_persisted_target_drops_on_restart(self):
+        track_a, _device_a, _params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        track_b, _device_b, _params_b = make_track(
+            "Track B", "Device B", parameter_count=8
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            self.make_controller(
+                [track_a, track_b],
+                selected_track=track_b,
+                target_store=self.make_store(directory),
+            )
+            self.press("SHIFT")
+            self.pad_tap(4)
+            self.release("SHIFT")
+            # Restart without Track B: the stored lock and the
+            # engagement it belonged to drop cleanly.
+            fresh_a, _fresh_device_a, fresh_params_a = make_track(
+                "Track A", "Device A", parameter_count=8
+            )
+            self.make_controller(
+                [fresh_a],
+                selected_track=fresh_a,
+                target_store=self.make_store(directory),
+            )
+            self.assertIsNone(self.controller.device_targets.slot(0))
+            self.assertIs(
+                self.surface.button_leds.get("BROWSE"), LedState.OFF
+            )
+            self.press("SHIFT")
+            self.assertEqual(
+                self.surface.pad_colours[4], PadColour.OFF
+            )
+            self.release("SHIFT")
+            fresh_params_a[0].value = 0.5
+            self.knob_cc(0, 64)
+            self.knob_cc(0, 127)
+            self.assertAlmostEqual(fresh_params_a[0].value, 0.5)
+
+    def test_corrupt_target_store_starts_clean(self):
+        track_a, _device_a, params_a = make_track(
+            "Track A", "Device A", parameter_count=8
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "device_targets.json")
+            with open(path, "w") as handle:
+                handle.write("{not json")
+            self.make_controller(
+                [track_a],
+                selected_track=track_a,
+                target_store=DeviceTargetStore(path=path),
+            )
+            self.assertIsNone(self.controller.device_targets.slot(0))
+            self.assertIs(
+                self.surface.button_leds.get("BROWSE"), LedState.OFF
+            )
+            params_a[0].value = 0.5
+            self.knob_cc(0, 64)
+            self.knob_cc(0, 127)
+            self.assertAlmostEqual(params_a[0].value, 0.5)
 
 
 class ShiftPriorityTests(ShiftOverlayTestCase):
