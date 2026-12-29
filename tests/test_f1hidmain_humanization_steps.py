@@ -461,11 +461,7 @@ class StepsManualVelocityEditTests(HumanizationStepsTestCase):
         self.assertEqual(
             [n.velocity for n in self.steps.held_step_notes], [105]
         )
-        self.knob(0, 64)  # seed physical position, no jump
-        self.assertEqual(
-            [n.velocity for n in self.steps.held_step_notes], [105]
-        )
-        self.knob(0, 74)  # +10 CC -> exact dialed 115
+        self.knob(0, 115)  # absolute K1 position -> exact dialed 115
         self.assertEqual(
             [n.velocity for n in self.steps.held_step_notes], [115]
         )
@@ -500,8 +496,7 @@ class StepsManualVelocityEditTests(HumanizationStepsTestCase):
         self.assertEqual(
             [n.velocity for n in self.steps.held_step_notes], [105]
         )
-        self.knob(0, 64)  # seed physical position
-        self.knob(0, 44)  # -20 CC -> exact dialed 85
+        self.knob(0, 85)  # absolute K1 position -> exact dialed 85
         self.assertEqual(
             [n.velocity for n in self.steps.held_step_notes], [85]
         )
@@ -529,8 +524,7 @@ class StepsManualVelocityEditTests(HumanizationStepsTestCase):
         self.enter_steps()
 
         self.pad_press(0)
-        self.knob(1, 100)  # seed Gate position
-        self.knob(1, 101)  # Gate +1 -> 2 steps
+        self.knob(1, 73)  # absolute K2 position -> Gate 2 steps
         self.assertEqual(
             [(n.velocity, n.duration) for n in self.steps.held_step_notes],
             [(90, 0.5)],
@@ -567,8 +561,7 @@ class StepsManualVelocityEditTests(HumanizationStepsTestCase):
         self.release("S4")
         self.assertEqual(len(self.steps.held_step_notes), 4)
 
-        self.knob(0, 64)  # seed K1 physical position
-        self.knob(0, 74)  # +10 CC -> exact dialed base 106
+        self.knob(0, 106)  # absolute K1 position -> exact dialed base 106
         self.assertEqual(
             [n.velocity for n in self.steps.held_step_notes],
             [106, 88, 71, 53],

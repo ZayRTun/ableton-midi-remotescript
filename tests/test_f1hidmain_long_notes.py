@@ -715,8 +715,7 @@ class LongNoteGestureTests(LongNotesTestCase):
 
         # Gate remains editable on K2 for gate-sensitive drum pads.
         self.pad_press(0)
-        self.knob(1, 64)
-        self.knob(1, 65)
+        self.knob(1, 73)  # absolute K2 position -> Gate 2 steps
         self.assertAlmostEqual(
             self.steps.held_step_notes[0].duration, 0.5
         )
@@ -1419,8 +1418,7 @@ class DimPadPickTests(LongNotesTestCase):
         )
         clip = track.clip_slots[0].clip
         self.pad_press(0)
-        self.knob(0, 64)
-        self.knob(0, 68)  # velocity 104
+        self.knob(0, 104)  # absolute K1 position -> velocity 104
         self.pad_press(2)
         self.assertIsNone(self.steps.long_note_range)
         self.pad_release(2)

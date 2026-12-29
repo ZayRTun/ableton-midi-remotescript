@@ -734,7 +734,17 @@ headless tests.
   Gate/Ratchet readback/caps and ratchet velocity ramp to 50% at last hit
   behave; `F1-F4` stay live device parameters; encoder edits Pitch
   diatonically on Melodic tracks (updating active selection and Keys
-  window) or drum voice/page on Drum tracks; relative movement never jumps.
+  window) or drum voice/page on Drum tracks; held-step knobs map absolutely
+  by position and encoder movement never jumps.
+- [x] Held-step knobs are absolute on real F1: moving `K2` to the center
+  detent sets Gate to 1 step (display `01`), left end sets 25 (`25`), right
+  end sets Slide (`27.` in Melodic Notes) or 16 steps (Chords/Drum); holding
+  a step without moving a knob leaves its Gate unchanged; the same `K2`
+  position gives the same Gate on steps with different starting Gates;
+  `K1` position maps to Velocity 0-127, `K3` spreads Nudge 0-99 across the
+  turn, `K4` spreads Ratchet 1-4 evenly (left end 1x, right end 4x); the
+  display shows each value while turning. Verified on real F1 by the
+  performer on 2026-12-29.
 - [ ] `TYPE`+`S1`/`S2`/`S3`/`S4` assigns the preset target Velocity/Gate/
   Nudge/Ratchet (works with or without a step held, persists in memory,
   suppresses TYPE tap/overlay and S page-select; S LEDs show armed target
@@ -1055,6 +1065,10 @@ rationale. All items below require the installed `F1HidMain` package.
 
 ## C. Known verification status for this commit
 
+- 2026-12-29, real F1 hardware, held-step knob pass: the absolute K1-K4
+  held-step mapping is verified in Live. K2 gate dialing is predictable,
+  the values match the knob position on any held step, and the other three
+  knobs behave as documented. No defects reported.
 - 2026-12-29, real F1 hardware, performer jam-session pass (Live 12.4
   Lite, installed User Library build of `fix/42-review-round-2`): the
   Session/Mixer device-control items above are verified — layer-pad

@@ -807,8 +807,7 @@ class ReentrancyTests(ControllerSafetyTestCase):
         backend.update_clip_notes = update_with_refresh
         clip = track.clip_slots[0].clip
         self.pad_press(0)
-        self.controller.handle(KnobValue(index=0, value=64 << 7))
-        self.controller.handle(KnobValue(index=0, value=65 << 7))
+        self.controller.handle(KnobValue(index=0, value=101 << 7))
         self.assertFalse(triggered)
         self.pad_release(0)
         self.assertEqual(len(triggered), 1)
