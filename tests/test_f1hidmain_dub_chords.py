@@ -8,7 +8,7 @@ and Steps dim-pad recognition of out-of-scale and transformed voicings.
 
 import unittest
 
-from F1HidMain.backend import LomLiveBackend
+from F1HidMain.backend import LomLiveBackend, TrackMode
 from F1HidMain.controller import HidController
 from F1HidMain.events import (
     ButtonPress,
@@ -43,6 +43,7 @@ from tests.fakes.live import (
     FakeDeviceParameter,
     FakeSong,
     FakeTrack,
+    make_drum_rack,
 )
 from tests.fakes.surface import FakeNoteBridge
 
@@ -748,6 +749,44 @@ class DubChromaticRequirementTests(DubTestCase):
         self.assertEqual(
             self.last_status(),
             "F1: Dub chord set off — C Chromatic (scale 5, root 1)",
+        )
+
+    def test_non_melodic_track_modes_do_not_clear_dub(self):
+        song, track, device, _params = make_song()
+        clip = add_clip(track, root_note=0, scale_name="Major")
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+
+        track.devices.clear()
+        self.controller.handle(Refresh())
+        self.assertIs(self.engine.track_mode, TrackMode.NONE)
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+        self.assertEqual(
+            self.engine.previous_scale,
+            ("Major", MAJOR_SCALE_INTERVALS),
+        )
+
+        track.devices.append(make_drum_rack((36,)))
+        self.controller.handle(Refresh())
+        self.assertIs(self.engine.track_mode, TrackMode.DRUM)
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+        self.assertEqual(
+            self.engine.previous_scale,
+            ("Major", MAJOR_SCALE_INTERVALS),
+        )
+
+        track.devices[:] = [device]
+        self.controller.handle(Refresh())
+        self.assertIs(self.engine.track_mode, TrackMode.MELODIC)
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+        self.assertTrue(self.engine.scale.is_chromatic)
+        self.assertEqual(
+            self.engine.previous_scale,
+            ("Major", MAJOR_SCALE_INTERVALS),
         )
 
     def test_local_chromatic_fallback_allows_dub_and_restores_clip_scale(
