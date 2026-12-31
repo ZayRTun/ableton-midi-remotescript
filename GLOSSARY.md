@@ -119,8 +119,34 @@ The **Keys mode** pad layer, for melodic tracks, where each pad picks a single s
 _Avoid_: note picker
 
 **Chords layer**:
-The **Keys mode** pad layer, for melodic tracks, where each pad picks a diatonic chord.
+The **Keys mode** pad layer, for melodic tracks, where each pad picks a chord built from the active **Chord Formula** rooted at a scale degree.
 _Avoid_: chord mode, chord picker
+
+**Chord Set**:
+The collection of **Chord Formulas** offered on the **Chords layer**: either the scale-derived formulas of the active scale or the **Dub Chord Set**.
+_Avoid_: chord bank, chord mode
+
+**Chord Formula**:
+A chord shape defined as offsets above its root; the active formula sets the notes each **Chords layer** pad plays.
+_Avoid_: chord type
+
+**Chord Inversion**:
+A rearrangement of a chord that places a note other than the root at the bottom by moving the lowest note or notes up an octave.
+
+**Dub Chord Set**:
+The eleven fixed-semitone chord shapes of the TS Dub Techno workbook — Minor Triad, Power Chord, Sus2, Sus4, Minor 7th, Add9, Minor 9th, Major 7th, Quartal, Cluster, Diminished — offered on the **Chords layer** in any active scale.
+_Avoid_: dub chords, dub bank
+
+**Rootless**:
+A **Chords layer** voicing toggle that removes the chord root from the notes the pad plays.
+_Avoid_: no-root
+
+**Octave Spread**:
+A **Chords layer** voicing toggle that raises a chord's third by one octave, or its first note above the root when the chord has no third.
+_Avoid_: spread
+
+**Scale/Key overlay**:
+The overlay opened from melodic **Keys mode** for choosing the active root, scale, and chord set.
 
 **Steps mode**:
 The sequencer mode where the sixteen pads represent the steps of the target clip's loop.
