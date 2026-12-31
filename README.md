@@ -71,8 +71,15 @@ macOS.
   wins.
 - **Keys mode and scales**: per-clip root/scale control with pending
   inheritance for new clips, defensive Live scale catalog, three scale banks,
-  a Scale/Key overlay (TYPE hold), chord formula families (scale-bound 8 /
-  Chromatic 15), shared inversion, and S3/S4 whole-window octave jumps in Melodic and Drum Keys.
+  a Scale/Key overlay (TYPE hold) with Chord Set/Rootless/Octave Spread
+  toggles, chord formula families (scale-bound 8 / Chromatic 15 / Dub 11
+  fixed-semitone workbook shapes playable in any scale), shared inversion,
+  and S3/S4 whole-window octave jumps in Melodic and Drum Keys. Steps chord
+  recognition searches the active Chord Set across inversion, Rootless and
+  Octave Spread variants, including out-of-scale Dub voicings. Per-Live-Set
+  sequencer state (Chord Set, per-family formula indices, inversion, voicing
+  toggles, picker layer, working root/scale and melodic window position)
+  persists in `sequencer_state.json` next to the script.
 - **Drum / Melodic / none context detection**, including Drum Racks nested in
   rack chains, plus defensive handling of Live's non-drum pad query exception.
 - **Session controls (isolated Shift CC map / Track Controls / Device Controls / Mixer)**: a native 4x4 Live session window (one-track/one-scene

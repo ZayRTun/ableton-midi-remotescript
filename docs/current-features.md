@@ -201,21 +201,46 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
     and `S3`/`S4` + encoder jumps drum pages (display new page start note until
     next action; suppress that press's step-page select on release).
 - Melodic Keys:
-  - `S1`: chord formula cycle (1-8 scale-bound, 1-15 Chromatic), with LED.
+  - **Chord Set**: Scale (the active scale's derived formulas: 1-8
+    scale-bound, 1-15 in Chromatic) or Dub (the TS Dub Techno workbook's
+    eleven fixed-semitone shapes playable in any active scale: 1 Minor
+    Triad (Safe), 2 Power Chord (Open), 3 Sus2 (Floating), 4 Sus4
+    (Restless), 5 Minor 7th (Soulful), 6 Add9 (Friction), 7 Minor 9th
+    (Cinematic), 8 Major 7th (Bittersweet), 9 Quartal (Cold), 10 Cluster
+    (Sculptural), 11 Diminished (Tension)). Shapes with 4+ notes light the
+    extended bottom LED; fixed-semitone Dub shapes do not require Chromatic.
+  - `S1`: chord formula cycle for the active Chord Set, with LED and display
+    1-8/1-15/1-11; status includes the formula's vibe when it has one, for
+    example `F1: Chord formula 3 Sus2 (Floating) — E Minor`.
   - `S2`: shared chord inversion cycle 0-1-2.
+  - **Rootless**: removes the chord root from the played voicing.
+  - **Octave Spread**: raises the chord's third (offset 3 or 4) by one
+    octave, or the first note above the root when the chord has no third;
+    collisions retry a further octave and a target near MIDI 127 stays
+    unchanged. Voicing order is root position, Rootless, Octave Spread,
+    then Inversion, so inversion positions stay distinct with Rootless on.
+    Both toggles apply to every Chord Set.
   - `S3`: jump the whole 16-pad window down one octave; keep the same local
     pad position (C3-D5 -> C2-D4, active pad 1 C3 -> C2).
   - `S4`: jump the whole 16-pad window up one octave; keep the same local pad
     position (C3-D5 -> C4-D6, active pad 1 C3 -> C4). Same window jump in the
-    Chords layer, moving the chord root by an octave while retaining formula
-    and inversion. Clamps at MIDI limits; no wrap.
-- Formula/inversion indices are retained separately per family and reset only
-  on script reload.
+    Chords layer, moving the chord root by an octave while retaining formula,
+    inversion and voicing toggles. Clamps at MIDI limits; no wrap.
+- Formula indices are retained separately per family (scale-bound, Chromatic,
+  Dub); with inversion, voicing toggles, Chord Set, picker layer, working
+  root/scale and melodic window position they persist per Live Set across
+  restarts (see section 10).
 
 ### Scale/Key overlay
 
 - Opened by holding `TYPE` 0.5 s from Melodic Keys.
-- Pads 1-12 select root notes C-B; pads 13-16 off/inert.
+- Pads 1-12 select root notes C-B. Pad 13 toggles the Dub Chord Set
+  (`F1: Dub chord set on/off — <scale summary>`), pad 14 toggles Rootless
+  (`F1: Rootless on/off — <scale summary>`), and pad 15 toggles Octave
+  Spread (`F1: Octave Spread on/off — <scale summary>`); an active toggle
+  lights its pad root-yellow and an inactive toggle is dim blue. Pad 16 is
+  off and inert. The three toggles work regardless of the Notes/Chords
+  picker layer, report their on/off status and leave the overlay open.
 - Encoder turn cycles scales in the active bank with wrap-around.
 - `S3`/`S4` switch scale banks cyclically through Main,
   Pentatonic/Blues/Symmetric, and Other.
@@ -372,8 +397,12 @@ Held-step encoder and presets:
   scale, pitch editing reports
   `F1: Step N pitch unavailable outside scale` and keeps the notes.
 - Root resolution for chords uses the active selection root when the event
-  matches it, otherwise searches chord formulas/inversions for a matching
-  voicing, then falls back to the lowest note.
+  matches it, otherwise searches the active Chord Set's formulas across
+  inversions 0-2 and Rootless/Octave Spread variants (roots remain scale
+  degrees; chord notes may lie outside the active scale), then falls back to
+  the lowest note. A recognized match syncs the formula index, inversion and
+  the matched Rootless/Octave Spread flags. Scale-bound/Chromatic
+  untransformed matches keep their existing priority.
 - `Nudge` offsets all notes in the step event within the step up to 99%.
 
 ### Ratchet
@@ -521,8 +550,9 @@ Held-step encoder and presets:
   `93` clip create/edit/copy failure; `94` recording failure; `95`
   transport/undo failure; `96` panic/stale-input release; `99` other failed
   status.
-- Codes: root 1-12; global scale index 1-N; chord formula 1-8 or 1-15;
-  inversion 0-2; SIZE parameter code 1-5; loop length 16/32/48/64; record
+- Codes: root 1-12; global scale index 1-N; chord formula 1-8 scale-bound,
+  1-15 Chromatic, or 1-11 Dub; inversion 0-2; SIZE parameter code 1-5; loop
+  length 16/32/48/64; record
   quantization codes; Velocity 0-127; Gate 25/50/75 or 1-16 or Slide 127;
   Pitch degree 1-N; Ratchet 1-4; Nudge 0-99; page 1-4; device parameter bank
   1-N; continuous device parameter value 0-127; quantized device parameter
@@ -535,6 +565,9 @@ Held-step encoder and presets:
 - Scale/selection status: `F1: Clip/Pending scale — ...` and
   `F1: <selection> — ...`.
 - Page status: `F1: Page N/4 — steps X-Y` with inactive/auto-follow suffixes.
+- Chord voicing toggle status: `F1: Dub chord set on/off — <scale summary>`,
+  `F1: Rootless on/off — <scale summary>`, and
+  `F1: Octave Spread on/off — <scale summary>`.
 
 ## 6. TB-303 Drift rack preset
 
@@ -950,6 +983,26 @@ Variation, Strum, Voicing Tilt, Settings Menu).
 
 ## 10. Other F1HidMain updates
 
+- **Per-Set sequencer state (ADR 0008):** the Sequencer working root/scale,
+  picker layer (Notes/Chords), active Chord Set, formula index per family
+  (scale-bound, Chromatic, Dub), chord inversion, Rootless, Octave Spread and
+  melodic window position (stored as the bottom-left pad MIDI pitch) persist
+  per Live Set in `sequencer_state.json` next to the script, keyed by the
+  same Set identity as `device_targets.json` (Set file path, else Set name;
+  unsaved Sets share one bucket). Discrete changes (root/scale, Chord Set,
+  formula, inversion, Rootless, Octave Spread, picker toggle, octave jump)
+  write through immediately; melodic window movement from encoder
+  scrolling/selection follows is throttled to at most one write per 0.5 s and
+  flushed on the periodic tick. Restore runs once on the first refresh before
+  scale resolution: a selected MIDI clip's own scale still wins, saved
+  working root/scale drive the no-clip/pending path and new empty clip
+  inheritance, restored window pitch converts through the active scale (an
+  out-of-scale pitch leaves the default window), invalid fields fall back
+  individually, and missing/corrupt/unknown-version files start clean.
+  Selection and held/pitch-edit state stay transient. Like
+  `device_targets.json`, Save As starts a new identity and moving or renaming
+  the `.als` loses the saved sequencer state. Global preferences stay in
+  `settings.json`.
 - **Session/Mixer device-control mode (ADR 0004, ADR 0005):** the Session
   and Mixer/Track layers each remember their own device-control engagement
   and active **Device Target**, and both persist per Live Set across
