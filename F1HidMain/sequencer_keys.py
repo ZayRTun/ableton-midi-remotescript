@@ -569,17 +569,19 @@ class KeysSubMode:
         self._context.refresh_feedback()
         return True
 
+    def _held_buttons(self):
+        getter = getattr(self._context, "held_buttons", None)
+        if not callable(getter):
+            return frozenset()
+        try:
+            return frozenset(getter() or ())
+        except Exception:
+            return frozenset()
+
     def _drum_page_modifier_active(self, modifier):
         if modifier is not None:
             return modifier in ("S3", "S4")
-        getter = getattr(self._context, "held_buttons", None)
-        if not callable(getter):
-            return False
-        try:
-            held = getter() or frozenset()
-        except Exception:
-            return False
-        return "S3" in held or "S4" in held
+        return bool(self._held_buttons().intersection(("S3", "S4")))
 
     def _in_drum_keys(self):
         return self._model.track_mode is TrackMode.DRUM
@@ -1400,21 +1402,23 @@ class KeysSubMode:
             surface.set_pad_colour(hardware_index, colour)
 
     def render_bottom_leds(self, surface):
-        state = LedState.OFF
-        if (
+        held = self._held_buttons()
+        extended = (
             self._model.scale is not None
             and self._model.current_chord_formula() is not None
             and self._model.current_chord_formula().extended
-        ):
-            state = LedState.BRIGHT
-        surface.set_bottom_leds(1, state, state)
-        for index in (2, 3, 4):
-            surface.set_bottom_leds(index, LedState.OFF, LedState.OFF)
+        )
+        for index, name in enumerate(("S1", "S2", "S3", "S4"), start=1):
+            if name in held or (index == 1 and extended):
+                state = LedState.BRIGHT
+            else:
+                state = LedState.OFF
+            surface.set_bottom_leds(index, state, state)
 
     def button_led_state(self, name):
         if name == "TYPE":
             if self._overlay_active:
-                return LedState.DIM
+                return LedState.BRIGHT
             if (
                 self._model.track_mode is TrackMode.MELODIC
                 and self._model.picker_mode is PickerMode.CHORDS

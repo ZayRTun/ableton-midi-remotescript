@@ -72,7 +72,7 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 | Control | Behaviour |
 |---|---|
 | `BROWSE` | Tap: toggle Keys <-> Steps. LED bright in Steps. Hold 0.5 s from Keys or Steps: open the Settings Menu (tap exits the menu). |
-| `TYPE` | Melodic Keys mode only: tap toggles Notes <-> Chords; hold 0.5 s opens Scale/Key overlay. Unavailable otherwise. |
+| `TYPE` | Melodic Keys mode only: tap toggles Notes <-> Chords; hold 0.5 s opens Scale/Key overlay (TYPE LED stays bright while open). Unavailable otherwise. |
 | `SIZE` | Cycles armed held-step parameter and shows parameter code + status message. |
 | `CAPTURE` | Tap (on release): Keys mode record/overdub into selected slot; Steps mode unavailable status. Hold + encoder turn: change device parameter bank (never toggles record). |
 | `QUANT` | Cycles recording quantization. |
@@ -226,6 +226,12 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
     position (C3-D5 -> C4-D6, active pad 1 C3 -> C4). Same window jump in the
     Chords layer, moving the chord root by an octave while retaining formula,
     inversion and voicing toggles. Clamps at MIDI limits; no wrap.
+  - S button LEDs (`S1`-`S4`) are the bottom LED halves owned by the Keys
+    view. Holding any S button lights its bottom LED bright immediately;
+    releasing returns `S1` to the extended-chord-formula indicator and
+    `S2`-`S4` off. S modifiers never send a top-button `btn sN` command, so
+    release, consumed-modifier, and Keys/Steps or layer switches cannot leave
+    a stale lit LED.
 - Formula indices are retained separately per family (scale-bound, Chromatic,
   Dub); with inversion, voicing toggles, Chord Set, picker layer, working
   root/scale and melodic window position they persist per Live Set across
@@ -244,9 +250,10 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 - Encoder turn cycles scales in the active bank with wrap-around.
 - `S3`/`S4` switch scale banks cyclically through Main,
   Pentatonic/Blues/Symmetric, and Other.
-- `TYPE` tap exits. `BROWSE`, `SIZE`, `S1`, `S2`, and encoder push are blocked
-  with the overlay-active status; transport/record/quantize/undo and device
-  controls stay live.
+- `TYPE` tap exits; the `TYPE` LED stays bright for the whole open overlay,
+  including after the opening hold releases and across ticks. `BROWSE`,
+  `SIZE`, `S1`, `S2`, and encoder push are blocked with the overlay-active
+  status; transport/record/quantize/undo and device controls stay live.
 - Root changes write the selected clip root (or pending root for no MIDI clip).
   Scale changes write the selected clip scale (or pending scale). Scale-bank
   numbers are 1-based global indices across the ordered banks.
@@ -260,12 +267,14 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   step 16 is CC 23 (`flip_pad_rows` maps from Keys order).
 - `S1`-`S4` tap (on release) selects page 1-4 and shows the selected page
   number `1`-`4` on the display.
-  - S1-S4 LEDs show the page the playhead is running on (bright), plus
-    temporary bright feedback while an S button is held (page selection or
-    S+encoder loop-length gesture). Released buttons return to the running-page
-    state or off. With no playhead running, all S LEDs are off after release.
-    The selected page is conveyed by the display and pad grid, not by a
-    permanently lit selected-page LED.
+  - S1-S4 LEDs are the bottom LED halves owned by the Steps view. They show
+    the page the playhead is running on (bright), plus temporary bright
+    feedback while an S button is held (page selection or S+encoder
+    loop-length gesture). Released buttons return to the running-page state
+    or off; with no playhead running, all S LEDs are off after release. The
+    selected page is conveyed by the display and pad grid, not by a
+    permanently lit selected-page LED, and held/released S buttons never send
+    a top-button `btn sN` command.
   - The selected page persists across `BROWSE` and track/clip changes.
   - A manual page tap turns auto-follow OFF.
 - Hold `S1` + encoder turn changes loop length in pages: 16/32/48/64 steps.

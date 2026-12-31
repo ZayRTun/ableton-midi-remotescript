@@ -610,7 +610,9 @@ headless tests.
   `F1: Rootless on/off — ...`, `F1: Octave Spread on/off — ...`); pad 16 is
   off and inert; encoder cycles scales in the active bank, `S3`/`S4` switch
   scale banks, `TYPE` tap exits; while open, conflicting controls report
-  status and do nothing; overlay only opens in Melodic Keys (not Drum/Steps).
+  status and do nothing; overlay only opens in Melodic Keys (not Drum/Steps);
+  the `TYPE` LED stays bright for the whole open overlay, including after the
+  opening hold releases and across ticks.
 - [ ] `S1` cycles chord formulas for the active Chord Set; `S2` cycles
   inversions 0-2; status/display report formula/inversion; scale-bound
   families (8) and Chromatic families (15) behave unchanged with the Dub set
@@ -621,6 +623,13 @@ headless tests.
   bottom LED; selected chord voicing matches pad highlight; `S3`/`S4` jump
   the whole 16-note window down/up one octave keeping pad position and show
   octave status/display, with limit/wrap behavior as expected.
+- [ ] Keys `S1`-`S4` LEDs: holding an S button lights its bottom LED bright
+  immediately; releasing returns `S1` to the extended-formula indicator and
+  `S2`-`S4` off. No S LED sticks lit after release, a consumed modifier
+  gesture (e.g. `S1`+encoder), a `SHIFT`/layer switch, or toggling `BROWSE`
+  Keys <-> Steps while stopped (S3/S4 stay off). Steps S feedback matches:
+  holding `S1`-`S4` lights that bottom LED, release returns to the running
+  page or off when stopped, and mode/layer switches leave no stale S LED.
 - [ ] Rootless and Octave Spread audibly transform the Chords layer for both
   chord sets (order Rootless, Octave Spread, Inversion): C Minor 7th rootless
   is 63,67,70; C-minor Rootless+Spread gives three distinct inversion

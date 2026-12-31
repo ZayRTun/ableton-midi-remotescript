@@ -476,6 +476,8 @@ class HidController:
             if self._active_modifier is None:
                 self._active_modifier = name
                 self._render_button_leds()
+            if name in S_BUTTON_CONTROLS:
+                self._render_bottom_leds()
             # A modifier press never fires its tap; the release does.
             return
         if layer_owned and handler.defers_tap_to_release(name):
@@ -510,11 +512,15 @@ class HidController:
             self._fire_button_action(name, action)
             if layer_owned:
                 handler.handle_button_release(name, action)
+            if name in S_BUTTON_CONTROLS:
+                self._render_bottom_leds()
             return
         if layer_owned:
             if handler.defers_tap_to_release(name):
                 self._fire_button_action(name, action)
             handler.handle_button_release(name, action)
+        if name in S_BUTTON_CONTROLS:
+            self._render_bottom_leds()
 
     def _fire_button_action(self, name, action):
         """Run a button's tap action at the policy-correct moment."""
@@ -1700,7 +1706,10 @@ class HidController:
             )
         # The S button LEDs are the bottom LED halves owned by the active
         # layer; ENCODER_PUSH has no hardware LED.
-        if self._active_modifier is not None:
+        if (
+            self._active_modifier is not None
+            and self._active_modifier not in S_BUTTON_CONTROLS
+        ):
             self._surface.set_button_led(
                 self._active_modifier, LedState.BRIGHT
             )
