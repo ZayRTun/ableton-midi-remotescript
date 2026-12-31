@@ -20,6 +20,7 @@ from F1HidMain.events import (
     EncoderDelta,
     PadPress,
     PadRelease,
+    Refresh,
 )
 from F1HidMain.feedback import LedState, PadColour
 from F1HidMain.scale import ChordSet
@@ -566,6 +567,49 @@ class DubRestoreValidationTests(PersistenceTestCase):
             state = self.read_state(path)
             self.assertEqual(state["chord_set"], "scale")
             self.assertEqual(state["working_scale_name"], "Minor")
+
+    def test_auto_disable_after_window_scroll_persists_settled_window_pitch(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.state_path(directory)
+            song, track, _device, _params = make_song()
+            clip = add_clip(track, root_note=0, scale_name="Major")
+            clip._song = song
+            self.make_controller(
+                song, sequencer_store=SequencerStateStore(path=path)
+            )
+            self.enter_sequencer()
+            self.enter_chords()
+            self.enter_overlay()
+            self.pad_tap(0)  # Dub on -> C Chromatic
+            self.tap("TYPE")  # exit overlay
+            self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+            self.assertTrue(self.engine.scale.is_chromatic)
+
+            # Scroll the Chromatic window away from the base root.
+            self.encoder(16)
+            self.assertEqual(self.engine.melodic_window_start, 61)
+            self.assertEqual(self.engine.melodic_note_at(0), 61)
+
+            # External clip scale change to D Minor triggers auto-disable.
+            clip.root_note = 2
+            clip.scale_name = "Minor"
+            self.controller.handle(Refresh())
+            self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+            self.assertEqual(self.engine.scale_name, "Minor")
+            self.assertEqual(self.engine.scale_root_note, 2)
+            self.assertEqual(self.engine.melodic_window_start, 35)
+            self.assertEqual(self.engine.melodic_note_at(0), 62)
+
+            state = self.read_state(path)
+            self.assertEqual(state["chord_set"], "scale")
+            self.assertEqual(state["working_root"], 2)
+            self.assertEqual(state["working_scale_name"], "Minor")
+            self.assertEqual(
+                state["working_intervals"], list(MINOR_INTERVALS)
+            )
+            self.assertEqual(state["window_root_pitch"], 62)
 
 
 class StoreValidationTests(PersistenceTestCase):
