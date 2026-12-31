@@ -16,6 +16,7 @@ from F1HidMain.events import (
     EncoderDelta,
     PadPress,
     PadRelease,
+    Refresh,
 )
 from F1HidMain.feedback import LedState, PadColour
 from F1HidMain.long_notes import find_chord_event_match
@@ -27,6 +28,8 @@ from F1HidMain.scale import (
     ChordSet,
     Scale,
 )
+
+MINOR_SCALE_INTERVALS = (0, 2, 3, 5, 7, 8, 10)
 from F1HidMain.sequencer_state import (
     OVERLAY_ACTIVE_MESSAGE,
     TYPE_HOLD_SECONDS,
@@ -96,7 +99,9 @@ CHROMATIC_LABELS = [
 ]
 
 
-def make_song(root_note=0, scale_name="Major", scale_intervals=None):
+def make_song(
+    root_note=0, scale_name="Major", scale_intervals=None, clip_slots=1
+):
     params = [
         FakeDeviceParameter(
             name="P%d" % index, value=0.5, min=0.0, max=1.0
@@ -105,7 +110,7 @@ def make_song(root_note=0, scale_name="Major", scale_intervals=None):
     ]
     device = FakeDevice(name="Drift", parameters=params)
     track = FakeTrack(
-        name="Synth", devices=[device], clip_slots_count=1
+        name="Synth", devices=[device], clip_slots_count=clip_slots
     )
     track.view.selected_device = device
     song = FakeSong(
@@ -119,14 +124,28 @@ def make_song(root_note=0, scale_name="Major", scale_intervals=None):
     return song, track, device, params
 
 
+class RejectChromaticClip(FakeClip):
+    @property
+    def scale_name(self):
+        return self._scale_name
+
+    @scale_name.setter
+    def scale_name(self, value):
+        if value == "Chromatic":
+            raise RuntimeError("Chromatic unsupported by Live clip")
+        FakeClip.scale_name.fset(self, value)
+
+
 def add_clip(
     track,
+    slot_index=0,
     root_note=0,
     scale_name="Major",
     scale_intervals=(0, 2, 4, 5, 7, 9, 11),
     notes=None,
+    clip_class=FakeClip,
 ):
-    clip = FakeClip(
+    clip = clip_class(
         length=4.0,
         song=None,
         root_note=root_note,
@@ -135,7 +154,7 @@ def add_clip(
     )
     for item in notes or ():
         clip.add_new_notes({"notes": [item]})
-    track.clip_slots[0]._clip = clip
+    track.clip_slots[slot_index]._clip = clip
     return clip
 
 
@@ -181,6 +200,10 @@ class DubTestCase(unittest.TestCase):
     @property
     def steps(self):
         return self.controller._handlers["SEQUENCER"]._steps
+
+    @property
+    def keys(self):
+        return self.controller._handlers["SEQUENCER"]._keys
 
     def enter_sequencer(self, clear=False):
         self.controller.handle(ButtonPress(name="SHIFT"))
@@ -267,7 +290,7 @@ class OverlayToggleTests(DubTestCase):
         self.assertEqual(self.engine.chord_set, ChordSet.DUB)
         self.assertEqual(
             self.last_status(),
-            "F1: Dub chord set on — C Major (scale 1, root 1)",
+            "F1: Dub chord set on — C Chromatic (scale 5, root 1)",
         )
         self.assertEqual(
             self.surface.pad_colours[0], PadColour.KEY_ROOT
@@ -277,7 +300,7 @@ class OverlayToggleTests(DubTestCase):
         self.assertTrue(self.engine.rootless)
         self.assertEqual(
             self.last_status(),
-            "F1: Rootless on — C Major (scale 1, root 1)",
+            "F1: Rootless on — C Chromatic (scale 5, root 1)",
         )
         self.assertEqual(
             self.surface.pad_colours[1], PadColour.KEY_ROOT
@@ -287,7 +310,7 @@ class OverlayToggleTests(DubTestCase):
         self.assertTrue(self.engine.octave_spread)
         self.assertEqual(
             self.last_status(),
-            "F1: Octave Spread on — C Major (scale 1, root 1)",
+            "F1: Octave Spread on — C Chromatic (scale 5, root 1)",
         )
         self.assertEqual(
             self.surface.pad_colours[2], PadColour.KEY_ROOT
@@ -374,7 +397,9 @@ class OverlayToggleTests(DubTestCase):
 
 
 class DubChordSetTests(DubTestCase):
-    def test_s1_cycles_all_eleven_dub_formulas_in_major_scale(self):
+    def test_s1_cycles_all_eleven_dub_formulas_after_major_switches_to_chromatic(
+        self,
+    ):
         song, _track, _device, _params = make_song()
         self.make_controller(song=song)
         self.enter_sequencer()
@@ -383,9 +408,8 @@ class DubChordSetTests(DubTestCase):
         self.enter_overlay()
         self.pad_tap(0)
         self.tap("TYPE")
-        self.assertIn("Chords picker — C Major", self.last_status())
-        self.assertIn("Major", self.engine.scale_name)
-        self.assertFalse(self.engine.scale.is_chromatic)
+        self.assertIn("Chords picker — C Chromatic", self.last_status())
+        self.assertTrue(self.engine.scale.is_chromatic)
 
         self.assertEqual(
             self.engine.current_chord_formula().name, "Minor Triad"
@@ -402,7 +426,7 @@ class DubChordSetTests(DubTestCase):
             self.assertEqual(
                 self.last_status(),
                 "F1: Chord formula %d %s (%s) — "
-                "C Major (scale 1, root 1)"
+                "C Chromatic (scale 5, root 1)"
                 % (display_index, name, vibe),
             )
             self.assertEqual(self.audition_notes(), notes)
@@ -418,11 +442,13 @@ class DubChordSetTests(DubTestCase):
         self.assertEqual(
             self.last_status(),
             "F1: Chord formula 1 Minor Triad (Safe) — "
-            "C Major (scale 1, root 1)",
+            "C Chromatic (scale 5, root 1)",
         )
         self.assertEqual(self.audition_notes(), [60, 63, 67])
 
-    def test_dub_formulas_stay_fixed_semitones_in_minor_scale(self):
+    def test_dub_formulas_stay_fixed_semitones_after_minor_switches_to_chromatic(
+        self,
+    ):
         song, _track, _device, _params = make_song(
             scale_name="Minor", scale_intervals=(0, 2, 3, 5, 7, 8, 10)
         )
@@ -433,7 +459,7 @@ class DubChordSetTests(DubTestCase):
         self.enter_overlay()
         self.pad_tap(0)
         self.tap("TYPE")
-        self.assertFalse(self.engine.scale.is_chromatic)
+        self.assertTrue(self.engine.scale.is_chromatic)
 
         # Sus2 is formula 3 (two S1 taps from Minor Triad).
         self.tap("S1")
@@ -488,6 +514,558 @@ class DubChordSetTests(DubTestCase):
             self.tap("S1")
             self.assertIn("Chord formula " + label, self.last_status())
         self.assertEqual(self.audition_notes(), [60, 64, 67])
+
+
+class DubChromaticRequirementTests(DubTestCase):
+    def test_dub_on_from_c_major_clip_switches_to_chromatic_and_off_restores(
+        self,
+    ):
+        song, track, _device, _params = make_song()
+        clip = add_clip(track, root_note=0, scale_name="Major")
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_chords()
+        self.assertEqual(self.audition_notes(), [60, 64, 67])
+
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+        self.assertTrue(self.engine.scale.is_chromatic)
+        self.assertEqual(self.engine.scale_name, "Chromatic")
+        self.assertEqual(self.engine.scale_root_note, 0)
+        self.assertEqual(self.engine.previous_scale, (
+            "Major", MAJOR_SCALE_INTERVALS
+        ))
+        self.assertEqual(clip.root_note, 0)
+        self.assertEqual(clip.scale_name, "Chromatic")
+        self.assertEqual(tuple(clip.scale_intervals), tuple(range(12)))
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set on — C Chromatic (scale 5, root 1)",
+        )
+        self.assertEqual(
+            self.surface.pad_colours[0], PadColour.KEY_ROOT
+        )
+
+        self.tap("TYPE")
+        self.assertIn("Chords picker — C Chromatic", self.last_status())
+        self.assertEqual(self.audition_notes(), [60, 63, 67])
+        self.tap("S1")
+        self.tap("S1")
+        self.assertEqual(self.audition_notes(), [60, 62, 67])
+        for _ in range(7):
+            self.tap("S1")
+        self.assertEqual(self.audition_notes(), [60, 61, 66])
+        self.tap("S1")
+        self.assertEqual(self.audition_notes(), [60, 63, 66])
+
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+        self.assertFalse(self.engine.scale.is_chromatic)
+        self.assertEqual(self.engine.scale_name, "Major")
+        self.assertEqual(self.engine.scale_root_note, 0)
+        self.assertIsNone(self.engine.previous_scale)
+        self.assertEqual(clip.root_note, 0)
+        self.assertEqual(clip.scale_name, "Major")
+        self.assertEqual(
+            tuple(clip.scale_intervals), MAJOR_SCALE_INTERVALS
+        )
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set off — C Major (scale 1, root 1)",
+        )
+        self.tap("TYPE")
+        self.assertIn("Chords picker — C Major", self.last_status())
+        self.assertEqual(self.audition_notes(), [60, 64, 67])
+
+    def test_dub_on_without_clip_uses_pending_chromatic_and_off_restores(
+        self,
+    ):
+        song, track, _device, _params = make_song()
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.assertFalse(track.clip_slots[0].has_clip)
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+        self.assertTrue(self.engine.scale.is_chromatic)
+        self.assertEqual(self.engine.scale_root_note, 0)
+        self.assertEqual(
+            self.engine.working_scale_name, "Chromatic"
+        )
+        self.assertEqual(
+            self.engine.working_intervals, tuple(range(12))
+        )
+        self.assertEqual(self.engine.previous_scale, (
+            "Major", MAJOR_SCALE_INTERVALS
+        ))
+        self.assertFalse(track.clip_slots[0].has_clip)
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set on — C Chromatic (scale 5, root 1)",
+        )
+
+        self.tap("TYPE")
+        self.assertIn("Notes picker — C Chromatic", self.last_status())
+        self.pad_tap(13)
+        self.assertEqual(self.audition_notes(), [61])
+        self.pad_tap(12)
+
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+        self.assertFalse(self.engine.scale.is_chromatic)
+        self.assertEqual(self.engine.scale_name, "Major")
+        self.assertEqual(self.engine.working_scale_name, "Major")
+        self.assertEqual(
+            self.engine.working_intervals, MAJOR_SCALE_INTERVALS
+        )
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set off — C Major (scale 1, root 1)",
+        )
+        self.assertFalse(track.clip_slots[0].has_clip)
+        self.tap("TYPE")
+        self.pad_tap(13)
+        self.assertEqual(self.audition_notes(), [62])
+
+    def test_dub_on_from_c_minor_then_off_restores_c_minor(self):
+        song, track, _device, _params = make_song(
+            scale_name="Minor", scale_intervals=MINOR_SCALE_INTERVALS
+        )
+        clip = add_clip(
+            track,
+            root_note=0,
+            scale_name="Minor",
+            scale_intervals=MINOR_SCALE_INTERVALS,
+        )
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.assertEqual(self.engine.previous_scale, (
+            "Minor", MINOR_SCALE_INTERVALS
+        ))
+        self.assertEqual(clip.scale_name, "Chromatic")
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set on — C Chromatic (scale 5, root 1)",
+        )
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+        self.assertEqual(self.engine.scale_name, "Minor")
+        self.assertEqual(clip.scale_name, "Minor")
+        self.assertEqual(tuple(clip.scale_intervals), MINOR_SCALE_INTERVALS)
+        self.assertIsNone(self.engine.previous_scale)
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set off — C Minor (scale 2, root 1)",
+        )
+
+    def test_root_change_while_dub_on_keeps_chromatic_and_restores_new_root(
+        self,
+    ):
+        song, track, _device, _params = make_song(
+            scale_name="Minor", scale_intervals=MINOR_SCALE_INTERVALS
+        )
+        clip = add_clip(
+            track,
+            root_note=0,
+            scale_name="Minor",
+            scale_intervals=MINOR_SCALE_INTERVALS,
+        )
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+        self.assertTrue(self.engine.scale.is_chromatic)
+
+        # Hardware 14 = local root pad 3 = D.
+        self.pad_tap(14)
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+        self.assertTrue(self.engine.scale.is_chromatic)
+        self.assertEqual(self.engine.scale_root_note, 2)
+        self.assertEqual(clip.root_note, 2)
+        self.assertEqual(clip.scale_name, "Chromatic")
+        self.assertEqual(self.engine.previous_scale, (
+            "Minor", MINOR_SCALE_INTERVALS
+        ))
+        self.assertEqual(self.last_status(), "F1: Root D (3) — clip")
+        self.assertEqual(
+            self.surface.pad_colours[0], PadColour.KEY_ROOT
+        )
+
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+        self.assertEqual(self.engine.scale_name, "Minor")
+        self.assertEqual(self.engine.scale_root_note, 2)
+        self.assertEqual(clip.root_note, 2)
+        self.assertEqual(clip.scale_name, "Minor")
+        self.assertEqual(tuple(clip.scale_intervals), MINOR_SCALE_INTERVALS)
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set off — D Minor (scale 2, root 3)",
+        )
+
+    def test_dub_on_while_already_chromatic_changes_no_scale_and_off_stays(
+        self,
+    ):
+        song, track, _device, _params = make_song()
+        clip = add_clip(track, root_note=0, scale_name="Major")
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_chords()
+        self.enter_overlay()
+        self.tap("S4")  # Main -> Pentatonic bank first Major Pentatonic
+        self.encoder(1)  # -> Chromatic
+        self.assertEqual(self.engine.scale_name, "Chromatic")
+        self.assertEqual(clip.scale_name, "Chromatic")
+
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+        self.assertTrue(self.engine.scale.is_chromatic)
+        self.assertEqual(self.engine.scale_root_note, 0)
+        self.assertIsNone(self.engine.previous_scale)
+        self.assertEqual(clip.scale_name, "Chromatic")
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set on — C Chromatic (scale 5, root 1)",
+        )
+
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+        self.assertTrue(self.engine.scale.is_chromatic)
+        self.assertEqual(self.engine.scale_name, "Chromatic")
+        self.assertIsNone(self.engine.previous_scale)
+        self.assertEqual(clip.scale_name, "Chromatic")
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set off — C Chromatic (scale 5, root 1)",
+        )
+
+    def test_local_chromatic_fallback_allows_dub_and_restores_clip_scale(
+        self,
+    ):
+        song, track, _device, _params = make_song()
+        clip = add_clip(
+            track,
+            root_note=0,
+            scale_name="Major",
+            clip_class=RejectChromaticClip,
+        )
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+        self.assertTrue(self.engine.scale.is_chromatic)
+        self.assertEqual(self.engine.scale_root_note, 0)
+        self.assertEqual(clip.scale_name, "Major")
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set on — C Chromatic (scale 5, root 1)",
+        )
+        self.assertIn(
+            "F1HidMain: Chromatic scale active locally; "
+            "Live clip scale unchanged",
+            self.logs,
+        )
+
+        # Root change in local Chromatic keeps the clip's raw scale.
+        self.pad_tap(14)
+        self.assertTrue(self.engine.scale.is_chromatic)
+        self.assertEqual(self.engine.scale_root_note, 2)
+        self.assertEqual(clip.root_note, 2)
+        self.assertEqual(clip.scale_name, "Major")
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+        self.assertFalse(self.engine.scale.is_chromatic)
+        self.assertEqual(self.engine.scale_name, "Major")
+        self.assertEqual(self.engine.scale_root_note, 2)
+        self.assertEqual(clip.root_note, 2)
+        self.assertEqual(clip.scale_name, "Major")
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set off — D Major (scale 1, root 3)",
+        )
+
+    def test_notes_layer_shows_chromatic_semitones_while_dub_on(self):
+        song, track, _device, _params = make_song()
+        clip = add_clip(track, root_note=0, scale_name="Major")
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.assertEqual(self.audition_notes(), [60])
+        self.pad_tap(13)
+        self.assertEqual(self.audition_notes(), [62])
+        self.pad_tap(12)
+
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.tap("TYPE")
+        self.assertIn("Notes picker — C Chromatic", self.last_status())
+        self.pad_tap(13)
+        self.assertEqual(self.audition_notes(), [61])
+        self.assertEqual(
+            self.last_status(),
+            "F1: Note C#3 (degree 2) — C Chromatic (scale 5, root 1)",
+        )
+
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.tap("TYPE")
+        self.assertIn("Notes picker — C Major", self.last_status())
+        self.pad_tap(13)
+        self.assertEqual(self.audition_notes(), [62])
+
+    def test_first_inversion_and_root_pads_stay_coherent_with_dub(self):
+        song, track, _device, _params = make_song()
+        clip = add_clip(track, root_note=0, scale_name="Major")
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_chords()
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.pad_tap(14)  # root D while overlay stays open
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+        self.assertTrue(self.engine.scale.is_chromatic)
+        self.assertEqual(self.engine.scale_root_note, 2)
+        self.assertEqual(self.engine.previous_scale, (
+            "Major", MAJOR_SCALE_INTERVALS
+        ))
+        self.assertEqual(
+            self.surface.pad_colours[0], PadColour.KEY_ROOT
+        )
+
+        self.tap("TYPE")
+        self.assertEqual(self.audition_notes(), [62, 65, 69])
+        self.tap("S1")
+        self.assertIn("Chord formula 2 Power Chord (Open)", self.last_status())
+        self.assertEqual(self.audition_notes(), [62, 69])
+        self.tap("S2")
+        self.assertIn("Chord inversion 1", self.last_status())
+        self.assertEqual(self.audition_notes(), [69, 74])
+
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+        self.assertEqual(self.engine.scale_name, "Major")
+        self.assertEqual(self.engine.scale_root_note, 2)
+        self.assertEqual(clip.scale_name, "Major")
+        self.assertEqual(clip.root_note, 2)
+
+
+class DubAutoDisableTests(DubTestCase):
+    def test_overlay_encoder_scale_change_auto_disables_dub(self):
+        song, track, _device, _params = make_song()
+        clip = add_clip(track, root_note=0, scale_name="Major")
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+        self.assertEqual(
+            self.engine.previous_scale, ("Major", MAJOR_SCALE_INTERVALS)
+        )
+
+        self.encoder(1)  # Pentatonic bank: Chromatic wraps to Major Pentatonic
+        self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+        self.assertEqual(self.engine.scale_name, "Major Pentatonic")
+        self.assertEqual(self.engine.scale_root_note, 0)
+        self.assertIsNone(self.engine.previous_scale)
+        self.assertEqual(clip.scale_name, "Major Pentatonic")
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set off — C Major Pentatonic (scale 4, root 1)",
+        )
+        self.assertEqual(
+            self.surface.pad_colours[0], PadColour.KEY_DIM_BLUE
+        )
+
+    def test_overlay_bank_switch_away_auto_disables_dub(self):
+        song, track, _device, _params = make_song()
+        clip = add_clip(track, root_note=0, scale_name="Major")
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.tap("S4")  # Pentatonic -> Other first Alpha
+        self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+        self.assertEqual(self.engine.scale_name, "Alpha")
+        self.assertIsNone(self.engine.previous_scale)
+        self.assertEqual(clip.scale_name, "Alpha")
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set off — C Alpha (scale 6, root 1)",
+        )
+
+        self.pad_tap(0)  # Dub on again from C Alpha -> Chromatic
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+        self.assertTrue(self.engine.scale.is_chromatic)
+        self.tap("S3")  # Pentatonic -> Main first Major
+        self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+        self.assertEqual(self.engine.scale_name, "Major")
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set off — C Major (scale 1, root 1)",
+        )
+
+    def test_selecting_other_clip_with_non_chromatic_scale_auto_disables(
+        self,
+    ):
+        song, track, _device, _params = make_song(clip_slots=2)
+        clip_a = add_clip(track, slot_index=0, root_note=0, scale_name="Major")
+        clip_b = add_clip(
+            track,
+            slot_index=1,
+            root_note=0,
+            scale_name="Minor",
+            scale_intervals=MINOR_SCALE_INTERVALS,
+        )
+        clip_a._song = song
+        clip_b._song = song
+        song.select_track(track, 0)
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.assertEqual(clip_a.scale_name, "Chromatic")
+
+        song.select_track(track, 1)
+        self.controller.handle(Refresh())
+        self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+        self.assertEqual(self.engine.scale_name, "Minor")
+        self.assertIsNone(self.engine.previous_scale)
+        self.assertEqual(clip_a.scale_name, "Chromatic")
+        self.assertEqual(clip_b.scale_name, "Minor")
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set off — C Minor (scale 2, root 1)",
+        )
+        dub_statuses = [
+            message
+            for message in self.surface.statuses
+            if "Dub chord set off" in message
+        ]
+        self.assertEqual(len(dub_statuses), 1)
+        for _ in range(3):
+            self.clock.advance(0.2)
+            self.controller.tick()
+        self.assertEqual(
+            len(
+                [
+                    message
+                    for message in self.surface.statuses
+                    if "Dub chord set off" in message
+                ]
+            ),
+            1,
+        )
+
+    def test_external_clip_scale_change_auto_disables_dub_once(self):
+        song, track, _device, _params = make_song()
+        clip = add_clip(track, root_note=0, scale_name="Major")
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_chords()
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.tap("TYPE")
+        self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+
+        clip.scale_name = "Minor"
+        self.controller.handle(Refresh())
+        self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+        self.assertEqual(self.engine.scale_name, "Minor")
+        self.assertEqual(self.engine.scale_root_note, 0)
+        self.assertIsNone(self.engine.previous_scale)
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set off — C Minor (scale 2, root 1)",
+        )
+        # The scale-bound chord family is active and editable again.
+        self.tap("S1")
+        self.assertIn(
+            "Chord formula 2 Seventh — C Minor (scale 2, root 1)",
+            self.last_status(),
+        )
+        self.tap("S2")
+        self.assertIn("Chord inversion 1", self.last_status())
+
+        self.controller.handle(Refresh())
+        for _ in range(4):
+            self.clock.advance(0.2)
+            self.controller.tick()
+        self.assertEqual(
+            len(
+                [
+                    message
+                    for message in self.surface.statuses
+                    if "Dub chord set off" in message
+                ]
+            ),
+            1,
+        )
+
+    def test_toggling_dub_syncs_overlay_bank_for_next_encoder_turn(self):
+        song, track, _device, _params = make_song()
+        clip = add_clip(track, root_note=0, scale_name="Major")
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_overlay()
+        self.assertEqual(self.keys.overlay_bank_index, 0)
+        self.pad_tap(0)
+        self.assertEqual(self.engine.scale_name, "Chromatic")
+        self.assertEqual(self.keys.overlay_bank_index, 1)
+        self.encoder(1)
+        self.assertEqual(self.engine.scale_name, "Major Pentatonic")
+        self.assertEqual(clip.scale_name, "Major Pentatonic")
+        self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+        self.assertEqual(
+            self.last_status(),
+            "F1: Dub chord set off — C Major Pentatonic (scale 4, root 1)",
+        )
+
+    def test_toggling_dub_off_restores_scale_and_syncs_overlay_bank(self):
+        song, track, _device, _params = make_song(
+            scale_name="Minor", scale_intervals=MINOR_SCALE_INTERVALS
+        )
+        clip = add_clip(
+            track,
+            root_note=0,
+            scale_name="Minor",
+            scale_intervals=MINOR_SCALE_INTERVALS,
+        )
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_overlay()
+        self.assertEqual(self.keys.overlay_bank_index, 0)
+        self.pad_tap(0)
+        self.assertEqual(self.keys.overlay_bank_index, 1)
+        self.pad_tap(0)
+        self.assertEqual(self.engine.scale_name, "Minor")
+        self.assertEqual(self.keys.overlay_bank_index, 0)
+        self.encoder(1)
+        self.assertEqual(self.engine.scale_name, "Dorian")
+        self.assertEqual(clip.scale_name, "Dorian")
+        self.assertEqual(
+            self.last_status(), "F1: Scale Dorian (3) — clip"
+        )
 
 
 class DubVoicingRuleTests(DubTestCase):
@@ -660,7 +1238,7 @@ class DubStepsRecognitionTests(DubTestCase):
         self.surface.statuses.clear()
         return clip
 
-    def test_steps_dim_pick_recognizes_out_of_scale_cluster_and_places(self):
+    def test_steps_dim_pick_recognizes_chromatic_cluster_and_places(self):
         clip = self._activate_dub_and_enter_steps(
             [note(60, 0.0), note(61, 0.0), note(66, 0.0)]
         )
@@ -695,8 +1273,7 @@ class DubStepsRecognitionTests(DubTestCase):
             if abs(item.start_time - 1.0) < 1e-6
         )
         self.assertEqual(placed, [60, 61, 66])
-        # Readback root resolution uses the active Dub set for an
-        # out-of-scale chord event.
+        # Readback root resolution uses the active Dub set under Chromatic.
         self.assertEqual(
             self.steps._chord_root_for_event({60, 61, 66}), 60
         )
@@ -742,6 +1319,17 @@ class DubStepsRecognitionTests(DubTestCase):
         self.assertEqual(
             self.surface.pad_colours[0], PadColour.STEP_MATCHED
         )
+
+    def test_steps_pitch_edit_is_chromatic_while_dub_on(self):
+        clip = self._activate_dub_and_enter_steps([note(60, 0.0)])
+        self.assertTrue(self.engine.scale.is_chromatic)
+        self.pad_press(0)
+        self.encoder(1)
+        self.assertEqual(
+            [item.pitch for item in self.steps.held_step_notes], [61]
+        )
+        self.pad_release(0)
+        self.assertEqual(sorted(item.pitch for item in clip.notes), [61])
 
 
 if __name__ == "__main__":

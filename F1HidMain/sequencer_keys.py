@@ -685,6 +685,8 @@ class KeysSubMode:
     def _toggle_overlay_setting(self, toggle):
         previous = self._model.active_selection
         toggle()
+        if self._overlay_active:
+            self._sync_overlay_bank()
         if self._model.active_selection != previous:
             self._release_held_pads()
         self._context.refresh_feedback()

@@ -211,6 +211,8 @@ class SequencerEngine:
         self._track_mode = TrackMode.NONE
         self._picker_mode = PickerMode.NOTES
         self._chord_set = ChordSet.SCALE
+        self._previous_scale = None
+        self._auto_disabled_dub_in_refresh = False
         self._chord_formula_indices = {
             ChordFormulaFamily.SCALE_BOUND: 0,
             ChordFormulaFamily.CHROMATIC: 0,
@@ -315,6 +317,14 @@ class SequencerEngine:
     @property
     def chord_set(self):
         return self._chord_set
+
+    @property
+    def previous_scale(self):
+        return self._previous_scale
+
+    @property
+    def dub_auto_disabled_in_refresh(self):
+        return self._auto_disabled_dub_in_refresh
 
     @property
     def rootless(self):
@@ -603,6 +613,7 @@ class SequencerEngine:
         return notes != self._clip_notes_full
 
     def refresh(self):
+        self._auto_disabled_dub_in_refresh = False
         if not self._state_restored:
             self._state_restored = True
             self._restore_persisted_state()
@@ -671,6 +682,7 @@ class SequencerEngine:
             selection_changed
             and self._track_mode is TrackMode.MELODIC
             and self._scale is not None
+            and not self._auto_disabled_dub_in_refresh
         ):
             source = (
                 "Clip"
@@ -1241,6 +1253,18 @@ class SequencerEngine:
         self._melodic_min_degree, self._melodic_max_degree = (
             self._scale.degree_bounds()
         )
+        if (
+            self._chord_set is ChordSet.DUB
+            and self._scale is not None
+            and not self._scale.is_chromatic
+        ):
+            self._chord_set = ChordSet.SCALE
+            self._previous_scale = None
+            self._auto_disabled_dub_in_refresh = True
+            self._context.show_info(
+                "F1: Dub chord set off — %s" % self.scale_summary()
+            )
+            self.persist_state_now()
         return changed or reset_window
 
     def active_bank_index(self):
@@ -1310,6 +1334,79 @@ class SequencerEngine:
             )
         return "selection"
 
+    def _select_chromatic_scale(self):
+        """Switch the active scale to Chromatic; return (source, local_mode)."""
+        has_clip = self._clip_state.kind is ClipKind.MIDI
+        local_mode = False
+        if has_clip:
+            clip_scale = self._observed_clip_scale_state()
+            raw_baseline = ("", ())
+            if clip_scale is not None:
+                _, raw_name, raw_intervals = self._clip_scale_values(
+                    clip_scale
+                )
+                raw_baseline = (raw_name, raw_intervals)
+            if safe_bool(
+                self._backend.set_selected_clip_scale_name,
+                CHROMATIC_SCALE_NAME,
+            ):
+                self._local_chromatic = False
+                self._local_baseline = None
+                self._local_clip_identity = None
+                source = "clip"
+            else:
+                self._local_chromatic = True
+                post_scale = self._observed_clip_scale_state()
+                if post_scale is not None:
+                    _, post_name, post_intervals = (
+                        self._clip_scale_values(post_scale)
+                    )
+                    raw_baseline = (post_name, post_intervals)
+                    clip_identity = post_scale.identity
+                else:
+                    clip_identity = None
+                self._local_baseline = raw_baseline
+                self._local_clip_identity = clip_identity
+                source = "local"
+                local_mode = True
+                self._context.log_message(
+                    "F1HidMain: Chromatic scale active locally; "
+                    "Live clip scale unchanged"
+                )
+        else:
+            self.ensure_working_initialized()
+            self._local_chromatic = True
+            self._local_baseline = None
+            self._local_clip_identity = None
+            source = "local"
+            local_mode = True
+            self._context.log_message(
+                "F1HidMain: Chromatic scale active locally; "
+                "Live clip scale unchanged"
+            )
+        self._working_scale_name = CHROMATIC_SCALE_NAME
+        self._working_intervals = CHROMATIC_SCALE_INTERVALS
+        return source, local_mode
+
+    def _select_non_chromatic_scale(self, name, intervals):
+        """Write a named scale to the clip or pending state."""
+        has_clip = self._clip_state.kind is ClipKind.MIDI
+        if has_clip:
+            if not safe_bool(
+                self._backend.set_selected_clip_scale_name, name
+            ):
+                return None
+            source = "clip"
+        else:
+            self.ensure_working_initialized()
+            source = "pending clip"
+        self._local_chromatic = False
+        self._local_baseline = None
+        self._local_clip_identity = None
+        self._working_scale_name = name
+        self._working_intervals = tuple(intervals)
+        return source
+
     def select_scale(self, scale):
         """Apply a catalog scale from the Scale/Key overlay."""
         active_key = self._scale_name.strip().casefold()
@@ -1325,99 +1422,46 @@ class SequencerEngine:
         is_chromatic = (
             scale.name.casefold() == CHROMATIC_SCALE_NAME.casefold()
         )
-        has_clip = self._clip_state.kind is ClipKind.MIDI
         if is_chromatic:
-            local_mode = False
-            if has_clip:
-                clip_scale = self._observed_clip_scale_state()
-                raw_baseline = ("", ())
-                if clip_scale is not None:
-                    _, raw_name, raw_intervals = self._clip_scale_values(
-                        clip_scale
-                    )
-                    raw_baseline = (raw_name, raw_intervals)
-                if safe_bool(
-                    self._backend.set_selected_clip_scale_name, scale.name
-                ):
-                    self._local_chromatic = False
-                    self._local_baseline = None
-                    self._local_clip_identity = None
-                    source = "clip"
-                else:
-                    self._local_chromatic = True
-                    post_scale = self._observed_clip_scale_state()
-                    if post_scale is not None:
-                        _, post_name, post_intervals = (
-                            self._clip_scale_values(post_scale)
-                        )
-                        raw_baseline = (post_name, post_intervals)
-                        clip_identity = post_scale.identity
-                    else:
-                        clip_identity = None
-                    self._local_baseline = raw_baseline
-                    self._local_clip_identity = clip_identity
-                    source = "local"
-                    local_mode = True
-                    self._context.log_message(
-                        "F1HidMain: Chromatic scale active locally; "
-                        "Live clip scale unchanged"
-                    )
-            else:
-                self.ensure_working_initialized()
-                self._local_chromatic = True
-                self._local_baseline = None
-                self._local_clip_identity = None
-                source = "local"
-                local_mode = True
-                self._context.log_message(
-                    "F1HidMain: Chromatic scale active locally; "
-                    "Live clip scale unchanged"
-                )
-            self._working_scale_name = CHROMATIC_SCALE_NAME
-            self._working_intervals = CHROMATIC_SCALE_INTERVALS
+            has_clip = self._clip_state.kind is ClipKind.MIDI
+            source, local_mode = self._select_chromatic_scale()
             self.refresh()
             code = self.current_scale_code()
             if code is not None:
                 self._context.display.show(code)
-            if local_mode and has_clip:
-                self._context.show_info(
-                    "F1: Chromatic (%s) local mode — clip scale unchanged"
-                    % (code if code is not None else "?")
-                )
-            else:
-                self._context.show_info(
-                    "F1: Scale Chromatic (%s) — %s"
-                    % (
-                        code if code is not None else "?",
-                        "local mode" if local_mode else source,
+            if not self._auto_disabled_dub_in_refresh:
+                if local_mode and has_clip:
+                    self._context.show_info(
+                        "F1: Chromatic (%s) local mode — clip scale unchanged"
+                        % (code if code is not None else "?")
                     )
-                )
-            self.persist_state_now()
+                else:
+                    self._context.show_info(
+                        "F1: Scale Chromatic (%s) — %s"
+                        % (
+                            code if code is not None else "?",
+                            "local mode" if local_mode else source,
+                        )
+                    )
+            if not self._auto_disabled_dub_in_refresh:
+                self.persist_state_now()
             return True
-        if has_clip:
-            if not safe_bool(
-                self._backend.set_selected_clip_scale_name, scale.name
-            ):
-                self._context.report_error(SCALE_WRITE_FAILED_MESSAGE)
-                return False
-            source = "clip"
-        else:
-            self.ensure_working_initialized()
-            source = "pending clip"
-        self._local_chromatic = False
-        self._local_baseline = None
-        self._local_clip_identity = None
-        self._working_scale_name = scale.name
-        self._working_intervals = tuple(scale.intervals)
+        source = self._select_non_chromatic_scale(
+            scale.name, scale.intervals
+        )
+        if source is None:
+            self._context.report_error(SCALE_WRITE_FAILED_MESSAGE)
+            return False
         self.refresh()
         code = self.current_scale_code()
         if code is not None:
             self._context.display.show(code)
-        self._context.show_info(
-            "F1: Scale %s (%s) — %s"
-            % (scale.name, code if code is not None else "?", source)
-        )
-        self.persist_state_now()
+        if not self._auto_disabled_dub_in_refresh:
+            self._context.show_info(
+                "F1: Scale %s (%s) — %s"
+                % (scale.name, code if code is not None else "?", source)
+            )
+            self.persist_state_now()
         return True
 
     # -- melodic window / selection ----------------------------------------
@@ -1780,21 +1824,50 @@ class SequencerEngine:
         if self._in_chords_submode() and self._scale is not None:
             self._refresh_active_chord_voicing()
 
+    def _restore_previous_scale(self):
+        previous = self._previous_scale
+        self._previous_scale = None
+        if (
+            previous is None
+            or self._scale is None
+            or not self._scale.is_chromatic
+        ):
+            return None
+        name, intervals = previous
+        source = self._select_non_chromatic_scale(name, intervals)
+        if source is None:
+            self._context.report_error(SCALE_WRITE_FAILED_MESSAGE)
+            return False
+        self.refresh()
+        return True
+
     def toggle_chord_set(self):
+        restored = None
         if self._chord_set is ChordSet.DUB:
             self._chord_set = ChordSet.SCALE
+            restored = self._restore_previous_scale()
         else:
+            if self._scale is not None and not self._scale.is_chromatic:
+                self._previous_scale = (
+                    self._scale_name,
+                    tuple(self._scale.intervals),
+                )
+                self._select_chromatic_scale()
+                self.refresh()
+            else:
+                self._previous_scale = None
             self._chord_set = ChordSet.DUB
         self._refresh_chord_voicing_for_toggle()
         if self._active_selection is not None:
             self._refresh_context()
-        self._context.show_info(
-            "F1: Dub chord set %s — %s"
-            % (
-                "on" if self._chord_set is ChordSet.DUB else "off",
-                self.scale_summary(),
+        if restored is not False:
+            self._context.show_info(
+                "F1: Dub chord set %s — %s"
+                % (
+                    "on" if self._chord_set is ChordSet.DUB else "off",
+                    self.scale_summary(),
+                )
             )
-        )
         self.persist_state_now()
         return self._chord_set
 

@@ -268,9 +268,10 @@ class SequencerLayerHandler(LayerHandler):
     def _announce_keys(self):
         self._context.display.show(KEYS_DISPLAY)
         if self._model.scale is not None:
-            self._context.show_info(
-                "F1: Keys view — %s" % self._model.scale_summary()
-            )
+            if not self._model.dub_auto_disabled_in_refresh:
+                self._context.show_info(
+                    "F1: Keys view — %s" % self._model.scale_summary()
+                )
         else:
             self._context.show_info("F1: Keys view")
         if self._model.track_mode is TrackMode.NONE:

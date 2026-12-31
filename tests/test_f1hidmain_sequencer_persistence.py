@@ -217,7 +217,7 @@ class PersistenceTestCase(unittest.TestCase):
 
 
 class RoundTripTests(PersistenceTestCase):
-    def _configure_d_minor_and_dub(self, store):
+    def _configure_d_chromatic_and_dub(self, store):
         song, track, _device, _params = make_song()
         self.make_controller(song, sequencer_store=store)
         self.enter_sequencer()
@@ -244,12 +244,15 @@ class RoundTripTests(PersistenceTestCase):
         self.tap("S3")  # Pentatonic -> Main first Major
         self.encoder(1)  # -> Minor
         self.assertIn("Scale Minor", self.last_status())
-        # Dub chord set with Rootless + Octave Spread on.
+        # Dub on from D Minor switches to D Chromatic and remembers D Minor.
         self.pad_tap(0)
         self.pad_tap(1)
         self.pad_tap(2)
+        self.assertEqual(
+            self.engine.previous_scale, ("Minor", MINOR_INTERVALS)
+        )
         self.tap("TYPE")  # exit overlay (Chords)
-        self.assertIn("Chords picker — D Minor", self.last_status())
+        self.assertIn("Chords picker — D Chromatic", self.last_status())
         # Dub index 3 (Sus4), inversion 2.
         for _ in range(3):
             self.tap("S1")
@@ -257,7 +260,8 @@ class RoundTripTests(PersistenceTestCase):
         self.tap("S2")
         self.tap("S2")
         self.assertIn("Chord inversion 2", self.last_status())
-        # Scroll the window: degree 35 -> 51, window start -> 36 (MIDI 64).
+        # Scroll the chromatic window: base degree 60 -> 76, window start
+        # 61 (D#3, MIDI 63).
         self.encoder(16)
         self.clock.advance(0.6)
         self.controller.tick()
@@ -267,13 +271,13 @@ class RoundTripTests(PersistenceTestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = self.state_path(directory)
             store = SequencerStateStore(path=path)
-            self._configure_d_minor_and_dub(store)
+            self._configure_d_chromatic_and_dub(store)
             self.assertIs(self.controller.sequencer_store, store)
             state = self.read_state(path)
             self.assertEqual(state["working_root"], 2)
-            self.assertEqual(state["working_scale_name"], "Minor")
+            self.assertEqual(state["working_scale_name"], "Chromatic")
             self.assertEqual(
-                state["working_intervals"], list(MINOR_INTERVALS)
+                state["working_intervals"], list(range(12))
             )
             self.assertEqual(state["picker_mode"], "chords")
             self.assertEqual(state["chord_set"], "dub")
@@ -284,10 +288,12 @@ class RoundTripTests(PersistenceTestCase):
             self.assertEqual(state["chord_inversion"], 2)
             self.assertTrue(state["rootless"])
             self.assertTrue(state["octave_spread"])
-            self.assertEqual(state["window_root_pitch"], 64)
+            self.assertEqual(state["window_root_pitch"], 63)
+            # Previous-scale memory is in-session only.
+            self.assertNotIn("previous_scale", state)
 
             # Restart: a fresh Song/track with no clip uses the saved
-            # pending D Minor and the restored window/chord selection.
+            # pending D Chromatic and the restored window/chord selection.
             fresh_song, _track, _device, _params = make_song()
             self.make_controller(
                 fresh_song,
@@ -296,12 +302,14 @@ class RoundTripTests(PersistenceTestCase):
             self.enter_sequencer()
             self.assertEqual(
                 self.last_status(),
-                "F1: Keys view — D Minor (scale 2, root 3)",
+                "F1: Keys view — D Chromatic (scale 3, root 3)",
             )
+            self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+            self.assertIsNone(self.engine.previous_scale)
             self.assertTrue(self.surface.is_bright("TYPE"))
-            # Root MIDI 64 (E3) is the restored bottom-left pitch; Dub Sus4
-            # rootless + spread + inversion 2 gives (83, 93).
-            self.assertEqual(self.audition_notes(), [83, 93])
+            # Root MIDI 63 (D#3) is the restored bottom-left pitch; Dub
+            # Sus4 rootless + spread + inversion 2 gives (82, 92).
+            self.assertEqual(self.audition_notes(), [82, 92])
 
             self.enter_overlay()
             self.assertEqual(
@@ -322,32 +330,39 @@ class RoundTripTests(PersistenceTestCase):
             self.tap("TYPE")
             self.assertEqual(
                 self.last_status(),
-                "F1: Chords picker — D Minor (scale 2, root 3)",
+                "F1: Chords picker — D Chromatic (scale 3, root 3)",
             )
             # Dub index 3 was restored: S1 advances to 5 Minor 7th.
             self.tap("S1")
             self.assertIn(
                 "F1: Chord formula 5 Minor 7th (Soulful) — "
-                "D Minor (scale 2, root 3)",
+                "D Chromatic (scale 3, root 3)",
                 self.last_status(),
             )
-            # Scale-bound index 2 was retained: S1 advances to 4 Sus4.
+            # Previous-scale memory was not persisted: Dub off stays
+            # Chromatic. Chromatic index 1 was retained: S1 advances to 3
+            # Sus4.
             self.enter_overlay()
             self.pad_tap(0)  # Dub chord set off
-            self.tap("TYPE")
-            self.tap("S1")
             self.assertIn(
-                "F1: Chord formula 4 Sus4 — D Minor (scale 2, root 3)",
+                "F1: Dub chord set off — D Chromatic (scale 3, root 3)",
                 self.last_status(),
             )
-            # Chromatic index 1 was retained: S1 advances to 3 Sus4.
-            self.enter_overlay()
-            self.tap("S4")  # Main -> Pentatonic Chromatic
-            self.assertIn("Scale Chromatic", self.last_status())
             self.tap("TYPE")
             self.tap("S1")
             self.assertIn(
                 "F1: Chord formula 3 Sus4 — D Chromatic (scale 3, root 3)",
+                self.last_status(),
+            )
+            # Scale-bound index 2 was retained: S1 advances to 4 Sus4.
+            self.enter_overlay()
+            self.tap("S3")  # Pentatonic -> Main first Major
+            self.encoder(1)  # -> Minor
+            self.assertIn("Scale Minor", self.last_status())
+            self.tap("TYPE")
+            self.tap("S1")
+            self.assertIn(
+                "F1: Chord formula 4 Sus4 — D Minor (scale 2, root 3)",
                 self.last_status(),
             )
 
@@ -425,6 +440,132 @@ class RoundTripTests(PersistenceTestCase):
             self.assertEqual(
                 self.last_status(), "F1: New clip inherited D Minor"
             )
+
+
+class DubRestoreValidationTests(PersistenceTestCase):
+    def _valid_dub_state(self, **overrides):
+        state = {
+            "working_root": 0,
+            "working_scale_name": "Chromatic",
+            "working_intervals": list(range(12)),
+            "picker_mode": "chords",
+            "chord_set": "dub",
+            "chord_formula_indices": {
+                "scale_bound": 0,
+                "chromatic": 0,
+                "dub": 0,
+            },
+        }
+        state.update(overrides)
+        return state
+
+    def test_restored_dub_with_non_chromatic_clip_auto_disables_and_persists(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.state_path(directory)
+            self.write_state(path, self._valid_dub_state())
+            song, track, _device, _params = make_song()
+            clip = add_clip(track, root_note=0, scale_name="Major")
+            clip._song = song
+            self.make_controller(
+                song, sequencer_store=SequencerStateStore(path=path)
+            )
+            self.enter_sequencer()
+            self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+            self.assertFalse(self.engine.scale.is_chromatic)
+            self.assertEqual(self.engine.scale_name, "Major")
+            self.assertEqual(clip.scale_name, "Major")
+            self.assertIsNone(self.engine.previous_scale)
+            self.assertIn(
+                "F1: Dub chord set off — C Major (scale 1, root 1)",
+                self.surface.statuses,
+            )
+            # The corrected state is persisted, and later ticks do not
+            # report the auto-disable again.
+            state = self.read_state(path)
+            self.assertEqual(state["chord_set"], "scale")
+            self.assertEqual(state["working_scale_name"], "Major")
+            self.assertEqual(
+                state["working_intervals"], list(MAJOR_INTERVALS)
+            )
+            self.assertEqual(self.audition_notes(), [60, 64, 67])
+            for _ in range(4):
+                self.clock.advance(0.2)
+                self.controller.tick()
+            self.assertEqual(
+                len(
+                    [
+                        message
+                        for message in self.surface.statuses
+                        if "Dub chord set off" in message
+                    ]
+                ),
+                1,
+            )
+
+    def test_restored_dub_with_chromatic_clip_keeps_dub_on(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.state_path(directory)
+            self.write_state(path, self._valid_dub_state())
+            song, track, _device, _params = make_song()
+            clip = add_clip(
+                track,
+                root_note=0,
+                scale_name="Chromatic",
+                scale_intervals=tuple(range(12)),
+            )
+            clip._song = song
+            self.make_controller(
+                song, sequencer_store=SequencerStateStore(path=path)
+            )
+            self.enter_sequencer()
+            self.assertEqual(self.engine.chord_set, ChordSet.DUB)
+            self.assertTrue(self.engine.scale.is_chromatic)
+            self.assertEqual(clip.scale_name, "Chromatic")
+            self.assertEqual(
+                self.last_status(),
+                "F1: Keys view — C Chromatic (scale 3, root 1)",
+            )
+            self.assertEqual(self.audition_notes(), [60, 63, 67])
+            # Previous-scale memory is not restored: Dub off leaves
+            # Chromatic active.
+            self.enter_overlay()
+            self.pad_tap(0)
+            self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+            self.assertTrue(self.engine.scale.is_chromatic)
+            self.assertIsNone(self.engine.previous_scale)
+            self.assertEqual(
+                self.last_status(),
+                "F1: Dub chord set off — C Chromatic (scale 3, root 1)",
+            )
+
+    def test_restored_dub_with_non_chromatic_working_scale_auto_disables(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.state_path(directory)
+            self.write_state(
+                path,
+                self._valid_dub_state(
+                    working_scale_name="Minor",
+                    working_intervals=list(MINOR_INTERVALS),
+                ),
+            )
+            song, _track, _device, _params = make_song()
+            self.make_controller(
+                song, sequencer_store=SequencerStateStore(path=path)
+            )
+            self.enter_sequencer()
+            self.assertEqual(self.engine.chord_set, ChordSet.SCALE)
+            self.assertEqual(self.engine.scale_name, "Minor")
+            self.assertIn(
+                "F1: Dub chord set off — C Minor (scale 2, root 1)",
+                self.surface.statuses,
+            )
+            state = self.read_state(path)
+            self.assertEqual(state["chord_set"], "scale")
+            self.assertEqual(state["working_scale_name"], "Minor")
 
 
 class StoreValidationTests(PersistenceTestCase):
@@ -575,8 +716,8 @@ class StoreValidationTests(PersistenceTestCase):
                     "dub.json",
                     {
                         "working_root": 0,
-                        "working_scale_name": "Major",
-                        "working_intervals": list(MAJOR_INTERVALS),
+                        "working_scale_name": "Chromatic",
+                        "working_intervals": list(range(12)),
                         "picker_mode": "chords",
                         "chord_set": "dub",
                         "chord_formula_indices": {"dub": 100},
@@ -945,8 +1086,8 @@ class SaveTimingTests(PersistenceTestCase):
             self.tap("S4")
             self.assertEqual(store.saves, 7)  # octave jump
             self.enter_overlay()
-            self.encoder(1)
-            self.assertEqual(store.saves, 8)  # scale
+            self.tap("S3")  # Pentatonic -> Main first Major; auto-disables Dub
+            self.assertEqual(store.saves, 8)  # scale + auto-disable correction
             self.pad_tap(14)
             self.assertEqual(store.saves, 9)  # root
 
