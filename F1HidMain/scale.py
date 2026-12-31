@@ -24,6 +24,12 @@ MIDI_MAX_NOTE = 127
 class ChordFormulaFamily(Enum):
     SCALE_BOUND = "scale_bound"
     CHROMATIC = "chromatic"
+    DUB = "dub"
+
+
+class ChordSet(Enum):
+    SCALE = "scale"
+    DUB = "dub"
 
 
 class ScaleRole(Enum):
@@ -45,6 +51,7 @@ class ChordFormula:
     offsets: tuple[int | None, ...]
     semitone_offsets: bool = False
     extended: bool = False
+    vibe: str = ""
 
 
 SCALE_BOUND_CHORD_FORMULAS = (
@@ -88,6 +95,52 @@ CHROMATIC_CHORD_FORMULAS = (
     ),
     ChordFormula("Trichord", (0, 5, 11), semitone_offsets=True),
 )
+DUB_CHORD_FORMULAS = (
+    ChordFormula(
+        "Minor Triad", (0, 3, 7),
+        semitone_offsets=True, vibe="Safe",
+    ),
+    ChordFormula(
+        "Power Chord", (0, 7),
+        semitone_offsets=True, vibe="Open",
+    ),
+    ChordFormula(
+        "Sus2", (0, 2, 7),
+        semitone_offsets=True, vibe="Floating",
+    ),
+    ChordFormula(
+        "Sus4", (0, 5, 7),
+        semitone_offsets=True, vibe="Restless",
+    ),
+    ChordFormula(
+        "Minor 7th", (0, 3, 7, 10),
+        semitone_offsets=True, extended=True, vibe="Soulful",
+    ),
+    ChordFormula(
+        "Add9", (0, 2, 3, 7),
+        semitone_offsets=True, extended=True, vibe="Friction",
+    ),
+    ChordFormula(
+        "Minor 9th", (0, 3, 7, 10, 14),
+        semitone_offsets=True, extended=True, vibe="Cinematic",
+    ),
+    ChordFormula(
+        "Major 7th", (0, 4, 7, 11),
+        semitone_offsets=True, extended=True, vibe="Bittersweet",
+    ),
+    ChordFormula(
+        "Quartal", (0, 5, 10),
+        semitone_offsets=True, vibe="Cold",
+    ),
+    ChordFormula(
+        "Cluster", (0, 1, 6),
+        semitone_offsets=True, vibe="Sculptural",
+    ),
+    ChordFormula(
+        "Diminished", (0, 3, 6),
+        semitone_offsets=True, vibe="Tension",
+    ),
+)
 
 
 def chord_formula_family(scale) -> ChordFormulaFamily:
@@ -96,11 +149,21 @@ def chord_formula_family(scale) -> ChordFormulaFamily:
     return ChordFormulaFamily.SCALE_BOUND
 
 
+def resolve_chord_formula_family(
+    scale, chord_set: ChordSet = ChordSet.SCALE
+) -> ChordFormulaFamily:
+    if chord_set is ChordSet.DUB:
+        return ChordFormulaFamily.DUB
+    return chord_formula_family(scale)
+
+
 def chord_formulas_for_family(
     family: ChordFormulaFamily,
 ) -> tuple[ChordFormula, ...]:
     if family is ChordFormulaFamily.CHROMATIC:
         return CHROMATIC_CHORD_FORMULAS
+    if family is ChordFormulaFamily.DUB:
+        return DUB_CHORD_FORMULAS
     return SCALE_BOUND_CHORD_FORMULAS
 
 
@@ -328,11 +391,53 @@ class Scale:
         degree_index: int,
         formula: ChordFormula,
         inversion: int = 0,
+        rootless: bool = False,
+        spread: bool = False,
     ) -> tuple[int, ...] | None:
         notes = self.formula_chord_notes(degree_index, formula)
         if notes is None:
             return None
+        root = notes[0]
+        if rootless:
+            notes = notes[1:]
+            if not notes:
+                return None
+        if spread:
+            notes = self._apply_octave_spread(notes, root)
         return self._apply_inversion(notes, inversion)
+
+    def _apply_octave_spread(
+        self, notes: tuple[int, ...], root: int
+    ) -> tuple[int, ...]:
+        if not notes:
+            return notes
+        target_index = None
+        for index, note in enumerate(notes):
+            if note - root in (3, 4):
+                target_index = index
+                break
+        if target_index is None:
+            for index, note in enumerate(notes):
+                if note > root:
+                    target_index = index
+                    break
+        if target_index is None:
+            return notes
+        target = notes[target_index]
+        occupied = {
+            note
+            for index, note in enumerate(notes)
+            if index != target_index
+        }
+        candidate = target + 12
+        while candidate <= MIDI_MAX_NOTE and candidate in occupied:
+            candidate += 12
+        if candidate > MIDI_MAX_NOTE:
+            return notes
+        result = list(notes)
+        result[target_index] = candidate
+        result.sort()
+        return tuple(result)
 
     def _apply_inversion(
         self, notes: tuple[int, ...], inversion: int

@@ -1272,18 +1272,18 @@ class TypeAndOverlayTests(KeysTestCase):
         self.enter_overlay()
         self.bridge.events.clear()
 
-        # Local root pads 1-12 map to hardware 12,13,14,15,8..7; top row off.
+        # Local root pads 1-12 map to hardware 12,13,14,15,8..7; pads
+        # 13-15 are toggles off and pad 16 (hardware 3) is off.
         self.assertEqual(
             self.surface.pad_colours[12], PadColour.KEY_ROOT
         )
-        for hardware in (4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15):
+        for hardware in (0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15):
             self.assertEqual(
                 self.surface.pad_colours[hardware], PadColour.KEY_DIM_BLUE
             )
-        for hardware in (0, 1, 2, 3):
-            self.assertEqual(
-                self.surface.pad_colours[hardware], PadColour.OFF
-            )
+        self.assertEqual(
+            self.surface.pad_colours[3], PadColour.OFF
+        )
 
         # Root D (pitch class 2) = local pad 3 = hardware 14.
         self.pad_tap(14)
@@ -1298,11 +1298,10 @@ class TypeAndOverlayTests(KeysTestCase):
             self.surface.pad_colours[12], PadColour.KEY_DIM_BLUE
         )
         self.assertEqual(
-            self.surface.pad_colours[0], PadColour.OFF
+            self.surface.pad_colours[0], PadColour.KEY_DIM_BLUE
         )
-        # Pads 13-16 (top hardware row) are off and inert.
-        for hardware in (0, 1, 2, 3):
-            self.pad_tap(hardware)
+        # Pad 16 is off and inert.
+        self.pad_tap(3)
         self.assertEqual(clip.root_note, 2)
         self.assertEqual(self.display_pair(), ("0", "3"))
         self.assertEqual(self.bridge.events, [])
@@ -1310,7 +1309,7 @@ class TypeAndOverlayTests(KeysTestCase):
             self.surface.pad_colours[14], PadColour.KEY_ROOT
         )
         self.assertEqual(
-            self.surface.pad_colours[0], PadColour.OFF
+            self.surface.pad_colours[3], PadColour.OFF
         )
 
         # Same root again reports already active without writing.
@@ -1821,14 +1820,14 @@ class ColourTests(KeysTestCase):
         self.assertEqual(
             self.surface.pad_colours[12], PadColour.KEY_ROOT
         )
-        for hardware in (4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15):
+        for hardware in (0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15):
             self.assertEqual(
                 self.surface.pad_colours[hardware], PadColour.KEY_DIM_BLUE
             )
-        for hardware in (0, 1, 2, 3):
-            self.assertEqual(
-                self.surface.pad_colours[hardware], PadColour.OFF
-            )
+        # Pad 16 (top-right hardware pad 3) stays off.
+        self.assertEqual(
+            self.surface.pad_colours[3], PadColour.OFF
+        )
 
 
 # ---------------------------------------------------------------------------

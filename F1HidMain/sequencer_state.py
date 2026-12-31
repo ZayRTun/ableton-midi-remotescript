@@ -49,10 +49,11 @@ from .scale import (
     MIDI_MIN_NOTE,
     PICKER_NOTE_COUNT,
     ChordFormulaFamily,
+    ChordSet,
     ScaleRole,
     build_scale_catalog,
-    chord_formula_family,
     chord_formulas_for_family,
+    resolve_chord_formula_family,
     resolve_scale,
 )
 
@@ -63,6 +64,9 @@ DEFAULT_DRUM_NOTE = DRUM_PAD_FIRST_NOTE
 DRUM_PAGE_SIZE = 16
 DRUM_OCTAVE_SEMITONES = 12
 OVERLAY_ROOT_PAD_COUNT = 12
+OVERLAY_CHORD_SET_PAD = 12
+OVERLAY_ROOTLESS_PAD = 13
+OVERLAY_OCTAVE_SPREAD_PAD = 14
 OVERLAY_BLOCKED_BUTTONS = frozenset(
     ("BROWSE", "SIZE", "S1", "S2", "ENCODER_PUSH")
 )
@@ -141,10 +145,14 @@ class SequencerEngine:
         self._humanization = humanization
         self._track_mode = TrackMode.NONE
         self._picker_mode = PickerMode.NOTES
+        self._chord_set = ChordSet.SCALE
         self._chord_formula_indices = {
             ChordFormulaFamily.SCALE_BOUND: 0,
             ChordFormulaFamily.CHROMATIC: 0,
+            ChordFormulaFamily.DUB: 0,
         }
+        self._rootless = False
+        self._octave_spread = False
         self._chord_inversion = 0
         self._clip_state = SelectedClipState(ClipKind.NONE)
         self._clip_notes_full = ()
@@ -230,6 +238,18 @@ class SequencerEngine:
     @property
     def chord_inversion(self):
         return self._chord_inversion
+
+    @property
+    def chord_set(self):
+        return self._chord_set
+
+    @property
+    def rootless(self):
+        return self._rootless
+
+    @property
+    def octave_spread(self):
+        return self._octave_spread
 
     @property
     def melodic_window_start(self):
@@ -1172,7 +1192,11 @@ class SequencerEngine:
         if formula is None:
             return None
         return self._scale.chord_voicing_with_formula(
-            degree, formula, self._chord_inversion
+            degree,
+            formula,
+            self._chord_inversion,
+            rootless=self._rootless,
+            spread=self._octave_spread,
         )
 
     def chord_selection(self, index):
@@ -1255,6 +1279,7 @@ class SequencerEngine:
             return None
         scale = self._scale
         picker_chords = self._picker_mode is PickerMode.CHORDS
+        family = self.chord_formula_family()
         match = None
         if len(target) >= 2:
             match = find_chord_event_match(
@@ -1268,11 +1293,13 @@ class SequencerEngine:
                 preferred_inversion=(
                     self._chord_inversion if picker_chords else None
                 ),
+                family=family,
             )
         if match is not None:
-            family = chord_formula_family(scale)
             self._chord_formula_indices[family] = match.formula_index
             self._chord_inversion = match.inversion
+            self._rootless = bool(match.rootless)
+            self._octave_spread = bool(match.spread)
             root_degree = match.degree
         else:
             root_degree = scale.degree_position_for_pitch(target[0])
@@ -1465,7 +1492,58 @@ class SequencerEngine:
         )
 
     def chord_formula_family(self):
-        return chord_formula_family(self._scale)
+        return resolve_chord_formula_family(
+            self._scale, self._chord_set
+        )
+
+    def _refresh_chord_voicing_for_toggle(self):
+        if self._in_chords_submode() and self._scale is not None:
+            self._refresh_active_chord_voicing()
+
+    def toggle_chord_set(self):
+        if self._chord_set is ChordSet.DUB:
+            self._chord_set = ChordSet.SCALE
+        else:
+            self._chord_set = ChordSet.DUB
+        self._refresh_chord_voicing_for_toggle()
+        if self._active_selection is not None:
+            self._refresh_context()
+        self._context.show_info(
+            "F1: Dub chord set %s — %s"
+            % (
+                "on" if self._chord_set is ChordSet.DUB else "off",
+                self.scale_summary(),
+            )
+        )
+        return self._chord_set
+
+    def toggle_rootless(self):
+        self._rootless = not self._rootless
+        self._refresh_chord_voicing_for_toggle()
+        if self._active_selection is not None:
+            self._refresh_context()
+        self._context.show_info(
+            "F1: Rootless %s — %s"
+            % (
+                "on" if self._rootless else "off",
+                self.scale_summary(),
+            )
+        )
+        return self._rootless
+
+    def toggle_octave_spread(self):
+        self._octave_spread = not self._octave_spread
+        self._refresh_chord_voicing_for_toggle()
+        if self._active_selection is not None:
+            self._refresh_context()
+        self._context.show_info(
+            "F1: Octave Spread %s — %s"
+            % (
+                "on" if self._octave_spread else "off",
+                self.scale_summary(),
+            )
+        )
+        return self._octave_spread
 
     def current_chord_formula(self):
         family = self.chord_formula_family()
@@ -1492,11 +1570,15 @@ class SequencerEngine:
         if self._active_selection is not None:
             self._refresh_context()
         self._context.display.show(index + 1)
+        formula = formulas[index]
+        label = formula.name
+        if formula.vibe:
+            label = "%s (%s)" % (formula.name, formula.vibe)
         self._context.show_info(
             "F1: Chord formula %d %s — %s"
-            % (index + 1, formulas[index].name, self.scale_summary())
+            % (index + 1, label, self.scale_summary())
         )
-        return formulas[index]
+        return formula
 
     def cycle_chord_inversion(self):
         if not self._in_chords_submode():
@@ -1629,11 +1711,31 @@ class SequencerEngine:
         return PadColour.KEY_DIM_BLUE
 
     def overlay_pad_colour(self, index, active_root):
-        if not 0 <= index < OVERLAY_ROOT_PAD_COUNT:
+        if index < 0 or index >= 16:
             return PadColour.OFF
-        if index == active_root:
-            return PadColour.KEY_ROOT
-        return PadColour.KEY_DIM_BLUE
+        if index < OVERLAY_ROOT_PAD_COUNT:
+            if index == active_root:
+                return PadColour.KEY_ROOT
+            return PadColour.KEY_DIM_BLUE
+        if index == OVERLAY_CHORD_SET_PAD:
+            return (
+                PadColour.KEY_ROOT
+                if self._chord_set is ChordSet.DUB
+                else PadColour.KEY_DIM_BLUE
+            )
+        if index == OVERLAY_ROOTLESS_PAD:
+            return (
+                PadColour.KEY_ROOT
+                if self._rootless
+                else PadColour.KEY_DIM_BLUE
+            )
+        if index == OVERLAY_OCTAVE_SPREAD_PAD:
+            return (
+                PadColour.KEY_ROOT
+                if self._octave_spread
+                else PadColour.KEY_DIM_BLUE
+            )
+        return PadColour.OFF
 
     def drum_pad_colour(self, index):
         if not 0 <= index < DRUM_PAGE_SIZE:

@@ -43,6 +43,9 @@ from .sequencer_state import (
     NO_ACTIVE_SELECTION_MESSAGE,
     OVERLAY_ACTIVE_MESSAGE,
     OVERLAY_BLOCKED_BUTTONS,
+    OVERLAY_CHORD_SET_PAD,
+    OVERLAY_OCTAVE_SPREAD_PAD,
+    OVERLAY_ROOTLESS_PAD,
     OVERLAY_ROOT_PAD_COUNT,
     ROOT_NAMES,
     ROOT_WRITE_FAILED_MESSAGE,
@@ -677,7 +680,25 @@ class KeysSubMode:
     def _sync_overlay_bank(self):
         self._overlay_bank_index = self._model.active_bank_index()
 
+    def _toggle_overlay_setting(self, toggle):
+        previous = self._model.active_selection
+        toggle()
+        if self._model.active_selection != previous:
+            self._release_held_pads()
+        self._context.refresh_feedback()
+
     def _press_overlay_pad(self, local_index):
+        if local_index == OVERLAY_CHORD_SET_PAD:
+            self._toggle_overlay_setting(self._model.toggle_chord_set)
+            return
+        if local_index == OVERLAY_ROOTLESS_PAD:
+            self._toggle_overlay_setting(self._model.toggle_rootless)
+            return
+        if local_index == OVERLAY_OCTAVE_SPREAD_PAD:
+            self._toggle_overlay_setting(
+                self._model.toggle_octave_spread
+            )
+            return
         if not 0 <= local_index < OVERLAY_ROOT_PAD_COUNT:
             return
         root_name = ROOT_NAMES[local_index % 12]
