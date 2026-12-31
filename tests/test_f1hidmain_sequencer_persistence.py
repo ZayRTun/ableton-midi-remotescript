@@ -841,6 +841,84 @@ class SaveTimingTests(PersistenceTestCase):
             self.controller.tick()
             self.assertEqual(store.saves, 3)
 
+    def test_failing_store_window_save_retry_is_throttled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(
+                directory, "missing", SEQUENCER_STATE_FILENAME
+            )
+            store = CountingStore(path=path)
+            song, _t, _d, _p = make_song()
+            self.make_controller(song, sequencer_store=store)
+            self.enter_sequencer()
+            self.assertEqual(store.saves, 0)
+
+            self.encoder(20)
+            self.controller.tick()
+            self.assertEqual(store.saves, 1)
+            # Repeated 50 ms ticks inside the 0.5 s throttle attempt once.
+            for _ in range(4):
+                self.clock.advance(0.05)
+                self.controller.tick()
+            self.assertEqual(store.saves, 1)
+            # A tick after the throttle window retries the failing save.
+            self.clock.advance(0.35)
+            self.controller.tick()
+            self.assertEqual(store.saves, 2)
+
+    def test_layer_switch_flushes_pending_window_save(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.state_path(directory)
+            store = CountingStore(path=path)
+            song, _t, _d, _p = make_song()
+            self.make_controller(song, sequencer_store=store)
+            self.enter_sequencer()
+            self.assertEqual(store.saves, 0)
+            self.encoder(20)
+            self.assertEqual(store.saves, 0)
+            self.assertFalse(os.path.exists(path))
+
+            # Switching layers without a tick flushes the pending window
+            # save on deactivation.
+            self.press("SHIFT")
+            self.pad_press(2)
+            self.release("SHIFT")
+            self.assertEqual(self.controller.active_layer, "DEVICE")
+            self.assertEqual(store.saves, 1)
+            self.assertEqual(
+                self.read_state(path)["window_root_pitch"], 69
+            )
+
+    def test_steps_dim_pad_pick_persists_synced_chord_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.state_path(directory)
+            store = CountingStore(path=path)
+            song, track, _d, _p = make_song()
+            clip = add_clip(
+                track,
+                notes=[note(70, 0.0), note(75, 0.0), note(79, 0.0)],
+            )
+            clip._song = song
+            self.make_controller(song, sequencer_store=store)
+            self.enter_sequencer()
+            self.enter_chords()
+            self.enter_overlay()
+            self.pad_tap(0)  # Dub chord set
+            self.tap("TYPE")
+            self.tap("BROWSE")  # Steps view
+            self.assertEqual(
+                self.controller._handlers["SEQUENCER"].mode, "STEPS"
+            )
+            # Out-of-scale Dub voicing: Minor 7th (index 4), inversion 1,
+            # rootless + spread.
+            self.pad_press(0)
+            self.tap("ENCODER_PUSH")
+            self.pad_release(0)
+            state = self.read_state(path)
+            self.assertEqual(state["chord_formula_indices"]["dub"], 4)
+            self.assertEqual(state["chord_inversion"], 1)
+            self.assertTrue(state["rootless"])
+            self.assertTrue(state["octave_spread"])
+
     def test_discrete_changes_write_through_immediately(self):
         with tempfile.TemporaryDirectory() as directory:
             path = self.state_path(directory)

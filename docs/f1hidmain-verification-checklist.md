@@ -624,7 +624,7 @@ headless tests.
 - [ ] Rootless and Octave Spread audibly transform the Chords layer for both
   chord sets (order Rootless, Octave Spread, Inversion): C Minor 7th rootless
   is 63,67,70; C-minor Rootless+Spread gives three distinct inversion
-  positions (67,75 / 75,79 / 79,87 relative to root 60); a chord with a third
+  positions with root 60: 67,75 / 75,79 / 79,87; a chord with a third
   raises the third by an octave, a chord without a third raises its first
   note above the root, collisions retry an octave, and a target near MIDI 127
   stays unchanged.

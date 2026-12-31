@@ -447,10 +447,14 @@ class SequencerEngine:
             and now - last < WINDOW_SAVE_THROTTLE_SECONDS
         ):
             return False
-        if not self.persist_state_now():
-            return False
         self._last_window_save_at = now
-        return True
+        return self.persist_state_now()
+
+    def flush_pending_state(self):
+        """Persist a pending throttled window save immediately."""
+        if not self._window_dirty or self._sequencer_store is None:
+            return False
+        return self.persist_state_now()
 
     def tick(self):
         """Flush a throttled melodic window save for the active Set."""
@@ -1613,6 +1617,8 @@ class SequencerEngine:
         if self._melodic_window_start != old_window:
             self._mark_window_dirty()
         self._refresh_context()
+        if match is not None:
+            self.persist_state_now()
         return selection
 
     def select_drum_note(self, note):

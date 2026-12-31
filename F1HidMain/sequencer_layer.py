@@ -206,6 +206,7 @@ class SequencerLayerHandler(LayerHandler):
         self._settings_menu.close()
         self._keys.on_deactivated()
         self._steps.on_layer_deactivated()
+        self._model.flush_pending_state()
 
     def release_holds(self):
         self._reset_browse_gesture()
