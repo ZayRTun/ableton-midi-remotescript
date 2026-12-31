@@ -134,8 +134,12 @@ _Avoid_: chord type
 A rearrangement of a chord that places a note other than the root at the bottom by moving the lowest note or notes up an octave.
 
 **Dub Chord Set**:
-The eleven fixed-semitone chord shapes of the TS Dub Techno workbook — Minor Triad, Power Chord, Sus2, Sus4, Minor 7th, Add9, Minor 9th, Major 7th, Quartal, Cluster, Diminished — offered on the **Chords layer** in any active scale.
+The eleven fixed-semitone chord shapes of the TS Dub Techno workbook — Minor Triad, Power Chord, Sus2, Sus4, Minor 7th, Add9, Minor 9th, Major 7th, Quartal, Cluster, Diminished — offered on the **Chords layer** only on the Chromatic scale, with the chord root freely selectable from the pads.
 _Avoid_: dub chords, dub bank
+
+**Interval Guidance**:
+The Chromatic **Chords layer** colouring and pad-press wording that identify each chord root pad by its semitone interval family from the key root (root, third, fourth, fifth, sixth, seventh) and name the interval when the **Dub Chord Set** is on.
+_Avoid_: interval colours, degree guide
 
 **Rootless**:
 A **Chords layer** voicing toggle that removes the chord root from the notes the pad plays.

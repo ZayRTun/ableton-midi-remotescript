@@ -1,5 +1,9 @@
 # Dub Techno chord set and voicing toggles
 
+> Superseded in part by ADR 0009: the Dub Chord Set now requires Chromatic
+> instead of being playable in any active scale. The formula catalog, voicing
+> order, overlay toggles, and general Steps recognition remain.
+
 The Chords layer in `F1HidMain` offers scale-derived chord formulas: eight
 scale-bound formulas in diatonic scales and fifteen fixed-semitone formulas in
 Chromatic. The dub techno workbook (TS-DUB-TECHNO-CHORDS-AND-PROGRESSIONS-
@@ -33,8 +37,10 @@ existing inversion cycle.
   `F1: Chord formula 3 Sus2 (Floating) — E Minor`.
 - Steps-mode chord recognition (`find_chord_event_match` and
   `_chord_root_for_event`) searches the active chord set across inversions,
-  Rootless, and Octave Spread variants. It matches fixed-semitone voicings
-  whose chord notes lie outside the active scale. A recognized match syncs
+  Rootless, and Octave Spread variants. It matches fixed-semitone voicings;
+  ADR 0009 later requires Chromatic for Dub, so those shapes are in scale
+  while Dub is on, and old Dub steps fall back to Scale recognition when Dub
+  is off on a non-Chromatic scale. A recognized match syncs
   the formula index, inversion, and voicing toggles, matching the existing
   formula and inversion sync.
 
