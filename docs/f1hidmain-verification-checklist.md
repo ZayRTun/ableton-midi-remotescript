@@ -598,6 +598,17 @@ headless tests.
   violet; bright when present in the selected clip, dim when absent; non-role
   in-scale dim blue; out-of-range/empty off. No cyan is used on pads (cyan
   and green are too similar); green is reserved for feedback/matched steps.
+- [ ] Chromatic Chords interval guidance: with Dub on (Chromatic active),
+  chord root pads at offsets 0/3/5/7/8/10 from the key root show root, third,
+  fourth azure blue, fifth, sixth orange, and seventh colours (offsets 4 and
+  9 share third/sixth; 1/2/6 stay dim blue); brightness follows clip
+  presence, active selection stays white, and non-Chromatic scales plus the
+  Notes layer keep their existing role colours.
+- [ ] Dub Chords pad-press status shows note, interval label, formula and
+  vibe, and scale summary, e.g.
+  `F1: Chord F3 — 4th (iv/IV) — Sus2 (Floating) — C Chromatic (scale 5, root 1)`;
+  display shows the Chromatic degree code (offset+1); non-Dub Chords and
+  Notes keep the old status format.
 - [ ] Scale catalog has three banks; selecting a root/scale writes the
   selected clip's root/scale (never global Song root/scale); new empty MIDI
   clips created later inherit the pending F1 scale/root; Chromatic runs in
@@ -613,12 +624,35 @@ headless tests.
   status and do nothing; overlay only opens in Melodic Keys (not Drum/Steps);
   the `TYPE` LED stays bright for the whole open overlay, including after the
   opening hold releases and across ticks.
+- [ ] Dub requires Chromatic: enabling Dub from a non-Chromatic clip or
+  pending scale (e.g. C Major) switches to Chromatic at the same root (clip
+  write or pending state, status `F1: Dub chord set on — C Chromatic ...`),
+  and disabling Dub restores the previous scale at the current root with
+  `F1: Dub chord set off — <restored scale summary>`; enabling Dub while
+  already Chromatic changes no scale and disabling it leaves Chromatic. Root
+  pads 1-12 still change root while Dub is on (keeping Chromatic/Dub and the
+  remembered scale) and the restore uses the new root.
+- [ ] Chromatic local fallback: on a clip whose Live clip scale write rejects
+  Chromatic, enabling Dub still enters local Chromatic and plays the workbook
+  shapes; disabling Dub restores the clip's previous scale cleanly.
+- [ ] Dub auto-disable: while Dub is on, changing away from Chromatic via the
+  overlay encoder, `S3`/`S4` bank switch, selecting another clip/track with
+  a non-Chromatic scale, or an external clip scale change auto-disables Dub
+  once with `F1: Dub chord set off — <new scale summary>`, clears the
+  remembered scale, keeps the new scale, and later ticks do not repeat the
+  status; root pads and S1/S2 stay coherent. Toggling Dub while the overlay
+  is open syncs the scale bank so the next encoder turn acts on the current
+  bank (Chromatic is in Pentatonic).
+- [ ] Notes while Dub is on shows chromatic semitones (C3, C#3, D3) instead
+  of Major/Minor scale notes; disabling Dub restores the scale-note grid and
+  scale-bound chord family. Drum/None tracks clear nothing when Dub is on;
+  returning to a non-Chromatic melodic scale auto-disables Dub.
 - [ ] `S1` cycles chord formulas for the active Chord Set; `S2` cycles
   inversions 0-2; status/display report formula/inversion; scale-bound
   families (8) and Chromatic families (15) behave unchanged with the Dub set
   off; the Dub set cycles its 11 workbook shapes in order with names/vibes
-  (e.g. `F1: Chord formula 3 Sus2 (Floating) — E Minor`) and fixed-semitone
-  voicings in Major/Minor without selecting Chromatic (e.g. C Sus2 60,62,67;
+  (e.g. `F1: Chord formula 3 Sus2 (Floating) — D Chromatic`) and exact
+  fixed-semitone voicings while Chromatic is active (e.g. C Sus2 60,62,67;
   Cluster 60,61,66; Diminished 60,63,66); extended 4+ note shapes light the
   bottom LED; selected chord voicing matches pad highlight; `S3`/`S4` jump
   the whole 16-note window down/up one octave keeping pad position and show
@@ -691,11 +725,18 @@ headless tests.
   the melodic window; restart Live or reload the script on the same Set and
   enter Melodic Keys: the picker LED, overlay toggle pads, scale/status and
   bottom-left note/chord audition match the saved state, including the
-  scrolled window position.
+  scrolled window position. Valid Dub restore shows Chromatic in the scale
+  summary.
 - [ ] With a selected MIDI clip carrying its own scale, restart: the clip
   scale wins over the saved working root/scale; with no clip the saved
   working root/scale drives the pending Keys view; creating a new empty clip
-  inherits it.
+  inherits it. A restored Dub state that meets a non-Chromatic clip scale (or
+  a clip where local Chromatic is unavailable on reload) auto-disables Dub
+  and persists the corrected `chord_set: "scale"` state; a clip whose own
+  scale is Chromatic keeps Dub on.
+- [ ] Previous-scale memory is in-session only: after restarting a valid Dub
+  state, turning Dub off leaves Chromatic active (the previous scale is not
+  restored across reload).
 - [ ] Per-Set isolation: a second Set with the same track names starts clean;
   changing and saving it preserves the first Set's entry (check both in
   `sequencer_state.json`); Save As starts a new identity, moving/renaming the
@@ -830,13 +871,15 @@ headless tests.
   inversion and Rootless/Octave Spread flags so new steps reuse the voicing;
   subsequent Pitch edits transpose diatonically and update the Keys
   window/selection.
-- [ ] Dub chord recognition in Steps: with the Dub set active, a step holding
-  an out-of-scale Dub voicing (e.g. C Cluster 60,61,66) or a transformed
-  Rootless/Octave Spread voicing picks as its recognized Dub formula/root
-  (root resolution stays a scale degree even when chord notes are out of
-  scale), placement copies the active Dub voicing to empty steps, and
-  readback keeps that root; with the Scale set active, existing scale-bound
-  and Chromatic recognition/priority is unchanged.
+- [ ] Dub chord recognition in Steps: with the Dub set active (Chromatic
+  active), a step holding an exact Dub voicing (e.g. C Cluster 60,61,66) or a
+  transformed Rootless/Octave Spread voicing picks as its recognized Dub
+  formula/root, placement copies the active Dub voicing to empty steps, and
+  readback keeps that root; Steps pitch editing moves chromatically while
+  Dub is on. Existing steps holding Dub shapes while Dub is off and the
+  scale is non-Chromatic fall back to the active Scale set recognition; with
+  the Scale set active, existing scale-bound and Chromatic
+  recognition/priority is unchanged.
 - [ ] Drum voice pick: hold any unedited occupied Drum step (dim or lit) and
   press encoder push -> first audition the currently active voice if it is
   present at the step, then subsequent pushes cycle all voices present at
@@ -1143,13 +1186,15 @@ rationale. All items below require the installed `F1HidMain` package.
   No human/F1 hardware verification of the Settings Menu, audible humanization,
   recorded stagger, or the Strum 5 ms vs 12–18 ms A/B has been performed yet;
   see B12b.
-- Dub chord set/voicing toggles, Steps recognition across the active chord
-  set and voicing transforms, and per-Set `sequencer_state.json` persistence
-  are covered by headless controller/engine/store tests only. No human/F1
-  hardware verification of overlay pads 13-15, Rootless/Octave Spread
-  audibility, Dub formula voicings in Major/Minor, out-of-scale Steps
-  recognition, or restart restore of sequencer state has been performed yet;
-  see B6, B6b, and B9.
+- Dub chord set/voicing toggles, the Chromatic-only Dub requirement and
+  previous-scale restore, auto-disable, interval pad colours/status, Steps
+  recognition across the active chord set and voicing transforms, and
+  per-Set `sequencer_state.json` persistence are covered by headless
+  controller/engine/store tests only. No human/F1 hardware verification of
+  overlay pads 13-15, Rootless/Octave Spread audibility, Dub-on scale switch
+  from Major/Minor, interval pad colours and status text, Chromatic Notes
+  grid, local Chromatic fallback, auto-disable, or restart restore of
+  sequencer state has been performed yet; see B6, B6b, and B9.
 - Helper output frame path, debug modes, exit cleanup code path, error
   handling, 60 Hz/30 Hz streams, coalescing burst, and host-side performance
   were exercised on real F1 serial `E56F529B`.

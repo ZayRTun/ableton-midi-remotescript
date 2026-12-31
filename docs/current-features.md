@@ -156,14 +156,22 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   root (**C3 / MIDI 60** for root C), ascending consecutive scale degrees
   left-to-right, bottom-to-top. The window scrolls across the full MIDI
   0–127 range as the encoder moves beyond pad 1 or pad 16 (no page limit).
-- Melodic scale-role colours (Notes and Chords): tonic chord tones are
-  highlighted by role (root warm yellow, third cyan, fifth fuchsia, seventh
-  violet); brightness shows presence in the selected clip (bright = present,
-  dim = absent). Active selection remains bright green. Non-role in-scale
-  pads are dim blue (dim green when present). The role rule is hybrid:
-  7+ note scales use tertian degrees 1/3/5/7; 5-6 note/pentatonic/blues scales
-  use chord-tone intervals; Chromatic uses root, major/minor third, perfect
-  fifth, minor/major seventh. See [scale-role-highlighting.md](scale-role-highlighting.md).
+- Melodic scale-role colours (Notes, and Chords outside Chromatic): tonic
+  chord tones are highlighted by role (root warm yellow, third red, fifth
+  fuchsia, seventh violet); brightness shows presence in the selected clip
+  (bright = present, dim = absent). Active selection remains bright white.
+  Non-role pads are dim blue. The role rule is hybrid: 7+ note scales use
+  tertian degrees 1/3/5/7; 5-6 note/pentatonic/blues scales use chord-tone
+  intervals; Chromatic Notes uses root, major/minor third, perfect fifth,
+  minor/major seventh. See [scale-role-highlighting.md](scale-role-highlighting.md).
+- Chromatic Chords interval guidance (ADR 0009): with the Chords layer and an
+  active Chromatic scale, chord root pads are coloured by semitone interval
+  family relative to the key root: root (0, warm yellow), third (3/4, red),
+  fourth (5, azure blue), fifth (7, fuchsia), sixth (8/9, orange), seventh
+  (10/11, violet); offsets 1, 2, and 6 stay dim blue. Brightness still shows
+  clip presence and the active selection stays white. The Notes layer keeps
+  its existing role colours and non-Chromatic Chord scales keep their
+  existing role colour behaviour.
 - Encoder turn scrolls the active selection.
 - Drum Keys:
   - 16 pads show a 16-note Drum Rack page (pad 1 bottom-left = page start
@@ -203,15 +211,33 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 - Melodic Keys:
   - **Chord Set**: Scale (the active scale's derived formulas: 1-8
     scale-bound, 1-15 in Chromatic) or Dub (the TS Dub Techno workbook's
-    eleven fixed-semitone shapes playable in any active scale: 1 Minor
-    Triad (Safe), 2 Power Chord (Open), 3 Sus2 (Floating), 4 Sus4
-    (Restless), 5 Minor 7th (Soulful), 6 Add9 (Friction), 7 Minor 9th
-    (Cinematic), 8 Major 7th (Bittersweet), 9 Quartal (Cold), 10 Cluster
-    (Sculptural), 11 Diminished (Tension)). Shapes with 4+ notes light the
-    extended bottom LED; fixed-semitone Dub shapes do not require Chromatic.
+    eleven fixed-semitone shapes: 1 Minor Triad (Safe), 2 Power Chord
+    (Open), 3 Sus2 (Floating), 4 Sus4 (Restless), 5 Minor 7th (Soulful),
+    6 Add9 (Friction), 7 Minor 9th (Cinematic), 8 Major 7th (Bittersweet),
+    9 Quartal (Cold), 10 Cluster (Sculptural), 11 Diminished (Tension)).
+    The Dub Chord Set requires Chromatic: enabling Dub from a non-Chromatic
+    scale remembers that scale, switches the active scale to Chromatic at
+    the same root (clip write or pending state, with local-Chromatic
+    fallback when the clip rejects the write), and then enables Dub. Root
+    selection on overlay pads 1-12 stays free while Dub is on and keeps
+    Chromatic, Dub, and the remembered scale. Disabling Dub on Chromatic
+    restores the remembered scale at the current root and clears the
+    memory; with no remembered scale (including after a restart) Chromatic
+    stays active. Shapes with 4+ notes light the extended bottom LED.
   - `S1`: chord formula cycle for the active Chord Set, with LED and display
     1-8/1-15/1-11; status includes the formula's vibe when it has one, for
     example `F1: Chord formula 3 Sus2 (Floating) — E Minor`.
+  - While Dub is on the active scale is Chromatic, so the Notes layer pads
+    are chromatic semitones and Steps pitch editing moves chromatically.
+    Disabling Dub restores the previous scale and the Notes pad grid and
+    scale-bound chord family return.
+  - Dub Chords pad-press status names the interval and formula:
+    `F1: Chord <note> — <interval label> — <formula name> (<vibe>) —
+    <scale summary>`, for example
+    `F1: Chord F3 — 4th (iv/IV) — Sus2 (Floating) — C Chromatic (scale 5, root 1)`.
+    The display still shows the Chromatic degree code (offset+1). Non-Dub
+    Chords and Notes pad-press status keep the existing
+    `F1: <selection> — <scale summary>` format.
   - `S2`: shared chord inversion cycle 0-1-2.
   - **Rootless**: removes the chord root from the played voicing.
   - **Octave Spread**: raises the chord's third (offset 3 or 4) by one
@@ -247,6 +273,14 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   lights its pad root-yellow and an inactive toggle is dim blue. Pad 16 is
   off and inert. The three toggles work regardless of the Notes/Chords
   picker layer, report their on/off status and leave the overlay open.
+  Toggling Dub re-syncs the overlay scale bank to the active scale, so the
+  next encoder turn acts on the current bank (Chromatic sits in the
+  Pentatonic bank). If the active scale changes away from Chromatic while
+  Dub is on (overlay encoder, `S3`/`S4` bank switch, clip/track change,
+  external Live scale change, or a refresh), Dub auto-disables once, the
+  remembered scale clears, the new scale stays, and status reports
+  `F1: Dub chord set off — <scale summary>`. When no melodic scale is
+  resolved (Drum or None track mode), Dub is left alone.
 - Encoder turn cycles scales in the active bank with wrap-around.
 - `S3`/`S4` switch scale banks cyclically through Main,
   Pentatonic/Blues/Symmetric, and Other.
@@ -402,16 +436,20 @@ Held-step encoder and presets:
 
 - Pitch transposes the step event diatonically, stays in scale, and updates the
   active selection to the new root pitch/degree (and shifts the melodic window
-  so it stays visible in Keys). If an event contains notes outside the active
-  scale, pitch editing reports
+  so it stays visible in Keys). While Dub is on the active scale is
+  Chromatic, so pitch edits move chromatically. If an event contains notes
+  outside the active scale, pitch editing reports
   `F1: Step N pitch unavailable outside scale` and keeps the notes.
 - Root resolution for chords uses the active selection root when the event
   matches it, otherwise searches the active Chord Set's formulas across
-  inversions 0-2 and Rootless/Octave Spread variants (roots remain scale
-  degrees; chord notes may lie outside the active scale), then falls back to
-  the lowest note. A recognized match syncs the formula index, inversion and
+  inversions 0-2 and Rootless/Octave Spread variants, then falls back to the
+  lowest note. A recognized match syncs the formula index, inversion and
   the matched Rootless/Octave Spread flags. Scale-bound/Chromatic
-  untransformed matches keep their existing priority.
+  untransformed matches keep their existing priority. Dub on always means
+  Chromatic, so the exact workbook shapes are in scale and recognition works
+  with the active DUB family; existing clips or steps holding Dub shapes
+  while Dub is off and the scale is non-Chromatic fall back to the active
+  Scale set recognition as before.
 - `Nudge` offsets all notes in the step event within the step up to 99%.
 
 ### Ratchet
@@ -560,7 +598,8 @@ Held-step encoder and presets:
   transport/undo failure; `96` panic/stale-input release; `99` other failed
   status.
 - Codes: root 1-12; global scale index 1-N; chord formula 1-8 scale-bound,
-  1-15 Chromatic, or 1-11 Dub; inversion 0-2; SIZE parameter code 1-5; loop
+  1-15 Chromatic, or 1-11 Dub; Dub pad selection shows the Chromatic degree
+  code (offset+1); inversion 0-2; SIZE parameter code 1-5; loop
   length 16/32/48/64; record
   quantization codes; Velocity 0-127; Gate 25/50/75 or 1-16 or Slide 127;
   Pitch degree 1-N; Ratchet 1-4; Nudge 0-99; page 1-4; device parameter bank
@@ -571,11 +610,14 @@ Held-step encoder and presets:
   `F1HidMain: failed to save settings`, section 9).
 - `SIZE` status:
   `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Ratchet/Nudge`.
-- Scale/selection status: `F1: Clip/Pending scale — ...` and
-  `F1: <selection> — ...`.
+- Scale/selection status: `F1: Clip/Pending scale — ...`;
+  `F1: <selection> — <scale summary>` for Notes and non-Dub Chords; and
+  `F1: Chord <note> — <interval label> — <formula name> (<vibe>) —
+  <scale summary>` for Dub Chords.
 - Page status: `F1: Page N/4 — steps X-Y` with inactive/auto-follow suffixes.
-- Chord voicing toggle status: `F1: Dub chord set on/off — <scale summary>`,
-  `F1: Rootless on/off — <scale summary>`, and
+- Chord voicing toggle status: `F1: Dub chord set on/off — <scale summary>`
+  (also used for the one-time Dub auto-disable when the active scale leaves
+  Chromatic), `F1: Rootless on/off — <scale summary>`, and
   `F1: Octave Spread on/off — <scale summary>`.
 
 ## 6. TB-303 Drift rack preset
@@ -992,23 +1034,28 @@ Variation, Strum, Voicing Tilt, Settings Menu).
 
 ## 10. Other F1HidMain updates
 
-- **Per-Set sequencer state (ADR 0008):** the Sequencer working root/scale,
-  picker layer (Notes/Chords), active Chord Set, formula index per family
-  (scale-bound, Chromatic, Dub), chord inversion, Rootless, Octave Spread and
-  melodic window position (stored as the bottom-left pad MIDI pitch) persist
-  per Live Set in `sequencer_state.json` next to the script, keyed by the
-  same Set identity as `device_targets.json` (Set file path, else Set name;
-  unsaved Sets share one bucket). Discrete changes (root/scale, Chord Set,
-  formula, inversion, Rootless, Octave Spread, picker toggle, octave jump)
-  write through immediately; melodic window movement from encoder
-  scrolling/selection follows is throttled to at most one write per 0.5 s and
-  flushed on the periodic tick. Restore runs once on the first refresh before
-  scale resolution: a selected MIDI clip's own scale still wins, saved
-  working root/scale drive the no-clip/pending path and new empty clip
-  inheritance, restored window pitch converts through the active scale (an
-  out-of-scale pitch leaves the default window), invalid fields fall back
-  individually, and missing/corrupt/unknown-version files start clean.
-  Selection and held/pitch-edit state stay transient. Like
+- **Per-Set sequencer state (ADR 0008, ADR 0009):** the Sequencer working
+  root/scale, picker layer (Notes/Chords), active Chord Set, formula index per
+  family (scale-bound, Chromatic, Dub), chord inversion, Rootless, Octave
+  Spread and melodic window position (stored as the bottom-left pad MIDI
+  pitch) persist per Live Set in `sequencer_state.json` next to the script,
+  keyed by the same Set identity as `device_targets.json` (Set file path,
+  else Set name; unsaved Sets share one bucket). Discrete changes
+  (root/scale, Chord Set, formula, inversion, Rootless, Octave Spread, picker
+  toggle, octave jump) write through immediately; melodic window movement
+  from encoder scrolling/selection follows is throttled to at most one write
+  per 0.5 s and flushed on the periodic tick. Restore runs once on the first
+  refresh before scale resolution: a selected MIDI clip's own scale still
+  wins, saved working root/scale drive the no-clip/pending path and new empty
+  clip inheritance, restored window pitch converts through the active scale
+  (an out-of-scale pitch leaves the default window), invalid fields fall back
+  individually, and missing/corrupt/unknown-version files start clean. A
+  restored Dub state is valid only with a saved Chromatic working scale and
+  no clip, or a selected clip whose own scale is Chromatic; if a non-Chromatic
+  clip scale wins (including when local Chromatic is not available on
+  reload), the invariant auto-disables Dub and persists the corrected state.
+  The previous-scale memory used by in-session Dub toggles is transient and
+  is not persisted. Selection and held/pitch-edit state stay transient. Like
   `device_targets.json`, Save As starts a new identity and moving or renaming
   the `.als` loses the saved sequencer state. Global preferences stay in
   `settings.json`.

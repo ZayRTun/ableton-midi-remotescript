@@ -304,8 +304,8 @@ Live Set in `sequencer_state.json` next to `settings.json` and
   active Chord Set (Scale or Dub), chord formula index for each family
   (scale-bound, Chromatic, Dub), chord inversion (0-2), Rootless, Octave
   Spread, and the melodic window's bottom-left pad MIDI pitch.
-- **Transient:** active selection, held pads, and pitch-edit state are not
-  saved.
+- **Transient:** active selection, held pads, pitch-edit state, and the
+  previous-scale memory used by in-session Dub toggles are not saved.
 - **Set identity:** same as `device_targets.json` — the Set's file path, else
   Set name, else one shared bucket for unsaved Sets. Save As starts a new
   identity; moving or renaming the `.als` loses the saved sequencer state;
@@ -315,7 +315,13 @@ Live Set in `sequencer_state.json` next to `settings.json` and
   root/scale drives the no-clip/pending path and new empty clip inheritance.
   The saved window pitch converts through the active scale (a pitch not in
   that scale leaves the default window). Invalid individual fields fall back
-  to defaults; missing, corrupt, or unknown-version files start clean.
+  to defaults; missing, corrupt, or unknown-version files start clean. A
+  restored Dub Chord Set is valid only when the saved working scale is
+  Chromatic with no clip, or the selected clip's own scale is Chromatic; if a
+  non-Chromatic clip scale wins (or local Chromatic is unavailable on reload),
+  Dub auto-disables through the Chromatic-only invariant and the corrected
+  state is persisted. The previous scale is not restored across a restart, so
+  turning Dub off after restart leaves Chromatic active.
 - **Writes:** discrete changes (root/scale, Chord Set, formula, inversion,
   Rootless, Octave Spread, picker toggle, octave jump) write through
   immediately. Melodic window movement from encoder scrolling/selection
