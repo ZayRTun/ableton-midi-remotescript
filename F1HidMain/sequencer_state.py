@@ -718,6 +718,8 @@ class SequencerEngine:
             self._context.show_info(
                 "F1: %s scale — %s" % (source, self.scale_summary())
             )
+        if self._auto_disabled_dub_in_refresh:
+            self.persist_state_now()
 
     def reload_clip_state(self):
         """Re-read the selected clip's kind and notes without full refresh."""
@@ -1290,7 +1292,6 @@ class SequencerEngine:
             self._context.show_info(
                 "F1: Dub chord set off — %s" % self.scale_summary()
             )
-            self.persist_state_now()
         return changed or reset_window
 
     def active_bank_index(self):
