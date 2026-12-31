@@ -273,11 +273,7 @@ class KeysSubMode:
             )
         else:
             self._context.show_info(
-                "F1: %s — %s"
-                % (
-                    self._model.selection_label(selection),
-                    self._model.scale_summary(),
-                )
+                self._model.melodic_selection_status(selection)
             )
         if not self._model.bridge_available():
             self._context.report_error(MISSING_BRIDGE_MESSAGE)

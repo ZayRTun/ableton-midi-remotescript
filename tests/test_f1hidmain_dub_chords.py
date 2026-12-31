@@ -30,6 +30,7 @@ from F1HidMain.scale import (
 )
 
 MINOR_SCALE_INTERVALS = (0, 2, 3, 5, 7, 8, 10)
+from F1HidMain.sequencer_keys import keys_pad_index
 from F1HidMain.sequencer_state import (
     OVERLAY_ACTIVE_MESSAGE,
     TYPE_HOLD_SECONDS,
@@ -1065,6 +1066,229 @@ class DubAutoDisableTests(DubTestCase):
         self.assertEqual(clip.scale_name, "Dorian")
         self.assertEqual(
             self.last_status(), "F1: Scale Dorian (3) — clip"
+        )
+
+
+INTERVAL_LABELS = (
+    "root (i)",
+    "flat 2nd",
+    "2nd",
+    "minor 3rd (III)",
+    "major 3rd",
+    "4th (iv/IV)",
+    "tritone",
+    "5th (v)",
+    "minor 6th (VI)",
+    "major 6th",
+    "minor 7th (VII)",
+    "major 7th",
+)
+NOTE_NAMES_C3 = (
+    "C3", "C#3", "D3", "D#3", "E3", "F3",
+    "F#3", "G3", "G#3", "A3", "A#3", "B3",
+)
+
+
+class IntervalGuidanceTests(DubTestCase):
+    def test_chromatic_chord_pads_use_interval_role_colours(self):
+        song, track, _device, _params = make_song()
+        clip = add_clip(track, root_note=0, scale_name="Major")
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_chords()
+        self.enter_overlay()
+        self.pad_tap(0)  # Dub on switches to C Chromatic
+        self.tap("TYPE")
+        self.assertTrue(self.engine.scale.is_chromatic)
+
+        expected = {
+            0: PadColour.KEY_ROOT_DIM,
+            1: PadColour.KEY_DIM_BLUE,
+            2: PadColour.KEY_DIM_BLUE,
+            3: PadColour.KEY_THIRD_DIM,
+            4: PadColour.KEY_THIRD_DIM,
+            5: PadColour.KEY_FOURTH_DIM,
+            6: PadColour.KEY_DIM_BLUE,
+            7: PadColour.KEY_FIFTH_DIM,
+            8: PadColour.KEY_SIXTH_DIM,
+            9: PadColour.KEY_SIXTH_DIM,
+            10: PadColour.KEY_SEVENTH_DIM,
+            11: PadColour.KEY_SEVENTH_DIM,
+        }
+        # Empty clip: every pad is absent/dim; active pad 0 stays white.
+        self.assertEqual(
+            self.surface.pad_colours[keys_pad_index(0)],
+            PadColour.WHITE,
+        )
+        for offset in range(1, 12):
+            self.assertEqual(
+                self.surface.pad_colours[keys_pad_index(offset)],
+                expected[offset],
+                offset,
+            )
+
+        # Selecting pad 5 (F) makes it white and restores pad 0's dim root.
+        self.pad_tap(keys_pad_index(5))
+        self.assertEqual(
+            self.surface.pad_colours[keys_pad_index(5)], PadColour.WHITE
+        )
+        self.assertEqual(
+            self.surface.pad_colours[keys_pad_index(0)],
+            PadColour.KEY_ROOT_DIM,
+        )
+        for offset in (3, 4, 5, 7, 8, 9, 10, 11):
+            if offset == 5:
+                continue
+            self.assertEqual(
+                self.surface.pad_colours[keys_pad_index(offset)],
+                expected[offset],
+                offset,
+            )
+
+    def test_chromatic_chord_pad_brightness_follows_clip_presence(self):
+        song, track, _device, _params = make_song()
+        clip = add_clip(
+            track,
+            root_note=0,
+            scale_name="Major",
+            notes=[
+                note(60, 0.0), note(63, 0.0), note(67, 0.0),
+                note(65, 1.0), note(68, 1.0), note(72, 1.0),
+                note(68, 2.0), note(71, 2.0), note(75, 2.0),
+            ],
+        )
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_chords()
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.tap("TYPE")
+
+        # Select C# so the C, F, and G# role pads are not active white.
+        self.pad_tap(keys_pad_index(1))
+        self.assertEqual(
+            self.surface.pad_colours[keys_pad_index(0)],
+            PadColour.KEY_ROOT,
+        )
+        self.assertEqual(
+            self.surface.pad_colours[keys_pad_index(5)],
+            PadColour.KEY_FOURTH,
+        )
+        self.assertEqual(
+            self.surface.pad_colours[keys_pad_index(8)],
+            PadColour.KEY_SIXTH,
+        )
+        self.assertEqual(
+            self.surface.pad_colours[keys_pad_index(3)],
+            PadColour.KEY_THIRD_DIM,
+        )
+        self.assertEqual(
+            self.surface.pad_colours[keys_pad_index(1)], PadColour.WHITE
+        )
+
+    def test_dub_pad_press_status_reports_interval_formula_and_vibe(self):
+        song, track, _device, _params = make_song()
+        clip = add_clip(track, root_note=0, scale_name="Major")
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_chords()
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.tap("TYPE")
+        self.tap("S1")
+        self.tap("S1")  # Sus2 (Floating)
+
+        for offset in range(12):
+            self.pad_tap(keys_pad_index(offset))
+            self.assertEqual(
+                self.last_status(),
+                "F1: Chord %s — %s — Sus2 (Floating) — "
+                "C Chromatic (scale 5, root 1)"
+                % (NOTE_NAMES_C3[offset], INTERVAL_LABELS[offset]),
+                offset,
+            )
+        self.pad_tap(keys_pad_index(5))
+        self.assertEqual(self.display_pair(), ("0", "6"))
+        self.pad_tap(keys_pad_index(11))
+        self.assertEqual(self.display_pair(), ("1", "2"))
+
+        # Non-Dub Chords and Notes pad-press status stay unchanged.
+        self.enter_overlay()
+        self.pad_tap(0)  # Dub off restores C Major
+        self.tap("TYPE")
+        self.pad_tap(keys_pad_index(0))
+        self.assertEqual(
+            self.last_status(),
+            "F1: Chord C3 (degree 1) — C Major (scale 1, root 1)",
+        )
+        self.tap("TYPE")  # Notes picker
+        self.pad_tap(keys_pad_index(0))
+        self.assertEqual(
+            self.last_status(),
+            "F1: Note C3 (degree 1) — C Major (scale 1, root 1)",
+        )
+
+    def test_notes_layer_role_colours_stay_unchanged_with_dub_on(self):
+        song, track, _device, _params = make_song()
+        clip = add_clip(track, root_note=0, scale_name="Major")
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_overlay()
+        self.pad_tap(0)
+        self.tap("TYPE")
+        self.assertIn("Notes picker — C Chromatic", self.last_status())
+        self.assertEqual(
+            self.surface.pad_colours[keys_pad_index(0)], PadColour.WHITE
+        )
+        for offset in (3, 4):
+            self.assertEqual(
+                self.surface.pad_colours[keys_pad_index(offset)],
+                PadColour.KEY_THIRD_DIM,
+                offset,
+            )
+        for offset in (5, 8, 9):
+            self.assertEqual(
+                self.surface.pad_colours[keys_pad_index(offset)],
+                PadColour.KEY_DIM_BLUE,
+                offset,
+            )
+        for offset in (7,):
+            self.assertEqual(
+                self.surface.pad_colours[keys_pad_index(offset)],
+                PadColour.KEY_FIFTH_DIM,
+            )
+        for offset in (10, 11):
+            self.assertEqual(
+                self.surface.pad_colours[keys_pad_index(offset)],
+                PadColour.KEY_SEVENTH_DIM,
+                offset,
+            )
+
+    def test_non_chromatic_chord_pad_colours_unchanged(self):
+        song, track, _device, _params = make_song()
+        clip = add_clip(track, root_note=0, scale_name="Major")
+        clip._song = song
+        self.make_controller(song=song)
+        self.enter_sequencer()
+        self.enter_chords()
+        self.assertFalse(self.engine.scale.is_chromatic)
+        # C Major Chords: local pad 3 (F3, offset 5) stays dim blue, not
+        # a fourth role; local pad 4 (G3, offset 7) stays a dim fifth.
+        self.assertEqual(
+            self.surface.pad_colours[keys_pad_index(3)],
+            PadColour.KEY_DIM_BLUE,
+        )
+        self.assertNotEqual(
+            self.surface.pad_colours[keys_pad_index(3)],
+            PadColour.KEY_FOURTH_DIM,
+        )
+        self.assertEqual(
+            self.surface.pad_colours[keys_pad_index(4)],
+            PadColour.KEY_FIFTH_DIM,
         )
 
 

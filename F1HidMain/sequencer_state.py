@@ -53,6 +53,7 @@ from .scale import (
     ScaleRole,
     build_scale_catalog,
     chord_formulas_for_family,
+    chromatic_interval_label,
     resolve_chord_formula_family,
     resolve_scale,
 )
@@ -189,6 +190,31 @@ def _scale_role_colour(role, present):
     if colours is None:
         return None
     return colours[1] if present else colours[0]
+
+
+def _chromatic_chord_role_colour(offset, present):
+    colours = {
+        0: (PadColour.KEY_ROOT_DIM, PadColour.KEY_ROOT),
+        3: (PadColour.KEY_THIRD_DIM, PadColour.KEY_THIRD),
+        4: (PadColour.KEY_THIRD_DIM, PadColour.KEY_THIRD),
+        5: (PadColour.KEY_FOURTH_DIM, PadColour.KEY_FOURTH),
+        7: (PadColour.KEY_FIFTH_DIM, PadColour.KEY_FIFTH),
+        8: (PadColour.KEY_SIXTH_DIM, PadColour.KEY_SIXTH),
+        9: (PadColour.KEY_SIXTH_DIM, PadColour.KEY_SIXTH),
+        10: (PadColour.KEY_SEVENTH_DIM, PadColour.KEY_SEVENTH),
+        11: (PadColour.KEY_SEVENTH_DIM, PadColour.KEY_SEVENTH),
+    }.get(offset)
+    if colours is None:
+        return None
+    return colours[1] if present else colours[0]
+
+
+def _formula_label(formula):
+    if formula is None:
+        return "?"
+    if formula.vibe:
+        return "%s (%s)" % (formula.name, formula.vibe)
+    return formula.name
 
 
 class SequencerEngine:
@@ -1334,6 +1360,31 @@ class SequencerEngine:
             )
         return "selection"
 
+    def _dub_chord_status_applies(self):
+        return (
+            self._track_mode is TrackMode.MELODIC
+            and self._picker_mode is PickerMode.CHORDS
+            and self._chord_set is ChordSet.DUB
+            and self._scale is not None
+            and self._scale.is_chromatic
+        )
+
+    def melodic_selection_status(self, selection):
+        if self._dub_chord_status_applies():
+            degree = self._melodic_window_start + selection.pad_index
+            root_pitch = self._scale.degree_midi(degree)
+            offset = (root_pitch - self._scale.root_note) % 12
+            return "F1: Chord %s — %s — %s — %s" % (
+                self.note_name(root_pitch),
+                chromatic_interval_label(offset),
+                _formula_label(self.current_chord_formula()),
+                self.scale_summary(),
+            )
+        return "F1: %s — %s" % (
+            self.selection_label(selection),
+            self.scale_summary(),
+        )
+
     def _select_chromatic_scale(self):
         """Switch the active scale to Chromatic; return (source, local_mode)."""
         has_clip = self._clip_state.kind is ClipKind.MIDI
@@ -1927,12 +1978,9 @@ class SequencerEngine:
             self._refresh_context()
         self._context.display.show(index + 1)
         formula = formulas[index]
-        label = formula.name
-        if formula.vibe:
-            label = "%s (%s)" % (formula.name, formula.vibe)
         self._context.show_info(
             "F1: Chord formula %d %s — %s"
-            % (index + 1, label, self.scale_summary())
+            % (index + 1, _formula_label(formula), self.scale_summary())
         )
         self.persist_state_now()
         return formula
@@ -2059,12 +2107,17 @@ class SequencerEngine:
         if active is not None and index == active.pad_index:
             return PadColour.WHITE
         present = self._chord_is_present(selection)
-        role = None
-        if self._scale is not None:
+        role_colour = None
+        if self._scale is not None and self._scale.is_chromatic:
+            degree = self._melodic_window_start + index
+            root_pitch = self._scale.degree_midi(degree)
+            offset = (root_pitch - self._scale.root_note) % 12
+            role_colour = _chromatic_chord_role_colour(offset, present)
+        elif self._scale is not None:
             degree = self._melodic_window_start + index
             root_pitch = self._scale.degree_midi(degree)
             role = self._scale.role_for_pitch(root_pitch)
-        role_colour = _scale_role_colour(role, present)
+            role_colour = _scale_role_colour(role, present)
         if role_colour is not None:
             return role_colour
         return PadColour.KEY_DIM_BLUE

@@ -50,10 +50,14 @@ from F1HidMain.palette import (
     KEY_DIM_BLUE_RGB,
     KEY_FIFTH_DIM_RGB,
     KEY_FIFTH_RGB,
+    KEY_FOURTH_DIM_RGB,
+    KEY_FOURTH_RGB,
     KEY_ROOT_DIM_RGB,
     KEY_ROOT_RGB,
     KEY_SEVENTH_DIM_RGB,
     KEY_SEVENTH_RGB,
+    KEY_SIXTH_DIM_RGB,
+    KEY_SIXTH_RGB,
     KEY_THIRD_DIM_RGB,
     KEY_THIRD_RGB,
     WHITE_RGB,
@@ -1650,46 +1654,62 @@ class ColourTests(KeysTestCase):
         self.assertEqual(KEY_ROOT_RGB, (127, 96, 0))
         self.assertEqual(KEY_THIRD_RGB, (127, 0, 0))
         self.assertEqual(KEY_THIRD_DIM_RGB, (32, 0, 0))
+        self.assertEqual(KEY_FOURTH_RGB, (0, 64, 127))
+        self.assertEqual(KEY_FOURTH_DIM_RGB, (0, 16, 32))
         self.assertEqual(KEY_FIFTH_RGB, (127, 0, 127))
+        self.assertEqual(KEY_SIXTH_RGB, (127, 64, 0))
+        self.assertEqual(KEY_SIXTH_DIM_RGB, (32, 16, 0))
         self.assertEqual(KEY_SEVENTH_RGB, (96, 0, 127))
         self.assertEqual(KEY_DIM_BLUE_RGB, (0, 0, 48))
         role_colours = [
             KEY_ROOT_RGB,
             KEY_THIRD_RGB,
+            KEY_FOURTH_RGB,
             KEY_FIFTH_RGB,
+            KEY_SIXTH_RGB,
             KEY_SEVENTH_RGB,
         ]
         for colour in role_colours:
             self.assertNotEqual(colour, WHITE_RGB)
             self.assertNotEqual(colour, SESSION_GREEN_RGB)
-            # Pads use green for feedback; cyan must not also be a role
-            # colour because the two are too close on the F1 LEDs.
+            # Pads use green for feedback; cyan-like colours (zero red with
+            # green at or above blue) must not also be role colours because
+            # they are too close on the F1 LEDs. Azure blue keeps green
+            # below blue.
             self.assertFalse(
-                colour[0] == 0 and colour[1] > 0 and colour[2] > 0,
+                colour[0] == 0
+                and colour[1] > 0
+                and colour[1] >= colour[2],
                 colour,
             )
             for channel in colour:
                 self.assertGreaterEqual(channel, 0)
                 self.assertLessEqual(channel, 127)
-        self.assertEqual(len(set(role_colours)), 4)
+        self.assertEqual(len(set(role_colours)), 6)
         dim_colours = [
             KEY_ROOT_DIM_RGB,
             KEY_THIRD_DIM_RGB,
+            KEY_FOURTH_DIM_RGB,
             KEY_FIFTH_DIM_RGB,
+            KEY_SIXTH_DIM_RGB,
             KEY_SEVENTH_DIM_RGB,
             KEY_DIM_BLUE_RGB,
         ]
-        self.assertEqual(len(set(dim_colours)), 5)
+        self.assertEqual(len(set(dim_colours)), 7)
         for bright, dim in (
             (KEY_ROOT_RGB, KEY_ROOT_DIM_RGB),
             (KEY_THIRD_RGB, KEY_THIRD_DIM_RGB),
+            (KEY_FOURTH_RGB, KEY_FOURTH_DIM_RGB),
             (KEY_FIFTH_RGB, KEY_FIFTH_DIM_RGB),
+            (KEY_SIXTH_RGB, KEY_SIXTH_DIM_RGB),
             (KEY_SEVENTH_RGB, KEY_SEVENTH_DIM_RGB),
         ):
             self.assertGreater(sum(bright), sum(dim))
         self.assertEqual(PadColour.KEY_ROOT.rgb, KEY_ROOT_RGB)
         self.assertEqual(PadColour.KEY_THIRD.rgb, KEY_THIRD_RGB)
+        self.assertEqual(PadColour.KEY_FOURTH.rgb, KEY_FOURTH_RGB)
         self.assertEqual(PadColour.KEY_FIFTH.rgb, KEY_FIFTH_RGB)
+        self.assertEqual(PadColour.KEY_SIXTH.rgb, KEY_SIXTH_RGB)
         self.assertEqual(PadColour.KEY_SEVENTH.rgb, KEY_SEVENTH_RGB)
         self.assertEqual(PadColour.KEY_DIM_BLUE.rgb, KEY_DIM_BLUE_RGB)
         self.assertEqual(PadColour.NOTE_FLASH.rgb, (0, 127, 0))

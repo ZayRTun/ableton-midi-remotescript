@@ -71,18 +71,23 @@ MIXER_ACTIVATOR_RGB = (127, 84, 0)
 MIXER_SELECT_RGB = WHITE_RGB
 
 # Melodic Keys view (spec story 103): scale roles stay distinct from green
-# and white. Tonic chord tones use warm yellow, third red, fifth fuchsia,
-# seventh violet; brightness encodes clip presence (bright = present, dim =
-# absent). Non-role in-scale notes stay dim blue. The active selection is
-# bright white (WHITE_RGB), never bright green. Cyan and green are not mixed
-# on pads: green is reserved for note feedback and matched steps, so the old
-# cyan third role was replaced with red.
+# and white. Tonic chord tones use warm yellow, third red, fourth azure blue,
+# fifth fuchsia, sixth orange, seventh violet; brightness encodes clip
+# presence (bright = present, dim = absent). Non-role in-scale notes stay dim
+# blue. The active selection is bright white (WHITE_RGB), never bright green.
+# Cyan and green are not mixed on pads: green is reserved for note feedback
+# and matched steps, so the old cyan third role was replaced with red; the
+# azure fourth keeps green below blue so it stays distinct from cyan.
 KEY_ROOT_RGB = (127, 96, 0)
 KEY_ROOT_DIM_RGB = (32, 24, 0)
 KEY_THIRD_RGB = (127, 0, 0)
 KEY_THIRD_DIM_RGB = (32, 0, 0)
+KEY_FOURTH_RGB = (0, 64, 127)
+KEY_FOURTH_DIM_RGB = (0, 16, 32)
 KEY_FIFTH_RGB = (127, 0, 127)
 KEY_FIFTH_DIM_RGB = (32, 0, 32)
+KEY_SIXTH_RGB = (127, 64, 0)
+KEY_SIXTH_DIM_RGB = (32, 16, 0)
 KEY_SEVENTH_RGB = (96, 0, 127)
 KEY_SEVENTH_DIM_RGB = (24, 0, 32)
 KEY_DIM_BLUE_RGB = (0, 0, 48)
@@ -113,7 +118,9 @@ STEP_RECORD_RGB = (127, 0, 0)
 KEY_ROLE_RGB = {
     "root": (KEY_ROOT_DIM_RGB, KEY_ROOT_RGB),
     "third": (KEY_THIRD_DIM_RGB, KEY_THIRD_RGB),
+    "fourth": (KEY_FOURTH_DIM_RGB, KEY_FOURTH_RGB),
     "fifth": (KEY_FIFTH_DIM_RGB, KEY_FIFTH_RGB),
+    "sixth": (KEY_SIXTH_DIM_RGB, KEY_SIXTH_RGB),
     "seventh": (KEY_SEVENTH_DIM_RGB, KEY_SEVENTH_RGB),
 }
 

@@ -12,6 +12,20 @@ from enum import Enum
 MAJOR_SCALE_INTERVALS = (0, 2, 4, 5, 7, 9, 11)
 CHROMATIC_SCALE_NAME = "Chromatic"
 CHROMATIC_SCALE_INTERVALS = tuple(range(12))
+CHROMATIC_INTERVAL_LABELS = (
+    "root (i)",
+    "flat 2nd",
+    "2nd",
+    "minor 3rd (III)",
+    "major 3rd",
+    "4th (iv/IV)",
+    "tritone",
+    "5th (v)",
+    "minor 6th (VI)",
+    "major 6th",
+    "minor 7th (VII)",
+    "major 7th",
+)
 MAX_CHORD_INVERSION = 2
 PICKER_NOTE_COUNT = 16
 BASE_OCTAVE = 3
@@ -165,6 +179,14 @@ def chord_formulas_for_family(
     if family is ChordFormulaFamily.DUB:
         return DUB_CHORD_FORMULAS
     return SCALE_BOUND_CHORD_FORMULAS
+
+
+def chromatic_interval_label(pitch_offset) -> str:
+    try:
+        index = int(pitch_offset) % 12
+    except (TypeError, ValueError):
+        return ""
+    return CHROMATIC_INTERVAL_LABELS[index]
 
 
 def normalize_scale_intervals(raw_intervals) -> tuple[int, ...]:
