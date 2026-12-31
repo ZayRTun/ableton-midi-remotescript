@@ -163,6 +163,7 @@ class HidController:
         settings=None,
         rng=None,
         target_store=None,
+        sequencer_store=None,
     ):
         self._backend = backend
         self._surface = surface
@@ -173,10 +174,11 @@ class HidController:
         self._settings = (
             settings if settings is not None else SettingsStore(path=None)
         )
-        # None keeps target state in-session only (tests, direct
-        # construction); the shell passes the JSON store next to the
-        # script so locks survive Live restarts.
+        # None keeps target/sequencer state in-session only (tests,
+        # direct construction); the shell passes the JSON stores next to
+        # the script so locks and sequencer state survive Live restarts.
         self._target_store = target_store
+        self._sequencer_store = sequencer_store
         self._rng = rng if rng is not None else random.Random()
         self._humanization = HumanizationEngine(self._rng)
         self._display = DisplayState(surface, clock=self._clock)
@@ -243,6 +245,8 @@ class HidController:
         self._context.consume_modifier = self._consume_modifier
         self._context.settings = self._settings
         self._context.humanization = self._humanization
+        self._context.sequencer_store = self._sequencer_store
+        self._context.sequencer_set_key = self._target_set_key
         # The SHIFT overlay owns the pads while it is open; layer pulse
         # schedulers read this through their context and stay quiesced so
         # event-driven refreshes never queue pulses over the overlay.
@@ -281,6 +285,11 @@ class HidController:
     def settings(self):
         """Persisted script settings store (and engine/layer input)."""
         return self._settings
+
+    @property
+    def sequencer_store(self):
+        """Per-Set sequencer state store, or ``None`` in-session only."""
+        return self._sequencer_store
 
     @property
     def device_control_mode(self):

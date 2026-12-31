@@ -233,6 +233,7 @@ class SequencerLayerHandler(LayerHandler):
             self._announce_keys()
 
     def tick(self):
+        self._model.tick()
         if self._update_browse_hold():
             return
         self._active_view().tick()

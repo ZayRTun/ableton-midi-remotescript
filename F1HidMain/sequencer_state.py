@@ -95,11 +95,76 @@ PANIC_MESSAGE = "F1: Panic — released held controls"
 
 STEP_MATCH_TOLERANCE = 1e-3
 CLIP_CONTENT_POLL_SECONDS = 1.0
+WINDOW_SAVE_THROTTLE_SECONDS = 0.5
 
 
 class PickerMode(Enum):
     NOTES = "notes"
     CHORDS = "chords"
+
+
+def _valid_working_root(value):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if 0 <= value <= 11:
+        return value
+    return None
+
+
+def _valid_working_scale_name(value):
+    if not isinstance(value, str):
+        return None
+    name = value.strip()
+    return name or None
+
+
+def _valid_working_intervals(value):
+    if not isinstance(value, (list, tuple)) or not value:
+        return None
+    offsets = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, int):
+            return None
+        if not 0 <= item <= 11:
+            return None
+        offsets.append(item)
+    if 0 not in offsets:
+        return None
+    if offsets != sorted(set(offsets)):
+        return None
+    return tuple(offsets)
+
+
+def _clamped_index_value(value, maximum):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return max(0, min(maximum, value))
+
+
+def _valid_midi_pitch_value(value):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if 0 <= value <= 127:
+        return value
+    return None
+
+
+def _valid_picker_mode_value(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return PickerMode(value)
+    except ValueError:
+        return None
+
+
+def _valid_chord_set_value(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return ChordSet(value)
+    except ValueError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -188,6 +253,14 @@ class SequencerEngine:
         self._refresh_clip_kind = None
         self._scale_signature = None
         self._observed_scale_state = None
+        self._sequencer_store = getattr(
+            context, "sequencer_store", None
+        )
+        self._state_restored = False
+        self._pending_window_root_pitch = None
+        self._window_dirty = False
+        self._last_window_save_at = None
+        self._scale_refreshed = False
 
     # -- observable state --------------------------------------------------
 
@@ -296,6 +369,181 @@ class SequencerEngine:
     def device_controls(self):
         return self._device_controls
 
+    # -- per-Set persistence -----------------------------------------------
+
+    def _sequencer_set_key(self):
+        callback = getattr(self._context, "sequencer_set_key", None)
+        if not callable(callback):
+            return ""
+        key = safe_call(callback, default="")
+        return "" if key is None else str(key)
+
+    def _now_seconds(self):
+        clock = getattr(self._context, "clock", None)
+        value = safe_call(clock, default=0.0) if callable(clock) else 0.0
+        return finite_float(value, 0.0)
+
+    def persisted_state_payload(self):
+        return {
+            "working_root": int(self._working_root) % 12,
+            "working_scale_name": self._working_scale_name,
+            "working_intervals": [
+                int(value) for value in self._working_intervals
+            ],
+            "picker_mode": self._picker_mode.value,
+            "chord_set": self._chord_set.value,
+            "chord_formula_indices": {
+                ChordFormulaFamily.SCALE_BOUND.value: int(
+                    self._chord_formula_indices[
+                        ChordFormulaFamily.SCALE_BOUND
+                    ]
+                ),
+                ChordFormulaFamily.CHROMATIC.value: int(
+                    self._chord_formula_indices[
+                        ChordFormulaFamily.CHROMATIC
+                    ]
+                ),
+                ChordFormulaFamily.DUB.value: int(
+                    self._chord_formula_indices[
+                        ChordFormulaFamily.DUB
+                    ]
+                ),
+            },
+            "chord_inversion": int(self._chord_inversion),
+            "rootless": bool(self._rootless),
+            "octave_spread": bool(self._octave_spread),
+            "window_root_pitch": self.melodic_note_at(0),
+        }
+
+    def persist_state_now(self):
+        store = self._sequencer_store
+        if store is None:
+            return False
+        self.ensure_working_initialized()
+        saved = bool(
+            safe_call(
+                store.save_set,
+                self._sequencer_set_key(),
+                self.persisted_state_payload(),
+                default=False,
+            )
+        )
+        if saved:
+            self._window_dirty = False
+        return saved
+
+    def _mark_window_dirty(self):
+        if self._sequencer_store is None:
+            return
+        self._window_dirty = True
+
+    def _flush_window_save(self):
+        if not self._window_dirty or self._sequencer_store is None:
+            return False
+        now = self._now_seconds()
+        last = self._last_window_save_at
+        if (
+            last is not None
+            and now - last < WINDOW_SAVE_THROTTLE_SECONDS
+        ):
+            return False
+        if not self.persist_state_now():
+            return False
+        self._last_window_save_at = now
+        return True
+
+    def tick(self):
+        """Flush a throttled melodic window save for the active Set."""
+        return self._flush_window_save()
+
+    def _restore_persisted_state(self):
+        store = self._sequencer_store
+        if store is None:
+            return
+        data = safe_call(
+            store.load_set, self._sequencer_set_key(), default=None
+        )
+        if not isinstance(data, dict):
+            return
+        root = _valid_working_root(data.get("working_root"))
+        name = _valid_working_scale_name(
+            data.get("working_scale_name")
+        )
+        intervals = _valid_working_intervals(
+            data.get("working_intervals")
+        )
+        if root is not None or name is not None or intervals is not None:
+            (
+                song_root,
+                song_name,
+                song_intervals,
+            ) = self._observed_song_scale()
+            if root is None:
+                root = song_root
+            if name is None:
+                name = song_name
+            if intervals is None:
+                intervals = tuple(song_intervals)
+            self._working_root = root
+            self._working_scale_name = name
+            self._working_intervals = intervals
+            self._working_initialized = True
+        picker = _valid_picker_mode_value(data.get("picker_mode"))
+        if picker is not None:
+            self._picker_mode = picker
+        chord_set = _valid_chord_set_value(data.get("chord_set"))
+        if chord_set is not None:
+            self._chord_set = chord_set
+        inversion = _clamped_index_value(
+            data.get("chord_inversion"), MAX_CHORD_INVERSION
+        )
+        if inversion is not None:
+            self._chord_inversion = inversion
+        raw_indices = data.get("chord_formula_indices")
+        if isinstance(raw_indices, dict):
+            for family in (
+                ChordFormulaFamily.SCALE_BOUND,
+                ChordFormulaFamily.CHROMATIC,
+                ChordFormulaFamily.DUB,
+            ):
+                maximum = (
+                    len(chord_formulas_for_family(family)) - 1
+                )
+                clamped = _clamped_index_value(
+                    raw_indices.get(family.value), maximum
+                )
+                if clamped is not None:
+                    self._chord_formula_indices[family] = clamped
+        rootless = data.get("rootless")
+        if isinstance(rootless, bool):
+            self._rootless = rootless
+        spread = data.get("octave_spread")
+        if isinstance(spread, bool):
+            self._octave_spread = spread
+        pitch = _valid_midi_pitch_value(
+            data.get("window_root_pitch")
+        )
+        if pitch is not None:
+            self._pending_window_root_pitch = pitch
+
+    def _apply_restored_window_pitch(self):
+        pitch = self._pending_window_root_pitch
+        if pitch is None:
+            return False
+        if (
+            self._track_mode is not TrackMode.MELODIC
+            or self._scale is None
+        ):
+            return False
+        self._pending_window_root_pitch = None
+        position = self._scale.degree_position_for_pitch(pitch)
+        if position is None:
+            return False
+        self._melodic_window_start = self._clamp_melodic_window(
+            position
+        )
+        return True
+
     # -- refresh / polling -------------------------------------------------
 
     def poll_external_change(self):
@@ -351,6 +599,9 @@ class SequencerEngine:
         return notes != self._clip_notes_full
 
     def refresh(self):
+        if not self._state_restored:
+            self._state_restored = True
+            self._restore_persisted_state()
         backend = self._backend
         current_track = safe_call(backend.selected_track, default=None)
         current_slot = safe_call(backend.selected_clip_slot, default=None)
@@ -377,16 +628,26 @@ class SequencerEngine:
                 previous_clip_kind,
                 selection_changed,
             )
+            self._scale_refreshed = True
         else:
             self._clear_scale_state()
-        reset_selection = track_changed or mode_changed or scale_changed
+        restored_window = self._apply_restored_window_pitch()
+        reset_selection = (
+            track_changed
+            or mode_changed
+            or scale_changed
+            or restored_window
+        )
         if reset_selection:
             if self._track_mode is TrackMode.DRUM:
                 self._drum_window_start = DEFAULT_DRUM_NOTE
             elif self._track_mode is TrackMode.MELODIC:
-                self._melodic_window_start = self._clamp_melodic_window(
-                    self._base_melodic_degree()
-                )
+                if not restored_window:
+                    self._melodic_window_start = (
+                        self._clamp_melodic_window(
+                            self._base_melodic_degree()
+                        )
+                    )
             else:
                 self._melodic_window_start = 0
             self._active_selection = self._default_selection(
@@ -455,6 +716,8 @@ class SequencerEngine:
             self._melodic_window_start = old_window
             return
         self._active_selection = selection
+        if self._melodic_window_start != old_window:
+            self._mark_window_dirty()
         self._refresh_context()
 
     def _clear_scale_state(self):
@@ -767,6 +1030,8 @@ class SequencerEngine:
         previous_clip_kind,
         selection_changed,
     ):
+        if not self._scale_refreshed:
+            return False
         if not self._working_initialized:
             return False
         if self._clip_state.kind is not ClipKind.MIDI:
@@ -1123,6 +1388,7 @@ class SequencerEngine:
                         "local mode" if local_mode else source,
                     )
                 )
+            self.persist_state_now()
             return True
         if has_clip:
             if not safe_bool(
@@ -1147,6 +1413,7 @@ class SequencerEngine:
             "F1: Scale %s (%s) — %s"
             % (scale.name, code if code is not None else "?", source)
         )
+        self.persist_state_now()
         return True
 
     # -- melodic window / selection ----------------------------------------
@@ -1303,6 +1570,7 @@ class SequencerEngine:
             root_degree = match.degree
         else:
             root_degree = scale.degree_position_for_pitch(target[0])
+        old_window = self._melodic_window_start
         display_code = None
         if root_degree is not None:
             degree = max(
@@ -1342,6 +1610,8 @@ class SequencerEngine:
             ),
         )
         self._active_selection = selection
+        if self._melodic_window_start != old_window:
+            self._mark_window_dirty()
         self._refresh_context()
         return selection
 
@@ -1400,7 +1670,8 @@ class SequencerEngine:
             if not self._melodic_degree_valid(candidate):
                 break
             degree = candidate
-        window = self._melodic_window_start
+        old_window = self._melodic_window_start
+        window = old_window
         if degree < window:
             window = degree
         elif degree > window + PICKER_NOTE_COUNT - 1:
@@ -1418,6 +1689,8 @@ class SequencerEngine:
             self._context.report_error(NO_ACTIVE_SELECTION_MESSAGE)
             return None
         self._active_selection = selection
+        if self._melodic_window_start != old_window:
+            self._mark_window_dirty()
         self._refresh_context()
         if selection.display_code is not None:
             self._context.display.show(selection.display_code)
@@ -1481,6 +1754,7 @@ class SequencerEngine:
                 self.selection_label(after),
             )
         )
+        self.persist_state_now()
         return after
 
     # -- chord formulas / picker -------------------------------------------
@@ -1515,6 +1789,7 @@ class SequencerEngine:
                 self.scale_summary(),
             )
         )
+        self.persist_state_now()
         return self._chord_set
 
     def toggle_rootless(self):
@@ -1529,6 +1804,7 @@ class SequencerEngine:
                 self.scale_summary(),
             )
         )
+        self.persist_state_now()
         return self._rootless
 
     def toggle_octave_spread(self):
@@ -1543,6 +1819,7 @@ class SequencerEngine:
                 self.scale_summary(),
             )
         )
+        self.persist_state_now()
         return self._octave_spread
 
     def current_chord_formula(self):
@@ -1578,6 +1855,7 @@ class SequencerEngine:
             "F1: Chord formula %d %s — %s"
             % (index + 1, label, self.scale_summary())
         )
+        self.persist_state_now()
         return formula
 
     def cycle_chord_inversion(self):
@@ -1598,6 +1876,7 @@ class SequencerEngine:
                 INVERSION_NAMES[self._chord_inversion],
             )
         )
+        self.persist_state_now()
         return self._chord_inversion
 
     def _refresh_active_chord_voicing(self):
@@ -1629,6 +1908,7 @@ class SequencerEngine:
         self._context.show_info(
             "F1: %s picker — %s" % (picker, self.scale_summary())
         )
+        self.persist_state_now()
         return self._picker_mode
 
     # -- pad colours -------------------------------------------------------

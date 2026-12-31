@@ -723,6 +723,7 @@ class KeysSubMode:
         previous = self._model.active_selection
         self._model.refresh()
         self._after_model_refresh(previous)
+        self._model.persist_state_now()
         self._context.refresh_feedback()
         self._context.display.show(local_index + 1)
         self._context.show_info(

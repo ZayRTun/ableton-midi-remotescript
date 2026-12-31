@@ -31,6 +31,7 @@ from .helper_client import (
     F1HidSurface,
     HELPER_FILENAME as HID_HELPER_FILENAME,
 )
+from .sequencer_store import SequencerStateStore
 from .settings import SettingsStore
 from .target_store import DeviceTargetStore
 
@@ -99,6 +100,7 @@ class F1HidMain(ControlSurface):
             session_highlight=self._set_native_session_highlight,
             settings=self._settings,
             target_store=DeviceTargetStore(),
+            sequencer_store=SequencerStateStore(),
         )
         self._controller.set_bridge(self._find_bridge())
         if not self._controller.bridge_available:
