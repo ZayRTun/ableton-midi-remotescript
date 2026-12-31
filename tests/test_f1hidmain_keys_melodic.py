@@ -1235,7 +1235,9 @@ class TypeAndOverlayTests(KeysTestCase):
             any("picker" in message for message in self.surface.statuses)
         )
         self.assertEqual(self.surface.statuses, [])
-        self.assertTrue(self.surface.is_dim("TYPE"))
+        self.assertTrue(self.surface.is_bright("TYPE"))
+        self.controller.tick()
+        self.assertTrue(self.surface.is_bright("TYPE"))
         # Short TYPE tap exits the overlay back to Notes.
         self.tap("TYPE")
         self.assertEqual(
@@ -1255,7 +1257,9 @@ class TypeAndOverlayTests(KeysTestCase):
         self.clock.advance(TYPE_HOLD_SECONDS + 0.05)
         self.release("TYPE")
         self.assertIn("Scale/Key overlay", self.last_status())
-        self.assertTrue(self.surface.is_dim("TYPE"))
+        self.assertTrue(self.surface.is_bright("TYPE"))
+        self.controller.tick()
+        self.assertTrue(self.surface.is_bright("TYPE"))
         self.tap("TYPE")
         self.assertEqual(self.audition_notes(), [60])
 
