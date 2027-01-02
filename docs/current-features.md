@@ -591,7 +591,9 @@ Held-step encoder and presets:
   shows the active root code 1-12; Shift Mixer shows the selected send slot
   1-N; Shift Device Controls shows the current bank number 1-N. When no
   context value exists the last transient remains. While the global Idle
-  Beat Readout below applies it replaces these contextual idle values.
+  Beat Readout below applies it replaces these contextual idle values; once
+  the cold-start beat appears, these contextual idle values become eligible
+  again.
 - Global Idle Beat Readout (ADR 0010): after 5.0 s
   (`IDLE_BEAT_TIMEOUT_SECONDS`) with no controller input while
   `Song.is_playing` is true, the display idle value becomes the global song
@@ -600,9 +602,13 @@ Held-step encoder and presets:
   `beat = floor(max(0.0, Song.current_song_time)) % 4 + 1`. It is global
   across every layer and mode, including Session, Mixer/Track, Device,
   Sequencer Keys/Steps and the idle Settings Menu, and follows the song
-  transport rather than the selected clip or layer page. It takes over only
-  after a 2.0 s transient expires and the 5 s quiet period is met; latched
-  error codes and display holds keep precedence and never get hidden. Any
+  transport rather than the selected clip or layer page. It takes over once
+  any active 2.0 s transient has expired and the 5 s quiet period is met;
+  latched error codes and display holds keep precedence and never get hidden.
+  The beat is also allowed on a cold start before any transient or button
+  press has been shown; once it appears, normal contextual idle values become
+  eligible, so transport stop or an input restores the layer idle display
+  (for example Session send slot `01`). Any
   controller input (pad/button press/release, encoder turn, knob/fader) or
   layer switch returns the normal or interaction display and restarts the
   5 s timer; while any control is held the timer keeps resetting so the quiet
@@ -1132,7 +1138,9 @@ Variation, Strum, Voicing Tilt, Settings Menu).
 - **Global idle beat readout (ADR 0010):** while the song plays and the F1
   has had no controller input for 5.0 s, the display idle value becomes the
   current global song beat as a single right digit 1-4 with the left digit
-  blank, in every layer/mode including the idle Settings Menu. Normal layer
+  blank, in every layer/mode including the idle Settings Menu; it also shows
+  on a cold start with no prior button press or display transient, and once
+  shown normal layer idle values become eligible. Normal layer
   idle values return on any input, transport stop, held control, transient
   or error latch; transport start and seeks reset the quiet timer, held
   controls keep resetting it, and normal song-time jitter does not. The

@@ -25,10 +25,18 @@ layer-specific idle values when the transport is stopped.
   zero-padded `"01"`. The beat follows the song transport, not the selected
   clip's loop or the layer's page.
 - `HidController._refresh_display` computes the beat idle value before calling
-  `DisplayState.refresh(None, idle)`. The controller tracks idle state with
-  its injected `self._clock` and backend calls `song_is_playing`,
-  `song_current_time` and `song_tempo`; no layer handler knows about the
-  readout.
+  `DisplayState.refresh(None, idle, allow_idle_early=beat is not None)`. The
+  controller tracks idle state with its injected `self._clock` and backend
+  calls `song_is_playing`, `song_current_time` and `song_tempo`; no layer
+  handler knows about the readout.
+- The beat idle is explicitly allowed before any display transient has been
+  shown. `DisplayState.refresh` gains an opt-in `allow_idle_early` flag passed
+  only while the beat value is active; all other callers keep the existing
+  transient-first layer-idle gate (`_has_shown_value`). Once an early idle
+  beat is selected, `DisplayState` marks normal idle values eligible so
+  transport stop or the next input restores the layer idle display (Session
+  send slot `01`, Steps page, Keys selection, etc.) instead of leaving the
+  beat stuck.
 - Precedence is unchanged. `DisplayState` transient (2.0 s) > transport step >
   latched error > idle value; display hold suppresses the beat, and errors and
   holds must never be hidden by it. A 2 s transient expires to the normal idle
@@ -83,6 +91,12 @@ layer-specific idle values when the transport is stopped.
 
 ## Consequences
 
+- The beat is shown on a cold start too: 5 s after transport start with no
+  controller input and with no prior button press or display transient. Once
+  it has appeared, stopping transport or any input restores the normal
+  interaction/layer idle display (for example Session send slot `01`), and
+  normal contextual idle values stay gated behind a transient or that early
+  beat for every other caller.
 - Normal interaction feedback is unchanged: knob/fader values, encoder and
   pan/page transients, layer numbers, bank numbers, error codes and held
   control values keep their current display behavior; existing tests that
