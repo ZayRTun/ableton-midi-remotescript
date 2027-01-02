@@ -586,6 +586,12 @@ Held-step encoder and presets:
   hold gestures (S+encoder pan/loop length, BROWSE/SCALE/CAPTURE/SIZE+encoder,
   held step/pad editing, etc.). After expiry the display settles to the active
   context instead of keeping stale values forever.
+- Startup display: when `F1HidMain` loads, `HidController` shows the active
+  startup layer number (Session = `01`, layers `1`-`4`) as the initial 2.0 s
+  transient, so the display is never blank until playback or the first input.
+  After the transient expires normal layer idle behavior applies (Session send
+  slot when sends exist, or the last-transient fallback when Session has no
+  idle value).
 - Contextual idle display after a transient has appeared: Basic Keys shows
   the active selection code; Steps shows the current step page 1-4; overlay
   shows the active root code 1-12; Shift Mixer shows the selected send slot
@@ -605,10 +611,13 @@ Held-step encoder and presets:
   transport rather than the selected clip or layer page. It takes over once
   any active 2.0 s transient has expired and the 5 s quiet period is met;
   latched error codes and display holds keep precedence and never get hidden.
-  The beat is also allowed on a cold start before any transient or button
-  press has been shown; once it appears, normal contextual idle values become
-  eligible, so transport stop or an input restores the layer idle display
-  (for example Session send slot `01`). Any
+  The beat also follows a cold start: the startup layer transient shows
+  first, then normal layer idle after 2.0 s, then the beat once the 5 s quiet
+  period is met (including when transport is already playing at launch). It is
+  also allowed before any transient or button press has been shown; once it
+  appears, normal contextual idle values become eligible, so transport stop or
+  an input restores the layer idle display (for example Session send slot
+  `01`). Any
   controller input (pad/button press/release, encoder turn, knob/fader) or
   layer switch returns the normal or interaction display and restarts the
   5 s timer; while any control is held the timer keeps resetting so the quiet
@@ -1138,9 +1147,10 @@ Variation, Strum, Voicing Tilt, Settings Menu).
 - **Global idle beat readout (ADR 0010):** while the song plays and the F1
   has had no controller input for 5.0 s, the display idle value becomes the
   current global song beat as a single right digit 1-4 with the left digit
-  blank, in every layer/mode including the idle Settings Menu; it also shows
-  on a cold start with no prior button press or display transient, and once
-  shown normal layer idle values become eligible. Normal layer
+  blank, in every layer/mode including the idle Settings Menu; at script load
+  the startup layer number transient shows first, then normal idle after
+  2.0 s, then the beat after 5 s quiet, and once shown normal layer idle
+  values become eligible. Normal layer
   idle values return on any input, transport stop, held control, transient
   or error latch; transport start and seeks reset the quiet timer, held
   controls keep resetting it, and normal song-time jitter does not. The

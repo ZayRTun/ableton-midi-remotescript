@@ -253,6 +253,10 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   destination='IAC Driver Bus 1'`, `F1HidMain loaded controls=46`, status
   `F1HidMain loaded`, no Python traceback; `F1Bridge: helper output ready ->
   IAC Driver from_python` and `F1Bridge loaded` still present.
+- [ ] With the F1 attached, Live loads with the display immediately showing
+  the startup layer number `01` (Session), never blank; after ~2 s it settles
+  to the Session idle display (`01` for the send slot, or the startup layer
+  number when the Set has no sends) until playback or the first input.
 - [ ] `F1HidMain/f1-hid-helper --test-lights --interval-ms 150`: observe
   every step visually: all segments on; `L / r` glyphs; all pads red, green,
   blue, white; pad corners top-left red, top-right green, bottom-left blue,
@@ -432,6 +436,9 @@ headless tests.
 
 ### B2c. Global idle beat readout
 
+- [ ] Load Live with the transport already playing: the display shows the
+  startup layer number `01` first, returns to normal Session idle after
+  ~2 s, and switches to the single-digit idle beat `1` after 5 s quiet.
 - [ ] With the song transport playing, leave the F1 untouched for 5 s in
   Session, Keys, Steps, Device, Mixer/Track, and the idle Settings Menu: the
   display changes to the global song beat as a single right digit `1`-`4`

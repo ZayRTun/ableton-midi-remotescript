@@ -91,12 +91,16 @@ layer-specific idle values when the transport is stopped.
 
 ## Consequences
 
-- The beat is shown on a cold start too: 5 s after transport start with no
-  controller input and with no prior button press or display transient. Once
-  it has appeared, stopping transport or any input restores the normal
-  interaction/layer idle display (for example Session send slot `01`), and
-  normal contextual idle values stay gated behind a transient or that early
-  beat for every other caller.
+- `HidController` shows the current layer number (Session `01`) as a 2.0 s
+  startup transient when the script loads, so the display is never blank
+  before playback or the first input. On a cold start the beat therefore
+  follows that transient: the startup layer number shows first, normal layer
+  idle applies once the transient expires after 2.0 s, and the beat takes
+  over after 5 s quiet (5 s after transport start when it is already playing
+  at launch). Once the beat has appeared, stopping transport or any input
+  restores the normal interaction/layer idle display (for example Session
+  send slot `01`); normal contextual idle values stay gated behind a
+  transient or that early beat for every other caller.
 - Normal interaction feedback is unchanged: knob/fader values, encoder and
   pan/page transients, layer numbers, bank numbers, error codes and held
   control values keep their current display behavior; existing tests that
