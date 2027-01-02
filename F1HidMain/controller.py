@@ -274,6 +274,10 @@ class HidController:
         self._validate_layer_tables()
         self._restore_persisted_device_targets()
         self._handlers[self._layer].on_layer_activated()
+        # Show the current layer number at load so the display is never
+        # blank until playback or the first input; the 2 s transient then
+        # settles to the normal layer idle value.
+        self._show_layer_number()
         self._render_feedback()
 
     # -- observable state --------------------------------------------------

@@ -110,6 +110,8 @@ class F1HidMainShellTests(unittest.TestCase):
     def test_shift_menu_is_end_to_end_through_pad_feedback(self):
         main = self.create_main(self.c_instance)
         helper = FakeSpawnedHelper.instances[0]
+        # Startup shows the Session layer number 01 on the display.
+        self.assertIn("disp 126 6 0 0 127", helper.lines)
         helper.lines.clear()
 
         shift = find_control(main, control_map.SHIFT_CC)
@@ -118,9 +120,6 @@ class F1HidMainShellTests(unittest.TestCase):
             any(line.startswith("pad 0 ") for line in helper.lines)
         )
         self.assertIn("btn shift 127", helper.lines)
-        self.assertTrue(
-            any(line.startswith("disp ") for line in helper.lines)
-        )
 
         # Press pad 2 (DEVICE) while SHIFT is held, then release SHIFT.
         pad = find_control(main, control_map.PAD_CCS[2])
@@ -128,6 +127,7 @@ class F1HidMainShellTests(unittest.TestCase):
         pad.receive_value(0)
         shift.receive_value(0)
         self.assertEqual(main._controller.active_layer, "DEVICE")
+        self.assertIn("disp 126 79 0 0 127", helper.lines)
         main.disconnect()
 
     def test_14bit_and_encoder_inputs_are_translated_safely(self):

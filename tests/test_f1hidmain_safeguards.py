@@ -1811,6 +1811,8 @@ class ErrorCodeAndDisplayTests(ControllerSafetyTestCase):
 
     def test_error_latches_immediately_when_no_transient_is_active(self):
         self.make_controller(song=FakeSong())
+        self.clock.advance(2.1)
+        self.controller.tick()
         self.assertIsNone(self.controller._display.error_code)
         self.controller.handle(EncoderDelta(delta=0))
         self.controller._report_status(MISSING_BRIDGE_MESSAGE)

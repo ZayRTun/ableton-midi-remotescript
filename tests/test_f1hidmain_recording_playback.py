@@ -677,7 +677,9 @@ class RecordingSessionParityTests(RecordingPlaybackTestCase):
         self.assertTrue(slot.is_recording)
         self.assertEqual(slot.fire_calls, [((), {"record_length": BAR_BEATS})])
         self.assertTrue(self.surface.is_bright("CAPTURE"))
-        self.assertEqual(self.controller.display_value, None)
+        # Recording start adds no display action; the startup layer-number
+        # transient is still visible.
+        self.assertEqual(self.controller.display_value, 1)
         self.assertNotIn(RECORD_FAILED_MESSAGE, self.surface.statuses)
 
     def test_capture_stop_restores_unarmed_track_and_quantization(self):
@@ -913,6 +915,8 @@ class RecordingSessionParityTests(RecordingPlaybackTestCase):
         song, track, _, _ = make_drum_song()
         song.midi_recording_quantization = RecordingQuantization.EIGHTH
         self.make_controller(song=song, backend=FailingArmBackend(song))
+        self.clock.advance(2.1)
+        self.controller.tick()
         self.tap("CAPTURE")
         self.assertFalse(self.controller.recording)
         self.assertFalse(track.arm)
@@ -1807,6 +1811,8 @@ class F1BridgeParityTests(RecordingPlaybackTestCase):
 
         song, track, _, _ = make_drum_song()
         self.make_controller(song=song, backend=FailingUndoBackend(song))
+        self.clock.advance(2.1)
+        self.controller.tick()
         self.tap("REVERSE")
         self.assertIn(UNDO_FAILED_MESSAGE, self.surface.statuses)
         self.assertEqual(self.controller.display_value, ERROR_CODE_ACTION)

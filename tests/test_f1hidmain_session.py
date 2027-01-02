@@ -209,6 +209,8 @@ class FaderVolumeTests(SessionMixerTestCase):
 
         song = self.make_song()
         self.make_controller(song, backend=FailingMixerBackend(song))
+        self.clock.advance(2.1)
+        self.controller.tick()
         song.tracks[0].mixer_device.volume.value = 0.5
         self.fader(0, 64)
         self.fader(0, 80)
@@ -327,6 +329,8 @@ class SendKnobTests(SessionMixerTestCase):
 
         song = self.make_song(send_count=2)
         self.make_controller(song, backend=FailingSendBackend(song))
+        self.clock.advance(2.1)
+        self.controller.tick()
         self.knob(0, 64)
         self.knob(0, 80)
         self.assertIn(
@@ -402,6 +406,8 @@ class LaneStopTests(SessionMixerTestCase):
 
         song, _slot = self.make_playing_song()
         self.make_controller(song, backend=FailingStopBackend(song))
+        self.clock.advance(2.1)
+        self.controller.tick()
         self.press("S1")
         self.assertIn(
             "F1HidMain: failed to stop track clip", self.surface.statuses
@@ -640,6 +646,8 @@ class SceneLaunchTests(SessionMixerTestCase):
 
         song = self.make_scene_song()
         self.make_controller(song, backend=FailingSceneBackend(song))
+        self.clock.advance(2.1)
+        self.controller.tick()
         self.press("BROWSE")
         self.pad(0)
         self.release("BROWSE")
@@ -765,6 +773,8 @@ class DuplicateClipTests(SessionMixerTestCase):
 
         song = self.make_clip_song(populated_scenes=(0,))
         self.make_controller(song, backend=FailingDuplicateBackend(song))
+        self.clock.advance(2.1)
+        self.controller.tick()
         self.press("CAPTURE")
         self.pad(0)
         self.release("CAPTURE")
@@ -862,6 +872,8 @@ class DeleteClipTests(SessionMixerTestCase):
 
         song, slot = self.make_clip_song()
         self.make_controller(song, backend=FailingDeleteBackend(song))
+        self.clock.advance(2.1)
+        self.controller.tick()
         self.press("REVERSE")
         self.pad(0)
         self.release("REVERSE")
