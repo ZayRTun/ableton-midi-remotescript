@@ -44,7 +44,7 @@ class FailingStopBackend(LomLiveBackend):
 
 class IdleBeatTestCase(unittest.TestCase):
     def make_controller(
-        self, playing=False, backend_class=None
+        self, playing=False, backend_class=None, seed_display=True
     ):
         song, track, _device, _params = make_song(
             scale_catalog=CATALOG_BASIC
@@ -72,10 +72,12 @@ class IdleBeatTestCase(unittest.TestCase):
             settings=self.settings,
         )
         self.controller.set_bridge(FakeNoteBridge())
-        # Seed the display so contextual idle values become eligible
-        # (idle only shows after a transient has appeared).
-        self.controller.handle(ButtonPress(name="SIZE"))
-        self.controller.handle(ButtonRelease(name="SIZE"))
+        if seed_display:
+            # Seed the display so contextual idle values are already
+            # eligible before the 5 s beat; cold-start tests pass
+            # seed_display=False to prove the beat needs no prior press.
+            self.controller.handle(ButtonPress(name="SIZE"))
+            self.controller.handle(ButtonRelease(name="SIZE"))
         if playing:
             self.song.is_playing = True
             self.song.current_song_time = 0.0
@@ -175,6 +177,49 @@ class NotIdleBeforeFiveSecondsTests(IdleBeatTestCase):
         self.assertEqual(self.display_parts(), NORMAL_IDLE)
         self.advance_and_tick(0.1)
         self.assert_beat(1)
+
+
+class ColdStartBeatTests(IdleBeatTestCase):
+    def test_beat_appears_after_five_seconds_with_no_prior_transient(self):
+        self.make_controller(playing=True, seed_display=False)
+        self.assertIsNone(self.display_parts())
+        self.advance_and_tick(4.9)
+        self.assertIsNone(self.display_parts())
+        self.advance_and_tick(0.1)
+        self.assert_beat(1)
+
+    def test_transport_stop_after_cold_start_beat_restores_session_idle(self):
+        self.make_controller(playing=True, seed_display=False)
+        self.advance_and_tick(5.0)
+        self.assert_beat(1)
+        self.stop_playback()
+        self.assertEqual(self.display_parts(), NORMAL_IDLE)
+
+    def test_input_after_cold_start_beat_restores_session_idle(self):
+        self.make_controller(playing=True, seed_display=False)
+        self.advance_and_tick(5.0)
+        self.assert_beat(1)
+        self.press("TYPE")
+        self.assertEqual(self.display_parts(), NORMAL_IDLE)
+        self.release("TYPE")
+        self.assertEqual(self.display_parts(), NORMAL_IDLE)
+        self.advance_and_tick(4.9)
+        self.assert_not_beat()
+        self.advance_and_tick(0.1)
+        self.assert_beat(1)
+
+    def test_button_input_after_cold_start_beat_shows_interaction_display(
+        self,
+    ):
+        self.make_controller(playing=True, seed_display=False)
+        self.advance_and_tick(5.0)
+        self.assert_beat(1)
+        self.press("QUANT")
+        # Record quantization code 116 (SIXTEENTH_TRIPLET) with right dot.
+        self.assertEqual(
+            self.display_parts(), ("1", "6", False, True)
+        )
+        self.release("QUANT")
 
 
 class BeatDisplayTests(IdleBeatTestCase):
