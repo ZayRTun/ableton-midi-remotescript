@@ -590,7 +590,28 @@ Held-step encoder and presets:
   the active selection code; Steps shows the current step page 1-4; overlay
   shows the active root code 1-12; Shift Mixer shows the selected send slot
   1-N; Shift Device Controls shows the current bank number 1-N. When no
-  context value exists the last transient remains.
+  context value exists the last transient remains. While the global Idle
+  Beat Readout below applies it replaces these contextual idle values.
+- Global Idle Beat Readout (ADR 0010): after 5.0 s
+  (`IDLE_BEAT_TIMEOUT_SECONDS`) with no controller input while
+  `Song.is_playing` is true, the display idle value becomes the global song
+  beat as a single right digit 1-4 with the left digit blank (`" 1"` to
+  `" 4"`), computed as
+  `beat = floor(max(0.0, Song.current_song_time)) % 4 + 1`. It is global
+  across every layer and mode, including Session, Mixer/Track, Device,
+  Sequencer Keys/Steps and the idle Settings Menu, and follows the song
+  transport rather than the selected clip or layer page. It takes over only
+  after a 2.0 s transient expires and the 5 s quiet period is met; latched
+  error codes and display holds keep precedence and never get hidden. Any
+  controller input (pad/button press/release, encoder turn, knob/fader) or
+  layer switch returns the normal or interaction display and restarts the
+  5 s timer; while any control is held the timer keeps resetting so the quiet
+  period starts after release. Transport start resets the timer, transport
+  stop removes the beat immediately and restores normal idle, and a seek
+  (large `Song.current_song_time` jump relative to expected advance) resets
+  it while normal song-time jitter/advance does not. Updates use the existing
+  Python controller display refresh tick (no helper protocol change), so
+  the digit changes on the next refresh after the beat boundary.
 - Error codes latch on the active display after the transient (or immediately
   when no transient is active) and clear on the next display action:
   `90` bridge unavailable; `91` parameter/root/scale/loop write failure;
@@ -1108,6 +1129,17 @@ Variation, Strum, Voicing Tilt, Settings Menu).
   timing error above ~25 ms, so jittery reads cannot make it random. Pulse
   clears are scoped per segment (pads / bottom LEDs / buttons) so all
   pipeline schedulers share one helper queue without cross-wiping.
+- **Global idle beat readout (ADR 0010):** while the song plays and the F1
+  has had no controller input for 5.0 s, the display idle value becomes the
+  current global song beat as a single right digit 1-4 with the left digit
+  blank, in every layer/mode including the idle Settings Menu. Normal layer
+  idle values return on any input, transport stop, held control, transient
+  or error latch; transport start and seeks reset the quiet timer, held
+  controls keep resetting it, and normal song-time jitter does not. The
+  beat updates on the controller's Python display refresh tick (accepted
+  boundary latency; helper protocol unchanged); `HidController` computes it
+  before `DisplayState.refresh` without changing per-layer
+  `display_idle_value` values.
 - **Musical long-note breathing:** while the selected clip plays, Steps
   continuation-cell breathing runs one swell per bar locked to the clip's
   beat grid (low on the downbeat, peak mid-bar, tempo-following); with the

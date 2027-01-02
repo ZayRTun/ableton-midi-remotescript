@@ -108,6 +108,16 @@ The active device in the Device layer, which follows Live's selected track and b
 Live's bottom detail view, toggled by the TYPE button between Clip View and Device View.
 _Avoid_: Detail panel
 
+## Display
+
+**Idle Beat Readout**:
+The global display idle value after 5.0 s without controller input while the
+song transport is playing: the current song beat as a single right digit 1-4
+(left digit off, `" 1"`-`" 4"`). It appears in every layer and mode when idle,
+and any controller input, transport stop, display transient, error latch, or
+held control returns or keeps normal feedback.
+_Avoid_: beat counter, idle metronome
+
 ## Sequencer Modes
 
 **Keys mode**:

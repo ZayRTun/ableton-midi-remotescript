@@ -18,7 +18,8 @@ Date: 2026-12-24
   humanization engine, the Settings Menu gestures/display, `settings.json`
   load/save/error handling, Velocity Variation, Voicing Tilt, Strum
   scheduling/cancellation/recording, Dub chord set/voicing toggles and Steps
-  recognition, and per-Set `sequencer_state.json` persistence. The worktree
+  recognition, the global idle beat readout, and per-Set
+  `sequencer_state.json` persistence. The worktree
   package was **not installed or loaded in Ableton Live** during this session
   (Live 12.4.17 was running
   with the legacy `F1Main` + `F1Bridge` scripts instead).
@@ -428,6 +429,35 @@ headless tests.
   committed.
 - [ ] Delete a locked track/device or remove its parameters and open the
   overlay: the stale target clears safely with an error status and no crash.
+
+### B2c. Global idle beat readout
+
+- [ ] With the song transport playing, leave the F1 untouched for 5 s in
+  Session, Keys, Steps, Device, Mixer/Track, and the idle Settings Menu: the
+  display changes to the global song beat as a single right digit `1`-`4`
+  with the left digit blank (no zero-padded `01`), cycling `1 -> 2 -> 3 ->
+  4 -> 1` on the song beat. Before 5 s of quiet the normal layer idle value
+  stays visible (Session send slot, Keys selection/scale code, Steps page,
+  Device bank, Settings menu value/code).
+- [ ] Press/turn/release any control (pad, button, encoder, knob or fader)
+  while the beat is shown: the interaction/normal display returns
+  immediately and the 5 s quiet timer restarts; the beat returns after
+  another 5 quiet seconds. Switching layers also restarts the timer.
+- [ ] Trigger a 2 s display transient (for example a page/selection change
+  or `QUANT` code) while the transport plays: the transient shows first,
+  then the normal layer idle value after ~2 s, then the beat at 5 s idle.
+- [ ] Hold a pad or button (including a modifier such as `BROWSE` or
+  `SHIFT`) past 5 s while playing: the beat is suppressed and only appears
+  5 s after release.
+- [ ] Latch a display error (for example missing F1Bridge `90`, failed
+  write `91`/`95`) while playing: the error code keeps precedence over the
+  beat on idle ticks until a display action clears it.
+- [ ] Stop the transport: the beat disappears immediately and the normal
+  layer idle display returns. Start the transport again: the beat does not
+  appear until 5 s after start.
+- [ ] Seek the song (large `current_song_time` jump) while idle: the beat
+  disappears and returns 5 s later with the new beat position; normal
+  playback advance and song-time jitter do not reset the timer.
 
 ### B3. Session layer (clip grid and mixer)
 
@@ -1195,6 +1225,12 @@ rationale. All items below require the installed `F1HidMain` package.
   from Major/Minor, interval pad colours and status text, Chromatic Notes
   grid, local Chromatic fallback, auto-disable, or restart restore of
   sequencer state has been performed yet; see B6, B6b, and B9.
+- The global idle beat readout (5 s quiet gate, single right digit 1-4,
+  global across layers, input/transport/seek resets, transient/error/hold
+  precedence, and stop behavior) is covered by headless controller tests
+  only. No human/F1 hardware verification of the display readout legibility,
+  timing on the Python tick refresh, or the 5 s threshold behavior has been
+  performed yet; see B2c.
 - Helper output frame path, debug modes, exit cleanup code path, error
   handling, 60 Hz/30 Hz streams, coalescing burst, and host-side performance
   were exercised on real F1 serial `E56F529B`.
