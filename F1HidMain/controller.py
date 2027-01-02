@@ -1860,7 +1860,9 @@ class HidController:
                 idle = self._device_controls.bank_number or None
             else:
                 idle = safe_call(handler.display_idle_value, default=None)
-        self._display.refresh(None, idle)
+        self._display.refresh(
+            None, idle, allow_idle_early=beat is not None
+        )
         self._idle_beat_shown_value = (
             beat
             if beat is not None and self._display.value == beat
