@@ -180,11 +180,27 @@ class NotIdleBeforeFiveSecondsTests(IdleBeatTestCase):
 
 
 class ColdStartBeatTests(IdleBeatTestCase):
-    def test_beat_appears_after_five_seconds_with_no_prior_transient(self):
+    def test_beat_appears_after_five_seconds_with_no_prior_input(self):
         self.make_controller(playing=True, seed_display=False)
-        self.assertIsNone(self.display_parts())
+        self.assertEqual(self.display_parts(), NORMAL_IDLE)
         self.advance_and_tick(4.9)
-        self.assertIsNone(self.display_parts())
+        self.assertEqual(self.display_parts(), NORMAL_IDLE)
+        self.advance_and_tick(0.1)
+        self.assert_beat(1)
+
+    def test_startup_layer_then_idle_then_beat_at_five_seconds(self):
+        self.make_controller(playing=True, seed_display=False)
+        self.assertEqual(self.display_parts(), NORMAL_IDLE)
+        self.assertIsNotNone(
+            self.controller._display._transient_display_value
+        )
+        self.advance_and_tick(2.0)
+        self.assertIsNone(
+            self.controller._display._transient_display_value
+        )
+        self.assertEqual(self.display_parts(), NORMAL_IDLE)
+        self.advance_and_tick(2.9)
+        self.assertEqual(self.display_parts(), NORMAL_IDLE)
         self.advance_and_tick(0.1)
         self.assert_beat(1)
 
