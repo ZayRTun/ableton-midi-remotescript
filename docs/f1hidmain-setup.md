@@ -83,7 +83,10 @@ If `cargo` is missing, the build script exits 1 with
    The installed folder must be writable: the Settings Menu saves
    `settings.json` next to the script (`F1HidMain/settings.json`) on each
    confirmed edit, and loads it at startup. Deleting that file resets the
-   humanization settings to defaults (VEL 8, STRM 12, TILT +6).
+   humanization settings to defaults (VEL 8, STRM 12, TILT +6). Per-Set
+   sequencer state saves separately to `F1HidMain/sequencer_state.json`
+   beside it (see section 7); deleting that file resets every Set's saved
+   sequencer state.
 
 2. Keep `F1Bridge` installed as before (Input = None, Output = None). If you
    need to rebuild its bundled helper:
@@ -288,6 +291,43 @@ Bottom rows:  Parameter bank 1-8
   content, and is unaffected.
 - Stale targets whose track/device disappears clear safely with an error
   status.
+
+### Per-Set sequencer state (`sequencer_state.json`)
+
+`F1HidMain` stores the performer's chord vocabulary and keyboard position per
+Live Set in `sequencer_state.json` next to `settings.json` and
+`device_targets.json` in the installed folder. Global preferences (`VE`,
+`Sr`, `tL`) still live in `settings.json`; device locks still live in
+`device_targets.json`.
+
+- **Saved per Set:** working root and scale, picker layer (Notes or Chords),
+  active Chord Set (Scale or Dub), chord formula index for each family
+  (scale-bound, Chromatic, Dub), chord inversion (0-2), Rootless, Octave
+  Spread, and the melodic window's bottom-left pad MIDI pitch.
+- **Transient:** active selection, held pads, pitch-edit state, and the
+  previous-scale memory used by in-session Dub toggles are not saved.
+- **Set identity:** same as `device_targets.json` — the Set's file path, else
+  Set name, else one shared bucket for unsaved Sets. Save As starts a new
+  identity; moving or renaming the `.als` loses the saved sequencer state;
+  unsaved Sets share their bucket.
+- **Restore rules:** loads once on the first Sequencer refresh before scale
+  resolution. A selected MIDI clip's own scale still wins; the saved working
+  root/scale drives the no-clip/pending path and new empty clip inheritance.
+  The saved window pitch converts through the active scale (a pitch not in
+  that scale leaves the default window). Invalid individual fields fall back
+  to defaults; missing, corrupt, or unknown-version files start clean. A
+  restored Dub Chord Set is valid only when the saved working scale is
+  Chromatic with no clip, or the selected clip's own scale is Chromatic; if a
+  non-Chromatic clip scale wins (or local Chromatic is unavailable on reload),
+  Dub auto-disables through the Chromatic-only invariant and the corrected
+  state is persisted. The previous scale is not restored across a restart, so
+  turning Dub off after restart leaves Chromatic active.
+- **Writes:** discrete changes (root/scale, Chord Set, formula, inversion,
+  Rootless, Octave Spread, picker toggle, octave jump) write through
+  immediately. Melodic window movement from encoder scrolling/selection
+  follows is throttled to at most one write per 0.5 s and flushed on the
+  periodic tick. Saves are best-effort and never raise into the Live callback
+  loop; a failed write leaves the in-session state active.
 
 ### Keys view playing and recent-note highlight
 

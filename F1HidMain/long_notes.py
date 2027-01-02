@@ -201,6 +201,63 @@ class ChordEventMatch:
     inversion: int
     degree: int
     pitches: tuple
+    rootless: bool = False
+    spread: bool = False
+
+
+VOICING_TRANSFORM_EXTRA_SEMITONES = 24
+CHORD_VARIANT_PASSES = (
+    ((False, False),),
+    ((False, True), (True, False), (True, True)),
+)
+
+
+def _max_formula_semitone_span(scale, formula):
+    if formula.semitone_offsets:
+        return max(int(offset) for offset in formula.offsets)
+    degree_offsets = [
+        scale.degree_count if offset is None else int(offset)
+        for offset in formula.offsets
+    ]
+    max_offset = max(degree_offsets)
+    length = len(scale.intervals)
+    if length <= 0:
+        return max_offset
+    spans = []
+    for residue in range(length):
+        target = residue + max_offset
+        span = (
+            12 * (target // length)
+            + scale.intervals[target % length]
+            - scale.intervals[residue]
+        )
+        spans.append(span)
+    return max(spans)
+
+
+def _root_degree_range(scale, low_pitch, high_pitch):
+    min_degree, max_degree = scale.degree_bounds()
+    lo, hi = min_degree, max_degree + 1
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if scale.degree_midi(mid) < low_pitch:
+            lo = mid + 1
+        else:
+            hi = mid
+    first = lo
+    lo, hi = min_degree, max_degree + 1
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if scale.degree_midi(mid) <= high_pitch:
+            lo = mid + 1
+        else:
+            hi = mid
+    last = min(max_degree, lo - 1)
+    if first < min_degree:
+        first = min_degree
+    if first > last:
+        return None
+    return first, last
 
 
 def find_chord_event_match(
@@ -208,17 +265,17 @@ def find_chord_event_match(
     pitches,
     preferred_formula_index=None,
     preferred_inversion=None,
+    family=None,
 ):
-    """Search the scale's chord formulas/inversions for an exact voicing."""
+    """Search the active chord set's voicings for an exact pitch match."""
     if scale is None:
         return None
     target = tuple(sorted({int(pitch) for pitch in (pitches or ())}))
     if len(target) < 2:
         return None
-    positions = [scale.degree_position_for_pitch(pitch) for pitch in target]
-    if any(position is None for position in positions):
-        return None
-    formulas = chord_formulas_for_family(chord_formula_family(scale))
+    if family is None:
+        family = chord_formula_family(scale)
+    formulas = chord_formulas_for_family(family)
     if not formulas:
         return None
     formula_indices = list(range(len(formulas)))
@@ -241,28 +298,43 @@ def find_chord_event_match(
             inversions = [preferred_inv] + [
                 value for value in inversions if value != preferred_inv
             ]
-    degree_count = max(1, int(scale.degree_count))
-    min_degree, max_degree = scale.degree_bounds()
-    low = max(min_degree, min(positions) - degree_count - 2)
-    high = min(max_degree, max(positions) + 2)
-    if low > high:
-        return None
-    for formula_index in formula_indices:
-        formula = formulas[formula_index]
-        for inversion in inversions:
-            for degree in range(low, high + 1):
-                voicing = scale.chord_voicing_with_formula(
-                    degree, formula, inversion
-                )
-                if (
-                    voicing is not None
-                    and tuple(sorted(voicing)) == target
-                ):
-                    return ChordEventMatch(
-                        formula_index=formula_index,
-                        formula=formula,
-                        inversion=inversion,
-                        degree=degree,
-                        pitches=target,
-                    )
+    highest_root_pitch = target[0]
+    for variants in CHORD_VARIANT_PASSES:
+        for formula_index in formula_indices:
+            formula = formulas[formula_index]
+            span = (
+                _max_formula_semitone_span(scale, formula)
+                + VOICING_TRANSFORM_EXTRA_SEMITONES
+            )
+            pitch_range = _root_degree_range(
+                scale,
+                highest_root_pitch - span,
+                highest_root_pitch,
+            )
+            if pitch_range is None:
+                continue
+            low, high = pitch_range
+            for inversion in inversions:
+                for rootless, spread in variants:
+                    for degree in range(low, high + 1):
+                        voicing = scale.chord_voicing_with_formula(
+                            degree,
+                            formula,
+                            inversion,
+                            rootless=rootless,
+                            spread=spread,
+                        )
+                        if (
+                            voicing is not None
+                            and tuple(sorted(voicing)) == target
+                        ):
+                            return ChordEventMatch(
+                                formula_index=formula_index,
+                                formula=formula,
+                                inversion=inversion,
+                                degree=degree,
+                                pitches=target,
+                                rootless=rootless,
+                                spread=spread,
+                            )
     return None

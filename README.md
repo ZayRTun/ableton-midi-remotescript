@@ -71,8 +71,21 @@ macOS.
   wins.
 - **Keys mode and scales**: per-clip root/scale control with pending
   inheritance for new clips, defensive Live scale catalog, three scale banks,
-  a Scale/Key overlay (TYPE hold), chord formula families (scale-bound 8 /
-  Chromatic 15), shared inversion, and S3/S4 whole-window octave jumps in Melodic and Drum Keys.
+  a Scale/Key overlay (TYPE hold) with Chord Set/Rootless/Octave Spread
+  toggles, chord formula families (scale-bound 8 / Chromatic 15 / Dub 11
+  fixed-semitone workbook shapes), shared inversion, and S3/S4 whole-window
+  octave jumps in Melodic and Drum Keys. The Dub Chord Set requires Chromatic:
+  enabling Dub from another scale switches to Chromatic at the same root,
+  root selection stays free, disabling Dub restores the previous scale, and
+  leaving Chromatic auto-disables Dub. Chromatic Chords pads show interval
+  guidance colours (root/third/fourth/fifth/sixth/seventh) and Dub pad presses
+  report the interval name, formula and vibe. Steps chord recognition
+  searches the active Chord Set across inversion, Rootless and Octave Spread
+  variants (old Dub steps fall back to the active Scale set when Dub is off on
+  a non-Chromatic scale). Per-Live-Set sequencer state (Chord Set, per-family
+  formula indices, inversion, voicing toggles, picker layer, working
+  root/scale and melodic window position) persists in `sequencer_state.json`
+  next to the script; the previous-scale memory is in-session only.
 - **Drum / Melodic / none context detection**, including Drum Racks nested in
   rack chains, plus defensive handling of Live's non-drum pad query exception.
 - **Session controls (isolated Shift CC map / Track Controls / Device Controls / Mixer)**: a native 4x4 Live session window (one-track/one-scene

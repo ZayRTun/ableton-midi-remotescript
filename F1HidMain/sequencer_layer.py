@@ -206,6 +206,7 @@ class SequencerLayerHandler(LayerHandler):
         self._settings_menu.close()
         self._keys.on_deactivated()
         self._steps.on_layer_deactivated()
+        self._model.flush_pending_state()
 
     def release_holds(self):
         self._reset_browse_gesture()
@@ -233,6 +234,7 @@ class SequencerLayerHandler(LayerHandler):
             self._announce_keys()
 
     def tick(self):
+        self._model.tick()
         if self._update_browse_hold():
             return
         self._active_view().tick()
@@ -266,9 +268,10 @@ class SequencerLayerHandler(LayerHandler):
     def _announce_keys(self):
         self._context.display.show(KEYS_DISPLAY)
         if self._model.scale is not None:
-            self._context.show_info(
-                "F1: Keys view — %s" % self._model.scale_summary()
-            )
+            if not self._model.dub_auto_disabled_in_refresh:
+                self._context.show_info(
+                    "F1: Keys view — %s" % self._model.scale_summary()
+                )
         else:
             self._context.show_info("F1: Keys view")
         if self._model.track_mode is TrackMode.NONE:

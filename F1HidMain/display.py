@@ -167,9 +167,28 @@ class DisplayState:
         if self._display_value is not None:
             self._emit(self._display_value)
 
-    def refresh(self, transport_step, idle_value=None) -> None:
+    def refresh(
+        self,
+        transport_step,
+        idle_value=None,
+        *,
+        allow_idle_early: bool = False,
+    ) -> None:
+        """Refresh to the transient, error, transport step or idle value.
+
+        ``allow_idle_early`` lets a caller (the controller's idle beat)
+        display an idle value before any transient has made idle values
+        eligible. Once that kind of idle value is selected, normal idle
+        values become eligible too so a stop or input restores the layer
+        idle instead of leaving the early value stuck. Default callers keep
+        the existing transient-then-idle behavior.
+        """
         self._expire_transient()
-        value = self._idle_or_transient_value(transport_step, idle_value)
+        value = self._idle_or_transient_value(
+            transport_step,
+            idle_value,
+            allow_idle_early=allow_idle_early,
+        )
         if value != self._display_value:
             self._display_value = value
             self._emit(value)
@@ -195,14 +214,23 @@ class DisplayState:
             self._transient_display_value = None
             self._transient_expires_at = None
 
-    def _idle_or_transient_value(self, transport_step, idle_value=None):
+    def _idle_or_transient_value(
+        self,
+        transport_step,
+        idle_value=None,
+        *,
+        allow_idle_early=False,
+    ):
         if self._transient_display_value is not None:
             return self._transient_display_value
         if transport_step is not None:
             return transport_step
         if self._error_code is not None:
             return self._error_code
-        if self._has_shown_value and idle_value is not None:
+        if idle_value is not None and (
+            self._has_shown_value or allow_idle_early
+        ):
+            self._has_shown_value = True
             return idle_value
         if self._last_transient_value is not None:
             return self._last_transient_value

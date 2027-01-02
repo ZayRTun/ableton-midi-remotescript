@@ -227,6 +227,8 @@ class ClipGridActionTests(SessionGridTestCase):
             track_specs=(("Audio", 4, False),), scene_count=4
         )
         self.make_controller(song)
+        self.clock.advance(2.1)
+        self.controller.tick()
         self.pad_press(0)
         self.assertIn(
             "F1HidMain: failed to create a clip in the selected clip slot",
@@ -237,6 +239,8 @@ class ClipGridActionTests(SessionGridTestCase):
     def test_create_failure_reports_error(self):
         song = self.make_song()
         self.make_controller(song, backend=FailingCreateBackend(song))
+        self.clock.advance(2.1)
+        self.controller.tick()
         self.pad_press(0)
         self.assertEqual(self.controller.display_value, ERROR_CODE_CLIP)
 
@@ -244,6 +248,8 @@ class ClipGridActionTests(SessionGridTestCase):
         song = self.make_song()
         song.tracks[0].clip_slots[0]._clip = FakeClip(4.0)
         self.make_controller(song, backend=FailingLaunchBackend(song))
+        self.clock.advance(2.1)
+        self.controller.tick()
         self.pad_press(0)
         self.assertIn(
             "F1HidMain: failed to launch clip", self.surface.statuses

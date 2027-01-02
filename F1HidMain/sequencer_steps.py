@@ -69,6 +69,7 @@ from .long_notes import (
     continuation_source_step,
     drum_pick_candidates,
     event_matches_selection,
+    find_chord_event_match,
     is_dim_occupied_event,
     long_note_start_notes,
     validate_long_note_range,
@@ -95,11 +96,6 @@ from .playback import (
     sequence_step_number_at_position,
 )
 from .safety import finite_float, safe_bool, safe_call, safe_float
-from .scale import (
-    MAX_CHORD_INVERSION,
-    chord_formula_family,
-    chord_formulas_for_family,
-)
 from .sequencer_state import (
     EMPTY_DRUM_PAD_MESSAGE,
     NO_ACTIVE_SELECTION_MESSAGE,
@@ -2777,51 +2773,21 @@ class StepsSubMode(LayerHandler):
         scale = self._model.scale
         if scale is None:
             return None
-        target = tuple(sorted(pitches))
-        family = chord_formula_family(scale)
-        formulas = chord_formulas_for_family(family)
-        inversions = list(range(MAX_CHORD_INVERSION + 1))
-        formula_order = list(formulas)
-        inversion_order = inversions
+        preferred_formula = None
+        preferred_inversion = None
         if self._model.picker_mode is PickerMode.CHORDS:
-            current_formula = self._model.current_chord_formula()
-            formula_order = [current_formula] + [
-                formula
-                for formula in formulas
-                if formula is not current_formula
-            ]
-            current_inversion = self._model.chord_inversion
-            inversion_order = [current_inversion] + [
-                inversion
-                for inversion in inversions
-                if inversion != current_inversion
-            ]
-        positions = [
-            scale.degree_position_for_pitch(pitch) for pitch in pitches
-        ]
-        if any(position is None for position in positions):
-            return None
-        degree_count = max(1, int(scale.degree_count))
-        min_degree, max_degree = scale.degree_bounds()
-        low = max(
-            min_degree,
-            min(positions) - degree_count - 2,
+            preferred_formula = self._model.current_chord_formula_index()
+            preferred_inversion = self._model.chord_inversion
+        match = find_chord_event_match(
+            scale,
+            tuple(pitches),
+            preferred_formula_index=preferred_formula,
+            preferred_inversion=preferred_inversion,
+            family=self._model.chord_formula_family(),
         )
-        high = min(max_degree, max(positions) + 2)
-        if low > high:
+        if match is None:
             return None
-        for formula in formula_order:
-            for inversion in inversion_order:
-                for degree in range(low, high + 1):
-                    voicing = scale.chord_voicing_with_formula(
-                        degree, formula, inversion
-                    )
-                    if (
-                        voicing is not None
-                        and tuple(sorted(voicing)) == target
-                    ):
-                        return scale.degree_midi(degree)
-        return None
+        return scale.degree_midi(match.degree)
 
     def _selection_root_pitch(self, selection):
         if (

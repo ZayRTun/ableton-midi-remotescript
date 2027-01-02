@@ -16,9 +16,12 @@ Date: 2026-12-24
   all layer mappings/gestures, display/feedback rendering, Live-show
   safeguards, error-code latching, helper restart/resend logic, the pure
   humanization engine, the Settings Menu gestures/display, `settings.json`
-  load/save/error handling, Velocity Variation, Voicing Tilt, and Strum
-  scheduling/cancellation/recording. The worktree package was **not installed
-  or loaded in Ableton Live** during this session (Live 12.4.17 was running
+  load/save/error handling, Velocity Variation, Voicing Tilt, Strum
+  scheduling/cancellation/recording, Dub chord set/voicing toggles and Steps
+  recognition, the global idle beat readout, and per-Set
+  `sequencer_state.json` persistence. The worktree
+  package was **not installed or loaded in Ableton Live** during this session
+  (Live 12.4.17 was running
   with the legacy `F1Main` + `F1Bridge` scripts instead).
 - **Not hardware/human-verified in this session (manual checklist below):**
   physical button/pad/knob/fader input delivery and gestures, audible
@@ -250,6 +253,10 @@ display values, status texts, timing, and Log.txt excerpts in section B13.
   destination='IAC Driver Bus 1'`, `F1HidMain loaded controls=46`, status
   `F1HidMain loaded`, no Python traceback; `F1Bridge: helper output ready ->
   IAC Driver from_python` and `F1Bridge loaded` still present.
+- [ ] With the F1 attached, Live loads with the display immediately showing
+  the startup layer number `01` (Session), never blank; after ~2 s it settles
+  to the Session idle display (`01` for the send slot, or the startup layer
+  number when the Set has no sends) until playback or the first input.
 - [ ] `F1HidMain/f1-hid-helper --test-lights --interval-ms 150`: observe
   every step visually: all segments on; `L / r` glyphs; all pads red, green,
   blue, white; pad corners top-left red, top-right green, bottom-left blue,
@@ -427,6 +434,38 @@ headless tests.
 - [ ] Delete a locked track/device or remove its parameters and open the
   overlay: the stale target clears safely with an error status and no crash.
 
+### B2c. Global idle beat readout
+
+- [ ] Load Live with the transport already playing: the display shows the
+  startup layer number `01` first, returns to normal Session idle after
+  ~2 s, and switches to the single-digit idle beat `1` after 5 s quiet.
+- [ ] With the song transport playing, leave the F1 untouched for 5 s in
+  Session, Keys, Steps, Device, Mixer/Track, and the idle Settings Menu: the
+  display changes to the global song beat as a single right digit `1`-`4`
+  with the left digit blank (no zero-padded `01`), cycling `1 -> 2 -> 3 ->
+  4 -> 1` on the song beat. Before 5 s of quiet the normal layer idle value
+  stays visible (Session send slot, Keys selection/scale code, Steps page,
+  Device bank, Settings menu value/code).
+- [ ] Press/turn/release any control (pad, button, encoder, knob or fader)
+  while the beat is shown: the interaction/normal display returns
+  immediately and the 5 s quiet timer restarts; the beat returns after
+  another 5 quiet seconds. Switching layers also restarts the timer.
+- [ ] Trigger a 2 s display transient (for example a page/selection change
+  or `QUANT` code) while the transport plays: the transient shows first,
+  then the normal layer idle value after ~2 s, then the beat at 5 s idle.
+- [ ] Hold a pad or button (including a modifier such as `BROWSE` or
+  `SHIFT`) past 5 s while playing: the beat is suppressed and only appears
+  5 s after release.
+- [ ] Latch a display error (for example missing F1Bridge `90`, failed
+  write `91`/`95`) while playing: the error code keeps precedence over the
+  beat on idle ticks until a display action clears it.
+- [ ] Stop the transport: the beat disappears immediately and the normal
+  layer idle display returns. Start the transport again: the beat does not
+  appear until 5 s after start.
+- [ ] Seek the song (large `current_song_time` jump) while idle: the beat
+  disappears and returns 5 s later with the new beat position; normal
+  playback advance and song-time jitter do not reset the timer.
+
 ### B3. Session layer (clip grid and mixer)
 
 - [ ] Grid shows a 4x4 window of regular tracks/scenes; top-left pad = first
@@ -596,21 +635,79 @@ headless tests.
   violet; bright when present in the selected clip, dim when absent; non-role
   in-scale dim blue; out-of-range/empty off. No cyan is used on pads (cyan
   and green are too similar); green is reserved for feedback/matched steps.
+- [ ] Chromatic Chords interval guidance: with Dub on (Chromatic active),
+  chord root pads at offsets 0/3/5/7/8/10 from the key root show root, third,
+  fourth azure blue, fifth, sixth orange, and seventh colours (offsets 4 and
+  9 share third/sixth; 1/2/6 stay dim blue); brightness follows clip
+  presence, active selection stays white, and non-Chromatic scales plus the
+  Notes layer keep their existing role colours.
+- [ ] Dub Chords pad-press status shows note, interval label, formula and
+  vibe, and scale summary, e.g.
+  `F1: Chord F3 — 4th (iv/IV) — Sus2 (Floating) — C Chromatic (scale 5, root 1)`;
+  display shows the Chromatic degree code (offset+1); non-Dub Chords and
+  Notes keep the old status format.
 - [ ] Scale catalog has three banks; selecting a root/scale writes the
   selected clip's root/scale (never global Song root/scale); new empty MIDI
   clips created later inherit the pending F1 scale/root; Chromatic runs in
   F1-local mode and exits on clip change/external scale change; selected
   scale already active is a safe no-op.
 - [ ] `TYPE` tap toggles Notes/Chords (TYPE LED state confirms); holding
-  `TYPE` ~0.5 s opens the Scale/Key overlay: pads 1-12 select roots C-B,
-  encoder cycles scales in the active bank, `S3`/`S4` switch scale banks,
-  `TYPE` tap exits; while open, conflicting controls report status and do
-  nothing; overlay only opens in Melodic Keys (not Drum/Steps).
-- [ ] `S1` cycles chord formulas; `S2` cycles inversions 0-2; status/display
-  report formula/inversion; scale-bound families (8) and Chromatic families
-  (15) behave; selected chord voicing matches pad highlight; `S3`/`S4` jump
+  `TYPE` ~0.5 s opens the Scale/Key overlay: pads 1-12 select roots C-B;
+  pads 13-15 toggle Dub Chord Set, Rootless, and Octave Spread (active pads
+  root-yellow, inactive dim blue, status `F1: Dub chord set on/off — ...`,
+  `F1: Rootless on/off — ...`, `F1: Octave Spread on/off — ...`); pad 16 is
+  off and inert; encoder cycles scales in the active bank, `S3`/`S4` switch
+  scale banks, `TYPE` tap exits; while open, conflicting controls report
+  status and do nothing; overlay only opens in Melodic Keys (not Drum/Steps);
+  the `TYPE` LED stays bright for the whole open overlay, including after the
+  opening hold releases and across ticks.
+- [ ] Dub requires Chromatic: enabling Dub from a non-Chromatic clip or
+  pending scale (e.g. C Major) switches to Chromatic at the same root (clip
+  write or pending state, status `F1: Dub chord set on — C Chromatic ...`),
+  and disabling Dub restores the previous scale at the current root with
+  `F1: Dub chord set off — <restored scale summary>`; enabling Dub while
+  already Chromatic changes no scale and disabling it leaves Chromatic. Root
+  pads 1-12 still change root while Dub is on (keeping Chromatic/Dub and the
+  remembered scale) and the restore uses the new root.
+- [ ] Chromatic local fallback: on a clip whose Live clip scale write rejects
+  Chromatic, enabling Dub still enters local Chromatic and plays the workbook
+  shapes; disabling Dub restores the clip's previous scale cleanly.
+- [ ] Dub auto-disable: while Dub is on, changing away from Chromatic via the
+  overlay encoder, `S3`/`S4` bank switch, selecting another clip/track with
+  a non-Chromatic scale, or an external clip scale change auto-disables Dub
+  once with `F1: Dub chord set off — <new scale summary>`, clears the
+  remembered scale, keeps the new scale, and later ticks do not repeat the
+  status; root pads and S1/S2 stay coherent. Toggling Dub while the overlay
+  is open syncs the scale bank so the next encoder turn acts on the current
+  bank (Chromatic is in Pentatonic).
+- [ ] Notes while Dub is on shows chromatic semitones (C3, C#3, D3) instead
+  of Major/Minor scale notes; disabling Dub restores the scale-note grid and
+  scale-bound chord family. Drum/None tracks clear nothing when Dub is on;
+  returning to a non-Chromatic melodic scale auto-disables Dub.
+- [ ] `S1` cycles chord formulas for the active Chord Set; `S2` cycles
+  inversions 0-2; status/display report formula/inversion; scale-bound
+  families (8) and Chromatic families (15) behave unchanged with the Dub set
+  off; the Dub set cycles its 11 workbook shapes in order with names/vibes
+  (e.g. `F1: Chord formula 3 Sus2 (Floating) — D Chromatic`) and exact
+  fixed-semitone voicings while Chromatic is active (e.g. C Sus2 60,62,67;
+  Cluster 60,61,66; Diminished 60,63,66); extended 4+ note shapes light the
+  bottom LED; selected chord voicing matches pad highlight; `S3`/`S4` jump
   the whole 16-note window down/up one octave keeping pad position and show
   octave status/display, with limit/wrap behavior as expected.
+- [ ] Keys `S1`-`S4` LEDs: holding an S button lights its bottom LED bright
+  immediately; releasing returns `S1` to the extended-formula indicator and
+  `S2`-`S4` off. No S LED sticks lit after release, a consumed modifier
+  gesture (e.g. `S1`+encoder), a `SHIFT`/layer switch, or toggling `BROWSE`
+  Keys <-> Steps while stopped (S3/S4 stay off). Steps S feedback matches:
+  holding `S1`-`S4` lights that bottom LED, release returns to the running
+  page or off when stopped, and mode/layer switches leave no stale S LED.
+- [ ] Rootless and Octave Spread audibly transform the Chords layer for both
+  chord sets (order Rootless, Octave Spread, Inversion): C Minor 7th rootless
+  is 63,67,70; C-minor Rootless+Spread gives three distinct inversion
+  positions with root 60: 67,75 / 75,79 / 79,87; a chord with a third
+  raises the third by an octave, a chord without a third raises its first
+  note above the root, collisions retry an octave, and a target near MIDI 127
+  stays unchanged.
 - [ ] `S1`/`S2` in Drum Keys are reserved (no chord editing); `S3`/`S4` act
   as drum octave/page controls (see B7).
 - [ ] Pad tap selects and auditions the note/chord through F1Bridge (note
@@ -634,8 +731,8 @@ headless tests.
   Pads return to their normal role/content colour; no note-duration tail.
   Releasing an F1 pad clears its green flash immediately. The active-selection
   pad stays white, including when it is one of the triggered notes; a pulse
-  queued for a white pad does not override white. Scale/Key overlay rendering
-  is unchanged. In the Chords layer, holding a root/chord pad keeps all
+  queued for a white pad does not override white. The Scale/Key overlay keeps
+  its own root/toggle pad rendering. In the Chords layer, holding a root/chord pad keeps all
   matching chord-tone pads green for the hold and clears on release; a
   strummed encoder audition lights each tone's pad when that note actually
   fires. Drum Keys flashes populated pads and keeps empty/unpopulated pads
@@ -656,6 +753,36 @@ headless tests.
   exceeds about 15 ms the queue clears and requeues at the new tempo without
   doubled pulses. Large simultaneous bursts do not stall Steps/Keys pad
   response or change recording red / held-white precedence.
+
+### B6b. Per-Set sequencer state (`sequencer_state.json`)
+
+- [ ] On a Set, set a non-default Dub Chord Set, a distinct formula index in
+  each family, inversion, Rootless, Octave Spread, Chords picker layer, a
+  non-default working root/scale (with no clip or a pending clip), and scroll
+  the melodic window; restart Live or reload the script on the same Set and
+  enter Melodic Keys: the picker LED, overlay toggle pads, scale/status and
+  bottom-left note/chord audition match the saved state, including the
+  scrolled window position. Valid Dub restore shows Chromatic in the scale
+  summary.
+- [ ] With a selected MIDI clip carrying its own scale, restart: the clip
+  scale wins over the saved working root/scale; with no clip the saved
+  working root/scale drives the pending Keys view; creating a new empty clip
+  inherits it. A restored Dub state that meets a non-Chromatic clip scale (or
+  a clip where local Chromatic is unavailable on reload) auto-disables Dub
+  and persists the corrected `chord_set: "scale"` state; a clip whose own
+  scale is Chromatic keeps Dub on.
+- [ ] Previous-scale memory is in-session only: after restarting a valid Dub
+  state, turning Dub off leaves Chromatic active (the previous scale is not
+  restored across reload).
+- [ ] Per-Set isolation: a second Set with the same track names starts clean;
+  changing and saving it preserves the first Set's entry (check both in
+  `sequencer_state.json`); Save As starts a new identity, moving/renaming the
+  `.als` loses the saved state, and unsaved Sets share one bucket.
+- [ ] Missing, corrupt, or unknown-version `sequencer_state.json` starts
+  clean with defaults and does not disturb `settings.json` or
+  `device_targets.json`; encoder scrolling does not write the file on every
+  tick, and discrete changes (formula, inversion, toggles, picker, scale/root,
+  octave jump) persist immediately without waiting for a tick.
 
 ### B7. Sequencer layer — Keys view (Drum)
 
@@ -777,9 +904,19 @@ headless tests.
   press encoder push -> auditions its notes and makes its exact notes the
   active selection without modifying/clearing the step; on release the step
   remains and turns bright because it matches the active selection; a
-  recognizable chord pick syncs chord formula/inversion so new steps reuse
-  the voicing; subsequent Pitch edits transpose diatonically and update the
-  Keys window/selection.
+  recognizable chord pick in the active Chord Set syncs chord formula,
+  inversion and Rootless/Octave Spread flags so new steps reuse the voicing;
+  subsequent Pitch edits transpose diatonically and update the Keys
+  window/selection.
+- [ ] Dub chord recognition in Steps: with the Dub set active (Chromatic
+  active), a step holding an exact Dub voicing (e.g. C Cluster 60,61,66) or a
+  transformed Rootless/Octave Spread voicing picks as its recognized Dub
+  formula/root, placement copies the active Dub voicing to empty steps, and
+  readback keeps that root; Steps pitch editing moves chromatically while
+  Dub is on. Existing steps holding Dub shapes while Dub is off and the
+  scale is non-Chromatic fall back to the active Scale set recognition; with
+  the Scale set active, existing scale-bound and Chromatic
+  recognition/priority is unchanged.
 - [ ] Drum voice pick: hold any unedited occupied Drum step (dim or lit) and
   press encoder push -> first audition the currently active voice if it is
   present at the step, then subsequent pushes cycle all voices present at
@@ -1086,6 +1223,21 @@ rationale. All items below require the installed `F1HidMain` package.
   No human/F1 hardware verification of the Settings Menu, audible humanization,
   recorded stagger, or the Strum 5 ms vs 12–18 ms A/B has been performed yet;
   see B12b.
+- Dub chord set/voicing toggles, the Chromatic-only Dub requirement and
+  previous-scale restore, auto-disable, interval pad colours/status, Steps
+  recognition across the active chord set and voicing transforms, and
+  per-Set `sequencer_state.json` persistence are covered by headless
+  controller/engine/store tests only. No human/F1 hardware verification of
+  overlay pads 13-15, Rootless/Octave Spread audibility, Dub-on scale switch
+  from Major/Minor, interval pad colours and status text, Chromatic Notes
+  grid, local Chromatic fallback, auto-disable, or restart restore of
+  sequencer state has been performed yet; see B6, B6b, and B9.
+- The global idle beat readout (5 s quiet gate, single right digit 1-4,
+  global across layers, input/transport/seek resets, transient/error/hold
+  precedence, and stop behavior) is covered by headless controller tests
+  only. No human/F1 hardware verification of the display readout legibility,
+  timing on the Python tick refresh, or the 5 s threshold behavior has been
+  performed yet; see B2c.
 - Helper output frame path, debug modes, exit cleanup code path, error
   handling, 60 Hz/30 Hz streams, coalescing burst, and host-side performance
   were exercised on real F1 serial `E56F529B`.

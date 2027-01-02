@@ -29,7 +29,7 @@ from F1HidMain.events import (
     Refresh,
 )
 from F1HidMain.feedback import LedState, PadColour
-from tests.fakes.f1hid import FakeSurfaceOutput
+from tests.fakes.f1hid import FakeClock, FakeSurfaceOutput
 from tests.fakes.live import FakeDevice, FakeSong, FakeTrack
 
 
@@ -72,10 +72,11 @@ class FailingQuantizationBackend(LomLiveBackend):
 
 
 class ControllerTestCase(unittest.TestCase):
-    def make_controller(self, song=None, backend=None):
+    def make_controller(self, song=None, backend=None, clock=None):
         self.song = song if song is not None else FakeSong()
         self.surface = FakeSurfaceOutput()
         self.logs = []
+        self.clock = clock if clock is not None else FakeClock(0.0)
         self.backend = (
             backend if backend is not None else LomLiveBackend(self.song)
         )
@@ -83,6 +84,7 @@ class ControllerTestCase(unittest.TestCase):
             backend=self.backend,
             surface=self.surface,
             log_message=self.logs.append,
+            clock=self.clock,
         )
         return self.controller
 
@@ -384,6 +386,8 @@ class TransportButtonTests(ControllerTestCase):
         controller = self.make_controller(
             backend=FailingTransportBackend(song)
         )
+        self.clock.advance(2.1)
+        controller.tick()
         controller.handle(ButtonPress(name="SYNC"))
         self.assertTrue(
             any(

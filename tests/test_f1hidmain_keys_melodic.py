@@ -50,10 +50,14 @@ from F1HidMain.palette import (
     KEY_DIM_BLUE_RGB,
     KEY_FIFTH_DIM_RGB,
     KEY_FIFTH_RGB,
+    KEY_FOURTH_DIM_RGB,
+    KEY_FOURTH_RGB,
     KEY_ROOT_DIM_RGB,
     KEY_ROOT_RGB,
     KEY_SEVENTH_DIM_RGB,
     KEY_SEVENTH_RGB,
+    KEY_SIXTH_DIM_RGB,
+    KEY_SIXTH_RGB,
     KEY_THIRD_DIM_RGB,
     KEY_THIRD_RGB,
     WHITE_RGB,
@@ -1235,7 +1239,9 @@ class TypeAndOverlayTests(KeysTestCase):
             any("picker" in message for message in self.surface.statuses)
         )
         self.assertEqual(self.surface.statuses, [])
-        self.assertTrue(self.surface.is_dim("TYPE"))
+        self.assertTrue(self.surface.is_bright("TYPE"))
+        self.controller.tick()
+        self.assertTrue(self.surface.is_bright("TYPE"))
         # Short TYPE tap exits the overlay back to Notes.
         self.tap("TYPE")
         self.assertEqual(
@@ -1255,7 +1261,9 @@ class TypeAndOverlayTests(KeysTestCase):
         self.clock.advance(TYPE_HOLD_SECONDS + 0.05)
         self.release("TYPE")
         self.assertIn("Scale/Key overlay", self.last_status())
-        self.assertTrue(self.surface.is_dim("TYPE"))
+        self.assertTrue(self.surface.is_bright("TYPE"))
+        self.controller.tick()
+        self.assertTrue(self.surface.is_bright("TYPE"))
         self.tap("TYPE")
         self.assertEqual(self.audition_notes(), [60])
 
@@ -1272,18 +1280,18 @@ class TypeAndOverlayTests(KeysTestCase):
         self.enter_overlay()
         self.bridge.events.clear()
 
-        # Local root pads 1-12 map to hardware 12,13,14,15,8..7; top row off.
+        # Local root pads 1-12 map to hardware 12,13,14,15,8..7; pads
+        # 13-15 are toggles off and pad 16 (hardware 3) is off.
         self.assertEqual(
             self.surface.pad_colours[12], PadColour.KEY_ROOT
         )
-        for hardware in (4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15):
+        for hardware in (0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15):
             self.assertEqual(
                 self.surface.pad_colours[hardware], PadColour.KEY_DIM_BLUE
             )
-        for hardware in (0, 1, 2, 3):
-            self.assertEqual(
-                self.surface.pad_colours[hardware], PadColour.OFF
-            )
+        self.assertEqual(
+            self.surface.pad_colours[3], PadColour.OFF
+        )
 
         # Root D (pitch class 2) = local pad 3 = hardware 14.
         self.pad_tap(14)
@@ -1298,11 +1306,10 @@ class TypeAndOverlayTests(KeysTestCase):
             self.surface.pad_colours[12], PadColour.KEY_DIM_BLUE
         )
         self.assertEqual(
-            self.surface.pad_colours[0], PadColour.OFF
+            self.surface.pad_colours[0], PadColour.KEY_DIM_BLUE
         )
-        # Pads 13-16 (top hardware row) are off and inert.
-        for hardware in (0, 1, 2, 3):
-            self.pad_tap(hardware)
+        # Pad 16 is off and inert.
+        self.pad_tap(3)
         self.assertEqual(clip.root_note, 2)
         self.assertEqual(self.display_pair(), ("0", "3"))
         self.assertEqual(self.bridge.events, [])
@@ -1310,7 +1317,7 @@ class TypeAndOverlayTests(KeysTestCase):
             self.surface.pad_colours[14], PadColour.KEY_ROOT
         )
         self.assertEqual(
-            self.surface.pad_colours[0], PadColour.OFF
+            self.surface.pad_colours[3], PadColour.OFF
         )
 
         # Same root again reports already active without writing.
@@ -1647,46 +1654,62 @@ class ColourTests(KeysTestCase):
         self.assertEqual(KEY_ROOT_RGB, (127, 96, 0))
         self.assertEqual(KEY_THIRD_RGB, (127, 0, 0))
         self.assertEqual(KEY_THIRD_DIM_RGB, (32, 0, 0))
+        self.assertEqual(KEY_FOURTH_RGB, (0, 64, 127))
+        self.assertEqual(KEY_FOURTH_DIM_RGB, (0, 16, 32))
         self.assertEqual(KEY_FIFTH_RGB, (127, 0, 127))
+        self.assertEqual(KEY_SIXTH_RGB, (127, 64, 0))
+        self.assertEqual(KEY_SIXTH_DIM_RGB, (32, 16, 0))
         self.assertEqual(KEY_SEVENTH_RGB, (96, 0, 127))
         self.assertEqual(KEY_DIM_BLUE_RGB, (0, 0, 48))
         role_colours = [
             KEY_ROOT_RGB,
             KEY_THIRD_RGB,
+            KEY_FOURTH_RGB,
             KEY_FIFTH_RGB,
+            KEY_SIXTH_RGB,
             KEY_SEVENTH_RGB,
         ]
         for colour in role_colours:
             self.assertNotEqual(colour, WHITE_RGB)
             self.assertNotEqual(colour, SESSION_GREEN_RGB)
-            # Pads use green for feedback; cyan must not also be a role
-            # colour because the two are too close on the F1 LEDs.
+            # Pads use green for feedback; cyan-like colours (zero red with
+            # green at or above blue) must not also be role colours because
+            # they are too close on the F1 LEDs. Azure blue keeps green
+            # below blue.
             self.assertFalse(
-                colour[0] == 0 and colour[1] > 0 and colour[2] > 0,
+                colour[0] == 0
+                and colour[1] > 0
+                and colour[1] >= colour[2],
                 colour,
             )
             for channel in colour:
                 self.assertGreaterEqual(channel, 0)
                 self.assertLessEqual(channel, 127)
-        self.assertEqual(len(set(role_colours)), 4)
+        self.assertEqual(len(set(role_colours)), 6)
         dim_colours = [
             KEY_ROOT_DIM_RGB,
             KEY_THIRD_DIM_RGB,
+            KEY_FOURTH_DIM_RGB,
             KEY_FIFTH_DIM_RGB,
+            KEY_SIXTH_DIM_RGB,
             KEY_SEVENTH_DIM_RGB,
             KEY_DIM_BLUE_RGB,
         ]
-        self.assertEqual(len(set(dim_colours)), 5)
+        self.assertEqual(len(set(dim_colours)), 7)
         for bright, dim in (
             (KEY_ROOT_RGB, KEY_ROOT_DIM_RGB),
             (KEY_THIRD_RGB, KEY_THIRD_DIM_RGB),
+            (KEY_FOURTH_RGB, KEY_FOURTH_DIM_RGB),
             (KEY_FIFTH_RGB, KEY_FIFTH_DIM_RGB),
+            (KEY_SIXTH_RGB, KEY_SIXTH_DIM_RGB),
             (KEY_SEVENTH_RGB, KEY_SEVENTH_DIM_RGB),
         ):
             self.assertGreater(sum(bright), sum(dim))
         self.assertEqual(PadColour.KEY_ROOT.rgb, KEY_ROOT_RGB)
         self.assertEqual(PadColour.KEY_THIRD.rgb, KEY_THIRD_RGB)
+        self.assertEqual(PadColour.KEY_FOURTH.rgb, KEY_FOURTH_RGB)
         self.assertEqual(PadColour.KEY_FIFTH.rgb, KEY_FIFTH_RGB)
+        self.assertEqual(PadColour.KEY_SIXTH.rgb, KEY_SIXTH_RGB)
         self.assertEqual(PadColour.KEY_SEVENTH.rgb, KEY_SEVENTH_RGB)
         self.assertEqual(PadColour.KEY_DIM_BLUE.rgb, KEY_DIM_BLUE_RGB)
         self.assertEqual(PadColour.NOTE_FLASH.rgb, (0, 127, 0))
@@ -1821,14 +1844,14 @@ class ColourTests(KeysTestCase):
         self.assertEqual(
             self.surface.pad_colours[12], PadColour.KEY_ROOT
         )
-        for hardware in (4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15):
+        for hardware in (0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15):
             self.assertEqual(
                 self.surface.pad_colours[hardware], PadColour.KEY_DIM_BLUE
             )
-        for hardware in (0, 1, 2, 3):
-            self.assertEqual(
-                self.surface.pad_colours[hardware], PadColour.OFF
-            )
+        # Pad 16 (top-right hardware pad 3) stays off.
+        self.assertEqual(
+            self.surface.pad_colours[3], PadColour.OFF
+        )
 
 
 # ---------------------------------------------------------------------------

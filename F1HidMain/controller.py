@@ -19,6 +19,7 @@ buttons without a modifier role fire on press; pads react immediately on
 press. Only one modifier is active at a time.
 """
 
+import math
 import random
 import time
 from dataclasses import dataclass
@@ -91,7 +92,7 @@ from .layers import (
     knob_control,
     layer_problems,
 )
-from .safety import safe_bool, safe_call
+from .safety import finite_float, safe_bool, safe_call
 from .settings import SettingsStore
 
 LAYER_MODULES = (session_layer, mixer_layer, device_layer, sequencer_layer)
@@ -122,6 +123,9 @@ VIEW_FAILED_MESSAGE = "F1HidMain: failed to toggle Clip/Device detail view"
 STOP_ALL_CLIPS_FAILED_MESSAGE = "F1HidMain: failed to stop all clips"
 STALE_INPUT_MESSAGE = "F1HidMain: released stale input state"
 INPUT_STALE_TIMEOUT_SECONDS = 8.0
+IDLE_BEAT_TIMEOUT_SECONDS = 5.0
+IDLE_BEATS_PER_BAR = 4
+IDLE_BEAT_SEEK_THRESHOLD_BEATS = 2.0
 TARGET_CLEAR_HOLD_SECONDS = 2.0
 NO_DEVICE_TO_LOCK_MESSAGE = "F1HidMain: no device to lock"
 NO_BANK_SLOT_MESSAGE = "F1: no parameter bank at this slot"
@@ -163,6 +167,7 @@ class HidController:
         settings=None,
         rng=None,
         target_store=None,
+        sequencer_store=None,
     ):
         self._backend = backend
         self._surface = surface
@@ -173,10 +178,11 @@ class HidController:
         self._settings = (
             settings if settings is not None else SettingsStore(path=None)
         )
-        # None keeps target state in-session only (tests, direct
-        # construction); the shell passes the JSON store next to the
-        # script so locks survive Live restarts.
+        # None keeps target/sequencer state in-session only (tests,
+        # direct construction); the shell passes the JSON stores next to
+        # the script so locks and sequencer state survive Live restarts.
         self._target_store = target_store
+        self._sequencer_store = sequencer_store
         self._rng = rng if rng is not None else random.Random()
         self._humanization = HumanizationEngine(self._rng)
         self._display = DisplayState(surface, clock=self._clock)
@@ -201,6 +207,11 @@ class HidController:
         self._refresh_pending = False
         self._callback_error_times = {}
         self._last_input_at = self._now()
+        self._idle_activity_at = self._last_input_at
+        self._idle_transport_playing = False
+        self._idle_song_position = None
+        self._idle_song_position_at = None
+        self._idle_beat_shown_value = None
         self._held_buttons = set()
         self._held_pads = set()
         # Single active modifier with bright LED; consumed modifiers had
@@ -243,6 +254,8 @@ class HidController:
         self._context.consume_modifier = self._consume_modifier
         self._context.settings = self._settings
         self._context.humanization = self._humanization
+        self._context.sequencer_store = self._sequencer_store
+        self._context.sequencer_set_key = self._target_set_key
         # The SHIFT overlay owns the pads while it is open; layer pulse
         # schedulers read this through their context and stay quiesced so
         # event-driven refreshes never queue pulses over the overlay.
@@ -261,6 +274,10 @@ class HidController:
         self._validate_layer_tables()
         self._restore_persisted_device_targets()
         self._handlers[self._layer].on_layer_activated()
+        # Show the current layer number at load so the display is never
+        # blank until playback or the first input; the 2 s transient then
+        # settles to the normal layer idle value.
+        self._show_layer_number()
         self._render_feedback()
 
     # -- observable state --------------------------------------------------
@@ -281,6 +298,11 @@ class HidController:
     def settings(self):
         """Persisted script settings store (and engine/layer input)."""
         return self._settings
+
+    @property
+    def sequencer_store(self):
+        """Per-Set sequencer state store, or ``None`` in-session only."""
+        return self._sequencer_store
 
     @property
     def device_control_mode(self):
@@ -367,12 +389,20 @@ class HidController:
             self._refresh_state()
             return
         self._input_started = True
-        self._last_input_at = self._now()
+        now = self._now()
+        self._last_input_at = now
+        self._idle_activity_at = now
         self._handling_event = True
         try:
             self._handle_input_event(event)
             if self._settle_recording_context():
                 self._refresh_after_record_change()
+            if (
+                self._idle_beat_shown_value is not None
+                and self._display.value
+                == self._idle_beat_shown_value
+            ):
+                self._refresh_display()
         finally:
             self._handling_event = False
             self._process_pending_refresh()
@@ -467,6 +497,8 @@ class HidController:
             if self._active_modifier is None:
                 self._active_modifier = name
                 self._render_button_leds()
+            if name in S_BUTTON_CONTROLS:
+                self._render_bottom_leds()
             # A modifier press never fires its tap; the release does.
             return
         if layer_owned and handler.defers_tap_to_release(name):
@@ -501,11 +533,15 @@ class HidController:
             self._fire_button_action(name, action)
             if layer_owned:
                 handler.handle_button_release(name, action)
+            if name in S_BUTTON_CONTROLS:
+                self._render_bottom_leds()
             return
         if layer_owned:
             if handler.defers_tap_to_release(name):
                 self._fire_button_action(name, action)
             handler.handle_button_release(name, action)
+        if name in S_BUTTON_CONTROLS:
+            self._render_bottom_leds()
 
     def _fire_button_action(self, name, action):
         """Run a button's tap action at the policy-correct moment."""
@@ -672,6 +708,7 @@ class HidController:
         self._release_bridge_notes()
         self._clear_held_input_state()
         self._last_input_at = self._now()
+        self._idle_activity_at = self._last_input_at
         if render:
             self._render_feedback()
             self._refresh_display()
@@ -789,6 +826,7 @@ class HidController:
             self._device_controls.clear_engagement()
         self._target_press_started.clear()
         self._target_press_cleared.clear()
+        self._idle_activity_at = self._now()
         self._layer = layer
         self._restore_layer_device_memory()
         handler = self._handlers[layer]
@@ -1691,7 +1729,10 @@ class HidController:
             )
         # The S button LEDs are the bottom LED halves owned by the active
         # layer; ENCODER_PUSH has no hardware LED.
-        if self._active_modifier is not None:
+        if (
+            self._active_modifier is not None
+            and self._active_modifier not in S_BUTTON_CONTROLS
+        ):
             self._surface.set_button_led(
                 self._active_modifier, LedState.BRIGHT
             )
@@ -1755,17 +1796,82 @@ class HidController:
             if not self._handling_event:
                 self._process_pending_refresh()
 
+    def _update_idle_tracking(self):
+        """Track quiet time, transport edges and seeks for the beat idle."""
+        now = self._now()
+        playing = safe_bool(self._backend.song_is_playing)
+        if not playing:
+            self._idle_transport_playing = False
+            self._idle_song_position = None
+            self._idle_song_position_at = None
+            return
+        position = finite_float(
+            safe_call(self._backend.song_current_time, default=0.0),
+            0.0,
+        )
+        if not self._idle_transport_playing:
+            self._idle_transport_playing = True
+            self._idle_activity_at = now
+        elif self._idle_song_position is not None:
+            elapsed = max(0.0, now - self._idle_song_position_at)
+            tempo = finite_float(
+                safe_call(self._backend.song_tempo, default=120.0),
+                120.0,
+            )
+            if tempo <= 0.0:
+                tempo = 120.0
+            expected = elapsed * tempo / 60.0
+            delta = position - self._idle_song_position
+            if (
+                abs(delta) >= IDLE_BEAT_SEEK_THRESHOLD_BEATS
+                and abs(delta - expected)
+                >= IDLE_BEAT_SEEK_THRESHOLD_BEATS
+            ):
+                self._idle_activity_at = now
+        self._idle_song_position = position
+        self._idle_song_position_at = now
+        if self._has_pressed_input_state():
+            self._idle_activity_at = now
+
+    def _idle_beat_display_value(self):
+        """Single-digit song beat 1-4 while the transport runs and quiet."""
+        if not self._idle_transport_playing:
+            return None
+        if self._has_pressed_input_state():
+            return None
+        if (
+            self._now() - self._idle_activity_at
+            < IDLE_BEAT_TIMEOUT_SECONDS
+        ):
+            return None
+        position = self._idle_song_position or 0.0
+        beat = (
+            int(math.floor(max(0.0, position))) % IDLE_BEATS_PER_BAR + 1
+        )
+        return " %d" % beat
+
     def _refresh_display(self):
         handler = self._active_handler()
         hold = self._shift_held or bool(
             safe_call(handler.display_hold, default=False)
         )
         self._display.set_hold(hold)
-        if self.device_control_mode:
-            idle = self._device_controls.bank_number or None
-        else:
-            idle = safe_call(handler.display_idle_value, default=None)
-        self._display.refresh(None, idle)
+        self._update_idle_tracking()
+        beat = None if hold else self._idle_beat_display_value()
+        idle = beat
+        if idle is None:
+            if self.device_control_mode:
+                idle = self._device_controls.bank_number or None
+            else:
+                idle = safe_call(handler.display_idle_value, default=None)
+        self._display.refresh(
+            None, idle, allow_idle_early=beat is not None
+        )
+        self._idle_beat_shown_value = (
+            beat
+            if beat is not None and self._display.value == beat
+            else None
+        )
 
     def resend_all_feedback(self):
         """Repaint pads, LEDs and the display (after a helper restart)."""

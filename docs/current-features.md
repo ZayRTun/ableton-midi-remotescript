@@ -72,7 +72,7 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
 | Control | Behaviour |
 |---|---|
 | `BROWSE` | Tap: toggle Keys <-> Steps. LED bright in Steps. Hold 0.5 s from Keys or Steps: open the Settings Menu (tap exits the menu). |
-| `TYPE` | Melodic Keys mode only: tap toggles Notes <-> Chords; hold 0.5 s opens Scale/Key overlay. Unavailable otherwise. |
+| `TYPE` | Melodic Keys mode only: tap toggles Notes <-> Chords; hold 0.5 s opens Scale/Key overlay (TYPE LED stays bright while open). Unavailable otherwise. |
 | `SIZE` | Cycles armed held-step parameter and shows parameter code + status message. |
 | `CAPTURE` | Tap (on release): Keys mode record/overdub into selected slot; Steps mode unavailable status. Hold + encoder turn: change device parameter bank (never toggles record). |
 | `QUANT` | Cycles recording quantization. |
@@ -156,14 +156,22 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   root (**C3 / MIDI 60** for root C), ascending consecutive scale degrees
   left-to-right, bottom-to-top. The window scrolls across the full MIDI
   0–127 range as the encoder moves beyond pad 1 or pad 16 (no page limit).
-- Melodic scale-role colours (Notes and Chords): tonic chord tones are
-  highlighted by role (root warm yellow, third cyan, fifth fuchsia, seventh
-  violet); brightness shows presence in the selected clip (bright = present,
-  dim = absent). Active selection remains bright green. Non-role in-scale
-  pads are dim blue (dim green when present). The role rule is hybrid:
-  7+ note scales use tertian degrees 1/3/5/7; 5-6 note/pentatonic/blues scales
-  use chord-tone intervals; Chromatic uses root, major/minor third, perfect
-  fifth, minor/major seventh. See [scale-role-highlighting.md](scale-role-highlighting.md).
+- Melodic scale-role colours (Notes, and Chords outside Chromatic): tonic
+  chord tones are highlighted by role (root warm yellow, third red, fifth
+  fuchsia, seventh violet); brightness shows presence in the selected clip
+  (bright = present, dim = absent). Active selection remains bright white.
+  Non-role pads are dim blue. The role rule is hybrid: 7+ note scales use
+  tertian degrees 1/3/5/7; 5-6 note/pentatonic/blues scales use chord-tone
+  intervals; Chromatic Notes uses root, major/minor third, perfect fifth,
+  minor/major seventh. See [scale-role-highlighting.md](scale-role-highlighting.md).
+- Chromatic Chords interval guidance (ADR 0009): with the Chords layer and an
+  active Chromatic scale, chord root pads are coloured by semitone interval
+  family relative to the key root: root (0, warm yellow), third (3/4, red),
+  fourth (5, azure blue), fifth (7, fuchsia), sixth (8/9, orange), seventh
+  (10/11, violet); offsets 1, 2, and 6 stay dim blue. Brightness still shows
+  clip presence and the active selection stays white. The Notes layer keeps
+  its existing role colours and non-Chromatic Chord scales keep their
+  existing role colour behaviour.
 - Encoder turn scrolls the active selection.
 - Drum Keys:
   - 16 pads show a 16-note Drum Rack page (pad 1 bottom-left = page start
@@ -201,27 +209,85 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
     and `S3`/`S4` + encoder jumps drum pages (display new page start note until
     next action; suppress that press's step-page select on release).
 - Melodic Keys:
-  - `S1`: chord formula cycle (1-8 scale-bound, 1-15 Chromatic), with LED.
+  - **Chord Set**: Scale (the active scale's derived formulas: 1-8
+    scale-bound, 1-15 in Chromatic) or Dub (the TS Dub Techno workbook's
+    eleven fixed-semitone shapes: 1 Minor Triad (Safe), 2 Power Chord
+    (Open), 3 Sus2 (Floating), 4 Sus4 (Restless), 5 Minor 7th (Soulful),
+    6 Add9 (Friction), 7 Minor 9th (Cinematic), 8 Major 7th (Bittersweet),
+    9 Quartal (Cold), 10 Cluster (Sculptural), 11 Diminished (Tension)).
+    The Dub Chord Set requires Chromatic: enabling Dub from a non-Chromatic
+    scale remembers that scale, switches the active scale to Chromatic at
+    the same root (clip write or pending state, with local-Chromatic
+    fallback when the clip rejects the write), and then enables Dub. Root
+    selection on overlay pads 1-12 stays free while Dub is on and keeps
+    Chromatic, Dub, and the remembered scale. Disabling Dub on Chromatic
+    restores the remembered scale at the current root and clears the
+    memory; with no remembered scale (including after a restart) Chromatic
+    stays active. Shapes with 4+ notes light the extended bottom LED.
+  - `S1`: chord formula cycle for the active Chord Set, with LED and display
+    1-8/1-15/1-11; status includes the formula's vibe when it has one, for
+    example `F1: Chord formula 3 Sus2 (Floating) — E Minor`.
+  - While Dub is on the active scale is Chromatic, so the Notes layer pads
+    are chromatic semitones and Steps pitch editing moves chromatically.
+    Disabling Dub restores the previous scale and the Notes pad grid and
+    scale-bound chord family return.
+  - Dub Chords pad-press status names the interval and formula:
+    `F1: Chord <note> — <interval label> — <formula name> (<vibe>) —
+    <scale summary>`, for example
+    `F1: Chord F3 — 4th (iv/IV) — Sus2 (Floating) — C Chromatic (scale 5, root 1)`.
+    The display still shows the Chromatic degree code (offset+1). Non-Dub
+    Chords and Notes pad-press status keep the existing
+    `F1: <selection> — <scale summary>` format.
   - `S2`: shared chord inversion cycle 0-1-2.
+  - **Rootless**: removes the chord root from the played voicing.
+  - **Octave Spread**: raises the chord's third (offset 3 or 4) by one
+    octave, or the first note above the root when the chord has no third;
+    collisions retry a further octave and a target near MIDI 127 stays
+    unchanged. Voicing order is root position, Rootless, Octave Spread,
+    then Inversion, so inversion positions stay distinct with Rootless on.
+    Both toggles apply to every Chord Set.
   - `S3`: jump the whole 16-pad window down one octave; keep the same local
     pad position (C3-D5 -> C2-D4, active pad 1 C3 -> C2).
   - `S4`: jump the whole 16-pad window up one octave; keep the same local pad
     position (C3-D5 -> C4-D6, active pad 1 C3 -> C4). Same window jump in the
-    Chords layer, moving the chord root by an octave while retaining formula
-    and inversion. Clamps at MIDI limits; no wrap.
-- Formula/inversion indices are retained separately per family and reset only
-  on script reload.
+    Chords layer, moving the chord root by an octave while retaining formula,
+    inversion and voicing toggles. Clamps at MIDI limits; no wrap.
+  - S button LEDs (`S1`-`S4`) are the bottom LED halves owned by the Keys
+    view. Holding any S button lights its bottom LED bright immediately;
+    releasing returns `S1` to the extended-chord-formula indicator and
+    `S2`-`S4` off. S modifiers never send a top-button `btn sN` command, so
+    release, consumed-modifier, and Keys/Steps or layer switches cannot leave
+    a stale lit LED.
+- Formula indices are retained separately per family (scale-bound, Chromatic,
+  Dub); with inversion, voicing toggles, Chord Set, picker layer, working
+  root/scale and melodic window position they persist per Live Set across
+  restarts (see section 10).
 
 ### Scale/Key overlay
 
 - Opened by holding `TYPE` 0.5 s from Melodic Keys.
-- Pads 1-12 select root notes C-B; pads 13-16 off/inert.
+- Pads 1-12 select root notes C-B. Pad 13 toggles the Dub Chord Set
+  (`F1: Dub chord set on/off — <scale summary>`), pad 14 toggles Rootless
+  (`F1: Rootless on/off — <scale summary>`), and pad 15 toggles Octave
+  Spread (`F1: Octave Spread on/off — <scale summary>`); an active toggle
+  lights its pad root-yellow and an inactive toggle is dim blue. Pad 16 is
+  off and inert. The three toggles work regardless of the Notes/Chords
+  picker layer, report their on/off status and leave the overlay open.
+  Toggling Dub re-syncs the overlay scale bank to the active scale, so the
+  next encoder turn acts on the current bank (Chromatic sits in the
+  Pentatonic bank). If the active scale changes away from Chromatic while
+  Dub is on (overlay encoder, `S3`/`S4` bank switch, clip/track change,
+  external Live scale change, or a refresh), Dub auto-disables once, the
+  remembered scale clears, the new scale stays, and status reports
+  `F1: Dub chord set off — <scale summary>`. When no melodic scale is
+  resolved (Drum or None track mode), Dub is left alone.
 - Encoder turn cycles scales in the active bank with wrap-around.
 - `S3`/`S4` switch scale banks cyclically through Main,
   Pentatonic/Blues/Symmetric, and Other.
-- `TYPE` tap exits. `BROWSE`, `SIZE`, `S1`, `S2`, and encoder push are blocked
-  with the overlay-active status; transport/record/quantize/undo and device
-  controls stay live.
+- `TYPE` tap exits; the `TYPE` LED stays bright for the whole open overlay,
+  including after the opening hold releases and across ticks. `BROWSE`,
+  `SIZE`, `S1`, `S2`, and encoder push are blocked with the overlay-active
+  status; transport/record/quantize/undo and device controls stay live.
 - Root changes write the selected clip root (or pending root for no MIDI clip).
   Scale changes write the selected clip scale (or pending scale). Scale-bank
   numbers are 1-based global indices across the ordered banks.
@@ -235,12 +301,14 @@ arrives; Basic mode state is preserved while Shift is active. See section 8.
   step 16 is CC 23 (`flip_pad_rows` maps from Keys order).
 - `S1`-`S4` tap (on release) selects page 1-4 and shows the selected page
   number `1`-`4` on the display.
-  - S1-S4 LEDs show the page the playhead is running on (bright), plus
-    temporary bright feedback while an S button is held (page selection or
-    S+encoder loop-length gesture). Released buttons return to the running-page
-    state or off. With no playhead running, all S LEDs are off after release.
-    The selected page is conveyed by the display and pad grid, not by a
-    permanently lit selected-page LED.
+  - S1-S4 LEDs are the bottom LED halves owned by the Steps view. They show
+    the page the playhead is running on (bright), plus temporary bright
+    feedback while an S button is held (page selection or S+encoder
+    loop-length gesture). Released buttons return to the running-page state
+    or off; with no playhead running, all S LEDs are off after release. The
+    selected page is conveyed by the display and pad grid, not by a
+    permanently lit selected-page LED, and held/released S buttons never send
+    a top-button `btn sN` command.
   - The selected page persists across `BROWSE` and track/clip changes.
   - A manual page tap turns auto-follow OFF.
 - Hold `S1` + encoder turn changes loop length in pages: 16/32/48/64 steps.
@@ -368,12 +436,20 @@ Held-step encoder and presets:
 
 - Pitch transposes the step event diatonically, stays in scale, and updates the
   active selection to the new root pitch/degree (and shifts the melodic window
-  so it stays visible in Keys). If an event contains notes outside the active
-  scale, pitch editing reports
+  so it stays visible in Keys). While Dub is on the active scale is
+  Chromatic, so pitch edits move chromatically. If an event contains notes
+  outside the active scale, pitch editing reports
   `F1: Step N pitch unavailable outside scale` and keeps the notes.
 - Root resolution for chords uses the active selection root when the event
-  matches it, otherwise searches chord formulas/inversions for a matching
-  voicing, then falls back to the lowest note.
+  matches it, otherwise searches the active Chord Set's formulas across
+  inversions 0-2 and Rootless/Octave Spread variants, then falls back to the
+  lowest note. A recognized match syncs the formula index, inversion and
+  the matched Rootless/Octave Spread flags. Scale-bound/Chromatic
+  untransformed matches keep their existing priority. Dub on always means
+  Chromatic, so the exact workbook shapes are in scale and recognition works
+  with the active DUB family; existing clips or steps holding Dub shapes
+  while Dub is off and the scale is non-Chromatic fall back to the active
+  Scale set recognition as before.
 - `Nudge` offsets all notes in the step event within the step up to 99%.
 
 ### Ratchet
@@ -510,19 +586,57 @@ Held-step encoder and presets:
   hold gestures (S+encoder pan/loop length, BROWSE/SCALE/CAPTURE/SIZE+encoder,
   held step/pad editing, etc.). After expiry the display settles to the active
   context instead of keeping stale values forever.
+- Startup display: when `F1HidMain` loads, `HidController` shows the active
+  startup layer number (Session = `01`, layers `1`-`4`) as the initial 2.0 s
+  transient, so the display is never blank until playback or the first input.
+  After the transient expires normal layer idle behavior applies (Session send
+  slot when sends exist, or the last-transient fallback when Session has no
+  idle value).
 - Contextual idle display after a transient has appeared: Basic Keys shows
   the active selection code; Steps shows the current step page 1-4; overlay
   shows the active root code 1-12; Shift Mixer shows the selected send slot
   1-N; Shift Device Controls shows the current bank number 1-N. When no
-  context value exists the last transient remains.
+  context value exists the last transient remains. While the global Idle
+  Beat Readout below applies it replaces these contextual idle values; once
+  the cold-start beat appears, these contextual idle values become eligible
+  again.
+- Global Idle Beat Readout (ADR 0010): after 5.0 s
+  (`IDLE_BEAT_TIMEOUT_SECONDS`) with no controller input while
+  `Song.is_playing` is true, the display idle value becomes the global song
+  beat as a single right digit 1-4 with the left digit blank (`" 1"` to
+  `" 4"`), computed as
+  `beat = floor(max(0.0, Song.current_song_time)) % 4 + 1`. It is global
+  across every layer and mode, including Session, Mixer/Track, Device,
+  Sequencer Keys/Steps and the idle Settings Menu, and follows the song
+  transport rather than the selected clip or layer page. It takes over once
+  any active 2.0 s transient has expired and the 5 s quiet period is met;
+  latched error codes and display holds keep precedence and never get hidden.
+  The beat also follows a cold start: the startup layer transient shows
+  first, then normal layer idle after 2.0 s, then the beat once the 5 s quiet
+  period is met (including when transport is already playing at launch). It is
+  also allowed before any transient or button press has been shown; once it
+  appears, normal contextual idle values become eligible, so transport stop or
+  an input restores the layer idle display (for example Session send slot
+  `01`). Any
+  controller input (pad/button press/release, encoder turn, knob/fader) or
+  layer switch returns the normal or interaction display and restarts the
+  5 s timer; while any control is held the timer keeps resetting so the quiet
+  period starts after release. Transport start resets the timer, transport
+  stop removes the beat immediately and restores normal idle, and a seek
+  (large `Song.current_song_time` jump relative to expected advance) resets
+  it while normal song-time jitter/advance does not. Updates use the existing
+  Python controller display refresh tick (no helper protocol change), so
+  the digit changes on the next refresh after the beat boundary.
 - Error codes latch on the active display after the transient (or immediately
   when no transient is active) and clear on the next display action:
   `90` bridge unavailable; `91` parameter/root/scale/loop write failure;
   `93` clip create/edit/copy failure; `94` recording failure; `95`
   transport/undo failure; `96` panic/stale-input release; `99` other failed
   status.
-- Codes: root 1-12; global scale index 1-N; chord formula 1-8 or 1-15;
-  inversion 0-2; SIZE parameter code 1-5; loop length 16/32/48/64; record
+- Codes: root 1-12; global scale index 1-N; chord formula 1-8 scale-bound,
+  1-15 Chromatic, or 1-11 Dub; Dub pad selection shows the Chromatic degree
+  code (offset+1); inversion 0-2; SIZE parameter code 1-5; loop
+  length 16/32/48/64; record
   quantization codes; Velocity 0-127; Gate 25/50/75 or 1-16 or Slide 127;
   Pitch degree 1-N; Ratchet 1-4; Nudge 0-99; page 1-4; device parameter bank
   1-N; continuous device parameter value 0-127; quantized device parameter
@@ -532,9 +646,15 @@ Held-step encoder and presets:
   `F1HidMain: failed to save settings`, section 9).
 - `SIZE` status:
   `F1: SIZE parameter — Velocity/Gate/Length/Pitch/Ratchet/Nudge`.
-- Scale/selection status: `F1: Clip/Pending scale — ...` and
-  `F1: <selection> — ...`.
+- Scale/selection status: `F1: Clip/Pending scale — ...`;
+  `F1: <selection> — <scale summary>` for Notes and non-Dub Chords; and
+  `F1: Chord <note> — <interval label> — <formula name> (<vibe>) —
+  <scale summary>` for Dub Chords.
 - Page status: `F1: Page N/4 — steps X-Y` with inactive/auto-follow suffixes.
+- Chord voicing toggle status: `F1: Dub chord set on/off — <scale summary>`
+  (also used for the one-time Dub auto-disable when the active scale leaves
+  Chromatic), `F1: Rootless on/off — <scale summary>`, and
+  `F1: Octave Spread on/off — <scale summary>`.
 
 ## 6. TB-303 Drift rack preset
 
@@ -950,6 +1070,31 @@ Variation, Strum, Voicing Tilt, Settings Menu).
 
 ## 10. Other F1HidMain updates
 
+- **Per-Set sequencer state (ADR 0008, ADR 0009):** the Sequencer working
+  root/scale, picker layer (Notes/Chords), active Chord Set, formula index per
+  family (scale-bound, Chromatic, Dub), chord inversion, Rootless, Octave
+  Spread and melodic window position (stored as the bottom-left pad MIDI
+  pitch) persist per Live Set in `sequencer_state.json` next to the script,
+  keyed by the same Set identity as `device_targets.json` (Set file path,
+  else Set name; unsaved Sets share one bucket). Discrete changes
+  (root/scale, Chord Set, formula, inversion, Rootless, Octave Spread, picker
+  toggle, octave jump) write through immediately; melodic window movement
+  from encoder scrolling/selection follows is throttled to at most one write
+  per 0.5 s and flushed on the periodic tick. Restore runs once on the first
+  refresh before scale resolution: a selected MIDI clip's own scale still
+  wins, saved working root/scale drive the no-clip/pending path and new empty
+  clip inheritance, restored window pitch converts through the active scale
+  (an out-of-scale pitch leaves the default window), invalid fields fall back
+  individually, and missing/corrupt/unknown-version files start clean. A
+  restored Dub state is valid only with a saved Chromatic working scale and
+  no clip, or a selected clip whose own scale is Chromatic; if a non-Chromatic
+  clip scale wins (including when local Chromatic is not available on
+  reload), the invariant auto-disables Dub and persists the corrected state.
+  The previous-scale memory used by in-session Dub toggles is transient and
+  is not persisted. Selection and held/pitch-edit state stay transient. Like
+  `device_targets.json`, Save As starts a new identity and moving or renaming
+  the `.als` loses the saved sequencer state. Global preferences stay in
+  `settings.json`.
 - **Session/Mixer device-control mode (ADR 0004, ADR 0005):** the Session
   and Mixer/Track layers each remember their own device-control engagement
   and active **Device Target**, and both persist per Live Set across
@@ -999,6 +1144,20 @@ Variation, Strum, Voicing Tilt, Settings Menu).
   timing error above ~25 ms, so jittery reads cannot make it random. Pulse
   clears are scoped per segment (pads / bottom LEDs / buttons) so all
   pipeline schedulers share one helper queue without cross-wiping.
+- **Global idle beat readout (ADR 0010):** while the song plays and the F1
+  has had no controller input for 5.0 s, the display idle value becomes the
+  current global song beat as a single right digit 1-4 with the left digit
+  blank, in every layer/mode including the idle Settings Menu; at script load
+  the startup layer number transient shows first, then normal idle after
+  2.0 s, then the beat after 5 s quiet, and once shown normal layer idle
+  values become eligible. Normal layer
+  idle values return on any input, transport stop, held control, transient
+  or error latch; transport start and seeks reset the quiet timer, held
+  controls keep resetting it, and normal song-time jitter does not. The
+  beat updates on the controller's Python display refresh tick (accepted
+  boundary latency; helper protocol unchanged); `HidController` computes it
+  before `DisplayState.refresh` without changing per-layer
+  `display_idle_value` values.
 - **Musical long-note breathing:** while the selected clip plays, Steps
   continuation-cell breathing runs one swell per bar locked to the clip's
   beat grid (low on the downbeat, peak mid-bar, tempo-following); with the

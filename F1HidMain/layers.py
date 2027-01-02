@@ -288,6 +288,10 @@ class LayerContext:
         # Persisted script settings (SettingsStore); controllers install the
         # loaded store before creating handlers.
         self.settings = None
+        # Optional per-Set sequencer state store and Set identity callback;
+        # direct handler tests leave them absent/empty.
+        self.sequencer_store = None
+        self.sequencer_set_key: Callable[[], str] = lambda: ""
         # Pure humanization engine (HumanizationEngine) with the controller's
         # injected random generator; handlers install one when absent.
         self.humanization = None
